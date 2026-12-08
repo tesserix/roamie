@@ -2,12 +2,14 @@ name: Shared development Postgres
 on:
   push:
     branches: [feat/shared-development-postgres]
-    paths: ['infra/aws/**', '.github/workflows/shared-postgres.yml', '.github/workflows/aws-development.yml']
+    paths: ['infra/aws/**', 'apps/mobile/package.json', 'apps/mobile/package-lock.json', '.github/workflows/shared-postgres.yml', '.github/workflows/aws-development.yml']
   pull_request:
-    paths: ['infra/aws/**', '.github/workflows/shared-postgres.yml', '.github/workflows/aws-development.yml']
+    paths: ['infra/aws/**', 'apps/mobile/package.json', 'apps/mobile/package-lock.json', '.github/workflows/shared-postgres.yml', '.github/workflows/aws-development.yml']
 permissions:
   contents: read
 jobs:
+  expo:
+    uses: ./.github/workflows/mobile-verify.yml
   infrastructure:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
