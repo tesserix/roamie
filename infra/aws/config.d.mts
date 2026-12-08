@@ -1,4 +1,4 @@
-type Base = { account: "737498657979"; region: "ap-south-1" };
+type Base = { account: "737498657979"; region: "ap-south-1"; platformPrefix: string };
 type Deployment = Base & ({ phase: "foundation" } | {
   phase: "database"; sharedRds: string; image: string;
 } | {

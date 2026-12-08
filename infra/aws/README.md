@@ -1,7 +1,9 @@
 # AWS development
 
-This stack is development-only. AI is deferred. It must reuse a confirmed existing
-RDS instance; it never creates or replaces an RDS instance. All Roamie consumers
+This stack is development-only. AI is deferred. It references the new foundation
+shared VPC/RDS through `/platform/development-next/*`; it never creates or
+replaces a physical RDS instance. The existing Mark8ly environment remains active
+until the parallel environment is verified. All Roamie consumers
 use `roamie_development` on that shared instance, with separate owner/runtime roles.
 See [the inventory and migration gates](../../docs/aws-migration.md).
 
@@ -15,13 +17,14 @@ npm test
 npm run diff:development
 ```
 
-The initial `foundation` phase creates only product ECR/compute security resources.
+The SST `foundation` phase creates only product ECR. The shared VPC/RDS is owned
+by `aws-foundation/shared/development/parallel`, in its separate foundation state.
 The `database` phase adds only the isolated initializer/migration tasks using the shared RDS and verified ECR image; it does not start HTTP services. Run initialization and migration only with their named approval, then select `application`. The application phase requires:
 
 - `ROAMIE_DEPLOY_PHASE=application`
 - `ROAMIE_DEV_DOMAIN=dev-roamie-api.tesserix.app`
 - `ROAMIE_DEV_ZONE_ID`: its delegated Route 53 zone, owned by aws-foundation
-- `ROAMIE_SHARED_RDS_ID=mark8ly-development-dbinstance-ddaaokfm`
+- `ROAMIE_SHARED_RDS_ID=development-shared-postgres`
 - `ROAMIE_API_IMAGE`: digest URI in development ECR `roamie-development-api`
 - `RESEND_FROM`: existing verified sender
 - `DEV_RECIPIENTS`: owner-only JSON allowlist in the GitHub environment secret, verified against the runtime SecureString
@@ -46,8 +49,10 @@ because the existing pinned Debian Bookworm runtime provides that version; the
 Python application services are unchanged. `uv.lock` and the hashed requirements
 file pin its SDK dependencies.
 
-The current workstation lacks Docker. Container smoke tests and end-to-end
-acceptance must run on a Linux builder/CI before deployment is described as ready.
+Local development builds, tests, runs, pushes and direct dev deployments are
+owner-authorized. Build and smoke-test the Linux image locally or on a Linux
+builder. This workstation currently lacks Docker; the AWS workflow provides
+the Linux build/smoke path. Never describe an untested image as ready.
 
 ```sh
 uv run --project bootstrap pytest bootstrap/tests

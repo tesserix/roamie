@@ -24,17 +24,17 @@ on:
         description: Development Route 53 hosted zone ID
         type: string
       shared_rds:
-        description: Confirmed existing shared development RDS instance
+        description: Confirmed parallel shared development RDS instance
         type: choice
-        options: [development-dbinstance]
-        default: development-dbinstance
+        options: [development-shared-postgres]
+        default: development-shared-postgres
       database_action:
         description: Separately approved operation on roamie_development only
         type: choice
         options: [none, initialize, migrate]
         default: none
       image_digest:
-        description: Existing verified development ECR digest URI (for diff only)
+        description: Existing verified development ECR digest URI
         type: string
 
 permissions:

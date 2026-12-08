@@ -2,10 +2,11 @@ export function deployment(stage, env) {
   if (stage !== 'development') throw new Error('Only development is authorized');
   const phase = env.ROAMIE_DEPLOY_PHASE || 'foundation';
   if (!['foundation', 'database', 'application'].includes(phase)) throw new Error('Invalid deployment phase');
-  const config = { account: '737498657979', region: 'ap-south-1', phase };
+  const config = { account: '737498657979', region: 'ap-south-1', phase,
+    platformPrefix: '/platform/development-next' };
   if (phase === 'foundation') return config;
-  if (env.ROAMIE_SHARED_RDS_ID !== 'development-dbinstance') {
-    throw new Error('ROAMIE_SHARED_RDS_ID must identify the confirmed existing development instance');
+  if (env.ROAMIE_SHARED_RDS_ID !== 'development-shared-postgres') {
+    throw new Error('ROAMIE_SHARED_RDS_ID must identify the parallel shared development instance');
   }
   if (!/^737498657979\.dkr\.ecr\.ap-south-1\.amazonaws\.com\/roamie-development-api@sha256:[a-f0-9]{64}$/.test(env.ROAMIE_API_IMAGE || '')) {
     throw new Error('ROAMIE_API_IMAGE must be an immutable Roamie development ECR digest');

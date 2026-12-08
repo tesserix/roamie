@@ -33,31 +33,42 @@ export default $config({
 
     const parameterArn = (name: string) =>
       `arn:aws:ssm:ap-south-1:${config.account}:parameter/roamie/development/${name}`;
-    const vpcId = (await aws.ssm.getParameter({ name: "/platform/network/vpc-id" })).value;
-    const privateSubnets = (await aws.ssm.getParameter({
-      name: "/platform/network/private-subnet-ids",
-    })).value.split(",");
-    const publicSubnets = (await aws.ec2.getSubnets({ filters: [
-      { name: "vpc-id", values: [vpcId] },
-      { name: "tag:Name", values: ["development-public-*"] },
-    ] })).ids;
+    const metadata = async (path: string) => (await aws.ssm.getParameter({
+      name: `${config.platformPrefix}/${path}`, withDecryption: false,
+    })).value;
+    const vpcId = await metadata("network/vpc-id");
+    const vpc = await aws.ec2.getVpc({ id: vpcId });
+    if (vpc.cidrBlock !== "10.40.0.0/16" || vpc.tags.Name !== "development-shared") {
+      throw new Error("Roamie must use the new foundation shared development VPC");
+    }
+    const privateSubnets = (await metadata("network/private-subnet-ids")).split(",");
+    const publicSubnets = (await metadata("network/public-subnet-ids")).split(",");
     if (privateSubnets.length < 2 || publicSubnets.length < 2) {
       throw new Error("Foundation must provide two private and two public subnets");
     }
+    if (await metadata("postgres/instance-id") !== config.sharedRds) {
+      throw new Error("Foundation must publish the parallel shared RDS contract");
+    }
     const sharedDb = await aws.rds.getInstance({ dbInstanceIdentifier: config.sharedRds });
-    if (sharedDb.resourceId !== "db-INTIDZYQMZQ65HSYHGPVRMOYII" || !sharedDb.storageEncrypted
-      || sharedDb.publiclyAccessible || sharedDb.engine !== "postgres" || sharedDb.port !== 5432) {
+    const expectedResource = await metadata("postgres/resource-id");
+    if (expectedResource !== "db-3JVMXNZ43HN2PRVLUOVJWQSAQU" || sharedDb.resourceId !== expectedResource
+      || !sharedDb.storageEncrypted || sharedDb.publiclyAccessible || sharedDb.engine !== "postgres"
+      || sharedDb.port !== 5432 || sharedDb.tags.stack !== "parallel-development" || sharedDb.tags.product !== "shared") {
       throw new Error("Shared RDS must be private PostgreSQL on port 5432");
     }
     const databaseGroups = await Promise.all(sharedDb.vpcSecurityGroups.map(id => aws.ec2.getSecurityGroup({ id })));
-    if (!databaseGroups.length || databaseGroups.some(group => group.vpcId !== vpcId)) {
+    if (databaseGroups.length !== 1 || databaseGroups.some(group => group.vpcId !== vpcId)
+      || sharedDb.vpcSecurityGroups[0] !== await metadata("postgres/security-group-id")) {
       throw new Error("Shared RDS must use the foundation development VPC");
     }
-    const appGroupId = (await aws.ssm.getParameter({
-      name: "/platform/postgres/clients/roamie/security-group-id", withDecryption: false,
-    })).value;
+    const budget: unknown = JSON.parse(await metadata("postgres/connection-budget"));
+    if (!budget || typeof budget !== "object" || !("roamie" in budget)
+      || typeof budget.roamie !== "number" || !Number.isInteger(budget.roamie) || budget.roamie < 8) {
+      throw new Error("Foundation must approve Roamie's eight-connection runtime budget");
+    }
+    const appGroupId = await metadata("postgres/clients/roamie/security-group-id");
     const appGroup = await aws.ec2.getSecurityGroup({ id: appGroupId });
-    if (appGroup.vpcId !== vpcId || appGroup.name !== "development-roamie-runtime") {
+    if (appGroup.vpcId !== vpcId || appGroup.name !== "development-shared-roamie") {
       throw new Error("Foundation must approve the Roamie runtime group before deployment");
     }
     const appSg = aws.ec2.SecurityGroup.get("Application", appGroupId);
@@ -99,8 +110,9 @@ export default $config({
       loadBalancerSubnets: publicSubnets,
       cloudmapNamespaceId: namespace.id, cloudmapNamespaceName: namespace.name,
     } });
-    const administratorSecret = sharedDb.tags["sst:lookup:password"] || sharedDb.masterUserSecrets[0]?.secretArn;
-    if (!administratorSecret?.startsWith(`arn:aws:secretsmanager:ap-south-1:${config.account}:secret:`)) {
+    const administratorSecret = await metadata("postgres/admin-secret-arn");
+    if (!administratorSecret.startsWith(`arn:aws:secretsmanager:ap-south-1:${config.account}:secret:`)
+      || !sharedDb.masterUserSecrets.some(secret => secret.secretArn === administratorSecret)) {
       throw new Error("Shared RDS administrator secret must be in the development account");
     }
     const initialize = new sst.aws.Task("InitializeDatabase", {

@@ -1,6 +1,35 @@
 # Roamie AWS development migration
 
-## Scope and status — 8 December 2026
+## Current target: parallel shared development
+
+The owner now requires a new complete VPC and one new shared RDS for Roamie,
+Mark8ly and Helivanta, keeping the existing Mark8ly stack running until the new
+environment is verified. The foundation source is
+[`shared/development/parallel`](https://github.com/tesserix/aws-foundation/tree/main/shared/development/parallel).
+The target is `development-shared-postgres` in the `development-shared` VPC,
+CIDR `10.40.0.0/16`, account `737498657979`, region `ap-south-1`.
+Roamie uses only `/platform/development-next/network/*` and
+`/platform/development-next/postgres/*`; the old metadata is not redirected.
+The new VPC and RDS are created. The private encrypted micro instance is in
+`ap-south-1c`, resource ID `db-3JVMXNZ43HN2PRVLUOVJWQSAQU`, with 20 GiB storage.
+The minimum-size cap is being reconciled; Roamie app deployment remains pending.
+No Roamie application or database has been initialized on either target yet.
+
+The earlier approved in-place rename completed before this plan changed. The
+retained source is now `development-dbinstance`, still physical resource
+`db-INTIDZYQMZQ65HSYHGPVRMOYII` in the old VPC. Its Mark8ly DSNs were refreshed
+without changing credentials, and both existing API Lambdas returned database
+readiness 200. The reference-only hosted refresh also succeeded, with migrations
+skipped. Do not retire or repurpose this stack during the parallel build.
+
+Roamie's separate `roamie_development` database and roles, dev API hostname
+`dev-roamie-api.tesserix.app`, eight-connection runtime cap and explicit AI
+deferral are retained. Local dev builds/tests/runs and direct dev pushes/deploys
+are owner-authorized; production and hard-to-recover operations retain their
+named approval requirements. Rebuild the AWS wrapper for the verified new RDS
+endpoint before selecting its initializer task.
+
+## Previous target and preparation history — 8 December 2026
 
 Current execution status: the development ECR repository, GitHub environment,
 Roamie development OIDC trust, and delegated public Route 53 zone

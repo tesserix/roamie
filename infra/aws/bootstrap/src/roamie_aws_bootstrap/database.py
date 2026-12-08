@@ -106,7 +106,7 @@ def main() -> None:
     env = resolve_environment(os.environ, AwsBoundary())
     host = env.get("PGHOST", "")
     if host not in {
-        "development-dbinstance.cjyq4ycy6k97.ap-south-1.rds.amazonaws.com",
+        "development-shared-postgres.cjyq4ycy6k97.ap-south-1.rds.amazonaws.com",
     }:
         raise ValueError("a known shared development database is required")
     secret_arn = env.get("SHARED_DB_ADMIN_SECRET_ARN", "")
