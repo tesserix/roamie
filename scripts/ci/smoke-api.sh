@@ -56,7 +56,7 @@ if [[ "${SMOKE_AUTH_PROVIDER:-zitadel}" == cognito ]]; then
     -e COGNITO_IOS_CLIENT_ID=smokeios1 -e COGNITO_ANDROID_CLIENT_ID=smokeandroid1
     -e COGNITO_DOCS_CLIENT_ID=smokebrowser1 -e COGNITO_GOOGLE_ENABLED=true
     -e 'SWAGGER_ALLOWED_EMAILS=["owner@example.com","colleague@example.com"]'
-    -e SWAGGER_SESSION_KEY=MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY)
+    -e "SWAGGER_SESSION_KEY=$(printf '00000000000000000000000000000000' | openssl base64 -A | tr -d '=')")
 fi
 # Copy the public CA into each container; never mount the server's private key.
 docker create --name "$smoke_name-api" --network "$smoke_name" \

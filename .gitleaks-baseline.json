@@ -1,0 +1,49 @@
+[
+  {
+    "RuleID": "generic-api-key",
+    "Description": "Detected a Generic API Key, potentially exposing access to various services and sensitive operations.",
+    "StartLine": 614,
+    "EndLine": 614,
+    "StartColumn": 19,
+    "EndColumn": 87,
+    "Match": "SWAGGER_SESSION_KEY\" => \"REDACTED\"",
+    "Secret": "REDACTED",
+    "File": "services/api/src/auth.rs",
+    "SymlinkFile": "",
+    "Commit": "34802e313d84b66c3c99c3ff5a89b3c772b3d23a",
+    "Link": "https://github.com/tesserix/roamie/blob/34802e313d84b66c3c99c3ff5a89b3c772b3d23a/services/api/src/auth.rs#L614",
+    "Entropy": 4.600456,
+    "Author": "sam123ben",
+    "Email": "samyak.rout@gmail.com",
+    "Date": "2026-12-08T21:05:16Z",
+    "Message": "feat(auth): restrict development Swagger to approved Google users",
+    "Tags": [],
+    "Fingerprint": "34802e313d84b66c3c99c3ff5a89b3c772b3d23a:services/api/src/auth.rs:generic-api-key:614",
+    "ReviewNote": "Synthetic unissued test-only key; replaced with generated fixture bytes. This baseline matches only the exact historical metadata, never a path/rule-wide exclusion."
+  },
+  {
+    "RuleID": "generic-api-key",
+    "Description": "Detected a Generic API Key, potentially exposing access to various services and sensitive operations.",
+    "StartLine": 614,
+    "EndLine": 614,
+    "StartColumn": 19,
+    "EndColumn": 87,
+    "Match": "SWAGGER_SESSION_KEY\" => \"REDACTED\"",
+    "Secret": "REDACTED",
+    "File": "services/api/src/auth.rs",
+    "SymlinkFile": "",
+    "Commit": "34802e313d84b66c3c99c3ff5a89b3c772b3d23a",
+    "Link": "https://github.com/tesserix/roamie/blob/34802e313d84b66c3c99c3ff5a89b3c772b3d23a/services/api/src/auth.rs#L614",
+    "Entropy": 4,
+    "Author": "sam123ben",
+    "Email": "samyak.rout@gmail.com",
+    "Date": "2026-12-08T21:05:16Z",
+    "Message": "feat(auth): restrict development Swagger to approved Google users",
+    "Tags": [
+      "decoded:base64",
+      "decode-depth:1"
+    ],
+    "Fingerprint": "34802e313d84b66c3c99c3ff5a89b3c772b3d23a:services/api/src/auth.rs:generic-api-key:614",
+    "ReviewNote": "Synthetic unissued test-only key; replaced with generated fixture bytes. This baseline matches only the exact historical metadata, never a path/rule-wide exclusion."
+  }
+]

@@ -598,6 +598,10 @@ mod development_tests {
 mod cognito_config_tests {
     use super::*;
     fn environment(key: &str) -> Option<String> {
+        if key == "SWAGGER_SESSION_KEY" {
+            use base64::Engine;
+            return Some(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode([7; 32]));
+        }
         Some(
             match key {
                 "AUTH_PROVIDER" => "cognito",
@@ -611,7 +615,6 @@ mod cognito_config_tests {
                 "COGNITO_DOCS_CLIENT_ID" => "browserclient123",
                 "COGNITO_GOOGLE_ENABLED" => "true",
                 "SWAGGER_ALLOWED_EMAILS" => r#"["owner@example.com","colleague@example.com"]"#,
-                "SWAGGER_SESSION_KEY" => "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY",
                 _ => return None,
             }
             .into(),
