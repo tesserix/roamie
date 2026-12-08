@@ -31,5 +31,5 @@ data "aws_caller_identity" "current" {
 
 variable "google_enabled" {
   type    = bool
-  default = false
+  default = true
 }

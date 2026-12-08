@@ -25,6 +25,7 @@ pub fn development_mode(flag: &str, development_build: bool) -> anyhow::Result<b
 const MAX_RESPONSE: usize = 32 * 1024;
 
 pub struct Config {
+    pub cognito: bool,
     pub public: Option<PublicConfig>,
     pub issuer: String,
     pub audience: String,
@@ -37,6 +38,9 @@ pub struct Config {
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PublicConfig {
+    pub provider: String,
+    pub authorization_endpoint: String,
+    pub token_endpoint: String,
     pub issuer: String,
     pub organization_id: String,
     pub project_id: String,
@@ -57,6 +61,11 @@ impl Config {
                 .filter(|v| !v.trim().is_empty())
                 .ok_or_else(|| anyhow::anyhow!("{key} is required"))
         };
+        let provider = input("AUTH_PROVIDER").unwrap_or_else(|| "zitadel".into());
+        if provider == "cognito" {
+            return Self::cognito(&input);
+        }
+        anyhow::ensure!(provider == "zitadel", "unsupported identity provider");
         let issuer = required("ZITADEL_ISSUER")?;
         let url = reqwest::Url::parse(&issuer)?;
         anyhow::ensure!(
@@ -98,6 +107,9 @@ impl Config {
             "at least one social provider is required"
         );
         let public = PublicConfig {
+            provider: "zitadel".into(),
+            authorization_endpoint: format!("{issuer}/oauth/v2/authorize"),
+            token_endpoint: format!("{issuer}/oauth/v2/token"),
             issuer: issuer.clone(),
             organization_id: organization.clone(),
             project_id: audience.clone(),
@@ -108,12 +120,74 @@ impl Config {
         let mut clients: HashSet<String> = [ios, android].into();
         clients.extend(browser);
         Ok(Self {
+            cognito: false,
             jwks_url: format!("{issuer}/oauth/v2/keys"),
             userinfo_url: format!("{issuer}/oidc/v1/userinfo"),
             issuer,
             clients,
             audience,
             organization,
+            public: Some(public),
+        })
+    }
+}
+
+impl Config {
+    fn cognito(input: &impl Fn(&str) -> Option<String>) -> anyhow::Result<Self> {
+        let required = |key| {
+            input(key)
+                .filter(|v| !v.trim().is_empty())
+                .ok_or_else(|| anyhow::anyhow!("{key} is required"))
+        };
+        anyhow::ensure!(
+            required("ROAMIE_STAGE")? == "development",
+            "Cognito cutover is development-only"
+        );
+        let pool = required("COGNITO_USER_POOL_ID")?;
+        let hosted = required("COGNITO_HOSTED_ORIGIN")?;
+        anyhow::ensure!(
+            pool == "ap-south-1_ziaXoE5Ax"
+                && hosted
+                    == "https://roamie-development-737498657979.auth.ap-south-1.amazoncognito.com",
+            "Cognito must use Roamie's dedicated development pool and domain"
+        );
+        anyhow::ensure!(
+            required("COGNITO_GOOGLE_ENABLED")? == "true",
+            "Google federation must be configured before cutover"
+        );
+        let ios = required("COGNITO_IOS_CLIENT_ID")?;
+        let android = required("COGNITO_ANDROID_CLIENT_ID")?;
+        let browser = required("COGNITO_DOCS_CLIENT_ID")?;
+        for id in [&ios, &android, &browser] {
+            anyhow::ensure!(
+                (8..=128).contains(&id.len()) && id.bytes().all(|c| c.is_ascii_alphanumeric()),
+                "invalid Cognito public client ID"
+            );
+        }
+        anyhow::ensure!(
+            ios != android && ios != browser && android != browser,
+            "Cognito requires separate public clients"
+        );
+        let issuer = format!("https://cognito-idp.ap-south-1.amazonaws.com/{pool}");
+        let public = PublicConfig {
+            provider: "cognito".into(),
+            issuer: issuer.clone(),
+            organization_id: String::new(),
+            project_id: String::new(),
+            authorization_endpoint: format!("{hosted}/oauth2/authorize"),
+            token_endpoint: format!("{hosted}/oauth2/token"),
+            client_ids: serde_json::json!({"ios":ios,"android":android}),
+            providers: serde_json::json!({"google":"Google"}),
+            browser_client_id: Some(browser.clone()),
+        };
+        Ok(Self {
+            cognito: true,
+            jwks_url: format!("{issuer}/.well-known/jwks.json"),
+            userinfo_url: format!("{hosted}/oauth2/userInfo"),
+            issuer,
+            audience: String::new(),
+            organization: String::new(),
+            clients: [ios, android, browser].into(),
             public: Some(public),
         })
     }
@@ -131,9 +205,13 @@ pub struct Customer {
     pub email: String,
     #[serde(default)]
     pub name: String,
-    #[serde(skip_serializing)]
+    #[serde(skip_serializing, default, deserialize_with = "verified_email")]
     pub email_verified: bool,
-    #[serde(rename = "urn:zitadel:iam:user:resourceowner:id", skip_serializing)]
+    #[serde(
+        rename = "urn:zitadel:iam:user:resourceowner:id",
+        skip_serializing,
+        default
+    )]
     pub organization: String,
 }
 
@@ -141,6 +219,17 @@ pub struct Customer {
 struct Claims {
     sub: String,
     client_id: String,
+    #[serde(default)]
+    token_use: Option<String>,
+}
+
+fn verified_email<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
+    match serde_json::Value::deserialize(deserializer)? {
+        serde_json::Value::Bool(value) => Ok(value),
+        serde_json::Value::String(value) if value == "true" => Ok(true),
+        serde_json::Value::String(value) if value == "false" => Ok(false),
+        _ => Err(serde::de::Error::custom("invalid verified-email claim")),
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -253,8 +342,13 @@ impl Verifier {
         let key = self.key(&kid).await?;
         let mut validation = Validation::new(Algorithm::RS256);
         validation.set_issuer(&[&self.config.issuer]);
-        validation.set_audience(&[&self.config.audience]);
-        validation.set_required_spec_claims(&["exp", "iss", "aud", "sub"]);
+        if self.config.cognito {
+            validation.validate_aud = false;
+            validation.set_required_spec_claims(&["exp", "iss", "sub"]);
+        } else {
+            validation.set_audience(&[&self.config.audience]);
+            validation.set_required_spec_claims(&["exp", "iss", "aud", "sub"]);
+        }
         validation.validate_nbf = true;
         validation.leeway = 15;
         let claims = decode::<Claims>(token, &key, &validation)
@@ -263,6 +357,7 @@ impl Verifier {
         if claims.sub.is_empty()
             || claims.sub.len() > 200
             || !self.config.clients.contains(&claims.client_id)
+            || (self.config.cognito && claims.token_use.as_deref() != Some("access"))
         {
             return Err(AuthError::Required);
         }
@@ -281,7 +376,7 @@ impl Verifier {
         }
         let customer: Customer = bounded_json(response).await?;
         if customer.sub != claims.sub
-            || customer.organization != self.config.organization
+            || (!self.config.cognito && customer.organization != self.config.organization)
             || !customer.email_verified
             || customer.email.len() > 254
             || !customer.email.contains('@')
@@ -378,6 +473,7 @@ mod config_tests {
             let result = Config::from_lookup(|key| {
                 Some(
                     match key {
+                        "AUTH_PROVIDER" => return None,
                         "ZITADEL_ISSUER" => "https://auth.tesserix.app",
                         "ROAMIE_STAGE" => stage,
                         "ZITADEL_DOCS_CLIENT_ID" => "999",
@@ -397,6 +493,7 @@ mod config_tests {
     fn absent_facebook_does_not_disable_configured_social_providers() {
         let config = Config::from_lookup(|key| match key {
             "ZITADEL_ISSUER" => Some("https://auth.tesserix.app".into()),
+            "AUTH_PROVIDER" => None,
             "ZITADEL_FACEBOOK_IDP_ID" => None,
             "ZITADEL_DOCS_CLIENT_ID" => None,
             _ => Some("123".into()),
@@ -418,5 +515,56 @@ mod development_tests {
         assert!(development_mode("false", false).is_err());
         assert!(development_mode("False", true).is_err());
         assert!(development_mode("", true).is_err());
+    }
+}
+
+#[cfg(test)]
+mod cognito_config_tests {
+    use super::*;
+    fn environment(key: &str) -> Option<String> {
+        Some(
+            match key {
+                "AUTH_PROVIDER" => "cognito",
+                "ROAMIE_STAGE" => "development",
+                "COGNITO_USER_POOL_ID" => "ap-south-1_ziaXoE5Ax",
+                "COGNITO_HOSTED_ORIGIN" => {
+                    "https://roamie-development-737498657979.auth.ap-south-1.amazoncognito.com"
+                }
+                "COGNITO_IOS_CLIENT_ID" => "iosclient123",
+                "COGNITO_ANDROID_CLIENT_ID" => "androidclient123",
+                "COGNITO_DOCS_CLIENT_ID" => "browserclient123",
+                "COGNITO_GOOGLE_ENABLED" => "true",
+                _ => return None,
+            }
+            .into(),
+        )
+    }
+    #[test]
+    fn cognito_uses_the_dedicated_dev_pool_and_hosted_endpoints() {
+        let config = Config::from_lookup(environment).expect("Cognito config");
+        assert_eq!(
+            config.issuer,
+            "https://cognito-idp.ap-south-1.amazonaws.com/ap-south-1_ziaXoE5Ax"
+        );
+        assert!(config.jwks_url.ends_with("/.well-known/jwks.json"));
+        let public = config.public.unwrap();
+        assert_eq!(public.token_endpoint,"https://roamie-development-737498657979.auth.ap-south-1.amazoncognito.com/oauth2/token");
+        assert_eq!(public.providers["google"], "Google");
+    }
+    #[test]
+    fn cognito_rejects_foreign_pools_production_and_incomplete_google_setup() {
+        for (key, value) in [
+            ("ROAMIE_STAGE", "production"),
+            ("COGNITO_USER_POOL_ID", "ap-south-1_other"),
+            ("COGNITO_HOSTED_ORIGIN", "https://attacker.example"),
+            ("COGNITO_GOOGLE_ENABLED", "false"),
+        ] {
+            assert!(Config::from_lookup(|name| if name == key {
+                Some(value.into())
+            } else {
+                environment(name)
+            })
+            .is_err());
+        }
     }
 }

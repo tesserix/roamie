@@ -226,28 +226,27 @@ No live payment or booking executor is established.
 
 ## 5. Identity and access
 
-Current native clients use Zitadel authorization code + PKCE, Google and Apple,
-with refresh tokens in SecureStore. The API verifies RS256, issuer, project
-audience, allowed client, organization, UserInfo subject and verified email.
-`auth.tesserix.app` is a shared platform dependency, not a Roamie-owned service.
-AWS development must keep authentication enabled.
+AWS development uses the dedicated Cognito Lite pool `ap-south-1_ziaXoE5Ax`.
+Its separate browser/iOS/Android public clients use authorization code + PKCE.
+Google federation uses the dedicated `roamie-development-cognito` OAuth client
+in `tesseracthub-480811`; the exact Google callback is documented in
+`infra/aws/identity/README.md`. Google credentials stay in dev SSM SecureStrings.
 
-The foundation target is Cognito, but the existing verifier and mobile discovery
-contract are Zitadel-specific. Creating a pool alone does not migrate sign-in.
-Moving sign-in requires a compatible mobile flow, provider configuration,
-redirects and an old-to-new subject mapping; existing ownership must remain
-stable. Initial development can exercise the existing shared IdP against an
-isolated dev database. This is a recorded transitional dependency, **not a claim
-that authentication has moved to AWS**. No users have been imported or relinked.
-
-Manager callbacks use signed profile snapshots, workload secrets and private
-mesh admission. Do not publicly expose `/internal/v1/travel/*` to make cross-
-cloud callbacks work. They remain unavailable in the non-AI development phase.
+The dev API validates the pool issuer, signature, expiry, allowed `client_id`
+and `token_use=access`, then verifies the matching UserInfo subject and verified
+email. Swagger and mobile use Cognito's hosted endpoints and supported scopes.
+Refresh tokens stay in SecureStore; a provider change clears old mobile sessions.
+Production retains the existing Zitadel code path and Google/Apple providers.
+Existing subjects are not imported, relinked by email, or reassigned: a Cognito
+identity is a new account, and old dev ownership records remain unchanged.
 
 ## 6. Secrets
 
 AWS foundation explicitly supersedes the inherited OpenBao default **for this
-migration**: copy unchanged into SSM SecureString under `/roamie/development/`.
+migration**: product secrets use SSM SecureString under `/roamie/development/`.
+The owner-approved exception is the shared development Resend sending key in
+Secrets Manager, owned by `aws-foundation/shared/development/messaging` and
+referenced via `/platform/development/messaging/resend-api-key-arn`.
 Never overwrite a different value, rotate during the copy or delete originals.
 
 | Application value | Current source / consumer | Proposed SSM suffix |
@@ -255,7 +254,7 @@ Never overwrite a different value, rotate during the copy or delete originals.
 | PGPASSWORD, PGUSER | `roamie-postgres-runtime`; API and worker | `db/runtime-password`, `db/runtime-user` |
 | Migration credentials | `roamie-postgres-app`; migration only | `db/migration-password`, `db/migration-user` |
 | PLACES_API_KEY | `roamie-api-secrets`; OpenBao `roamie/app/roamie-api-places-key` | `places/api-key` |
-| RESEND_API_KEY | Live `roamie-api-secrets`; source path must be checked in owning live ExternalSecret | `resend/api-key` |
+| RESEND_API_KEY | Shared OpenBao `homechef/homechef-api/fe3dr-resend-api-key`, confirmed through `mark8ly-resend` | Shared dev Secrets Manager ARN; old product SSM copies are not runtime inputs |
 | TRAVEL_MCP_API_KEY | OpenBao `roamie/app/roamie-mcp-api-token` | Deferred with MCP |
 | OCR_KEY_SECRET | OpenBao `roamie/app/roamie-api-ocr-key` | Deferred with OCR |
 | TRIP_MANAGER_* | Mounted bridge secret; API and GCP manager | Deferred; do not copy authority before boundary review |
@@ -270,8 +269,8 @@ not appear as plaintext IaC/Lambda environment values or stack outputs.
 |---|---|---|
 | Google Places | Nearby and destination lookup | Preserve API-key API calls over TLS; verify key restrictions support AWS NAT egress |
 | FX provider | Exchange-rate lookup | Preserve existing adapter/timeouts over TLS |
-| Resend | Group reminders | SSM credential, dev recipient allowlist on every send |
-| Zitadel | Shared sign-in / JWKS / UserInfo | Transitional shared platform dependency; see identity section |
+| Resend | Group reminders | Shared dev Secrets Manager credential, dev recipient allowlist on every send |
+| Cognito / Google | Dev sign-in / JWKS / UserInfo | Dedicated Roamie dev identity; production keeps Zitadel |
 | Vertex / Google Translation / TypeSafe | AI generation, speech, translation and review | Disabled/deferred; no direct-provider fallback |
 | GCP document-intelligence | OCR, signed uploads, extraction jobs | Disabled/deferred |
 | APNs / Expo / local notifications | Mobile reminders | Existing local notifications remain; no server push sender established |
@@ -350,7 +349,7 @@ or compliance acceptance is implied by infrastructure checks.
 | Dev infrastructure | Not deployed | Account-checked SST diff, build/smoke, private RDS, secrets, task health |
 | Non-AI flows | Not verified | Sign-in, account/profile/group CRUD, FX/nearby, media render and isolated email |
 | AI / OCR / planning / MCP | Explicitly deferred | Separate boundary review, authenticated transport, callback ownership |
-| Cognito / native dev build | Not migrated | Subject mapping, provider redirects, dev-only EAS profile, device acceptance |
+| Cognito / native dev build | API/mobile contract switched to dedicated dev pool | Physical device acceptance and delivery of the updated native dev build remain separate; old subjects are not automatically linked |
 | Prod / rehearsal / cutover / retirement | Not started | Separate named approvals and the foundation phase gates |
 
 ## Development execution and recovery checklist

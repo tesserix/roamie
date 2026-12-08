@@ -11,6 +11,8 @@ class Boundary(Protocol):
 
     def parameter(self, name: str) -> tuple[str, str]: ...
 
+    def secret(self, arn: str) -> str: ...
+
 
 SECRET_ENV = frozenset(
     {
@@ -38,7 +40,11 @@ def resolve_environment(env: Mapping[str, str], boundary: Boundary) -> dict[str,
     for key, name in raw.items():
         if key not in SECRET_ENV or not isinstance(name, str):
             raise ValueError("unsupported secret environment name")
-        if not re.fullmatch(
+        shared_resend = key == "RESEND_API_KEY" and re.fullmatch(
+            r"arn:aws:secretsmanager:ap-south-1:737498657979:secret:/shared/development/resend/api-key-[A-Za-z0-9]{6}",
+            name,
+        )
+        if not shared_resend and not re.fullmatch(
             r"/roamie/development/[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*", name
         ):
             raise ValueError("parameter must belong to Roamie development")
@@ -46,7 +52,10 @@ def resolve_environment(env: Mapping[str, str], boundary: Boundary) -> dict[str,
     resolved = dict(env)
     resolved.pop("SSM_PARAMETERS", None)
     for key, name in parameters.items():
-        kind, value = boundary.parameter(name)
+        if name.startswith("arn:aws:secretsmanager:"):
+            kind, value = "SecureString", boundary.secret(name)
+        else:
+            kind, value = boundary.parameter(name)
         if kind != "SecureString" or not value:
             raise ValueError("a nonempty SecureString parameter is required")
         resolved[key] = value
@@ -63,6 +72,9 @@ class AwsBoundary:
         )
         self.sts = boto3.client("sts", region_name="ap-south-1", config=config)
         self.ssm = boto3.client("ssm", region_name="ap-south-1", config=config)
+        self.secrets = boto3.client(
+            "secretsmanager", region_name="ap-south-1", config=config
+        )
 
     def account_id(self) -> str:
         return self.sts.get_caller_identity()["Account"]
@@ -70,6 +82,9 @@ class AwsBoundary:
     def parameter(self, name: str) -> tuple[str, str]:
         parameter = self.ssm.get_parameter(Name=name, WithDecryption=True)["Parameter"]
         return parameter.get("Type", ""), parameter.get("Value", "")
+
+    def secret(self, arn: str) -> str:
+        return str(self.secrets.get_secret_value(SecretId=arn).get("SecretString", ""))
 
 
 def main() -> None:

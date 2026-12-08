@@ -7,6 +7,7 @@ import { AuthProvider, useAuth } from '../auth';
 import { session } from '../auth-client';
 
 const mockStore = new Map<string, string>();
+const mockAuthRequests: Record<string, unknown>[] = [];
 const mockBrowsers: (() => void)[] = [];
 jest.mock('@react-native-async-storage/async-storage', () => ({ getItem: jest.fn(async () => null), setItem: jest.fn(async () => {}) }));
 jest.mock('expo-secure-store', () => ({
@@ -17,7 +18,7 @@ jest.mock('expo-secure-store', () => ({
 }));
 jest.mock('expo-web-browser', () => ({ maybeCompleteAuthSession: jest.fn() }));
 jest.mock('expo-auth-session', () => ({
-  AuthRequest: function AuthRequest() { return { state: 'state-1', codeVerifier: 'verifier-1', makeAuthUrlAsync: async () => 'https://auth.tesserix.app/oauth/v2/authorize?state=state-1', promptAsync: () => new Promise(resolve => { mockBrowsers.push(() => resolve({ type: 'dismiss' })); }) }; },
+  AuthRequest: function AuthRequest(options: Record<string, unknown>) { mockAuthRequests.push(options); return { state: 'state-1', codeVerifier: 'verifier-1', makeAuthUrlAsync: async () => 'https://auth.tesserix.app/oauth/v2/authorize?state=state-1', promptAsync: () => new Promise(resolve => { mockBrowsers.push(() => resolve({ type: 'dismiss' })); }) }; },
   exchangeCodeAsync: jest.fn(),
   ResponseType: { Code: 'code' }, Prompt: { Login: 'login' },
 }));
@@ -34,6 +35,7 @@ beforeEach(async () => {
   jest.replaceProperty(Platform, 'OS', 'android');
   jest.spyOn(Linking, 'getInitialURL').mockResolvedValue(null);
   mockStore.clear();
+  mockAuthRequests.splice(0);
   await session.clear();
   global.fetch = jest.fn<typeof fetch>(async input => String(input).endsWith('/v1/auth/me')
     ? { ok: true, status: 200, json: async () => ({ sub: 'traveller', email: 'traveller@example.com', name: 'Traveller' }) } as Response
@@ -123,4 +125,19 @@ test('signing out discards a pending sign-in before a later cold-start redirect'
   await render(<AuthProvider><Who /></AuthProvider>);
   expect(await screen.findByText('signed out')).toBeTruthy();
   expect(AuthSession.exchangeCodeAsync).not.toHaveBeenCalled();
+});
+
+test('Cognito Google sign-in uses PKCE and resumes through its hosted token endpoint', async () => {
+  const hosted='https://roamie-development-737498657979.auth.ap-south-1.amazoncognito.com';
+  const cognito={...config,provider:'cognito',issuer:'https://cognito-idp.ap-south-1.amazonaws.com/ap-south-1_ziaXoE5Ax',
+    organizationId:'',projectId:'',providers:{google:'Google'},authorizationEndpoint:`${hosted}/oauth2/authorize`,tokenEndpoint:`${hosted}/oauth2/token`};
+  global.fetch=jest.fn<typeof fetch>(async input=>String(input).endsWith('/v1/auth/me')
+    ? {ok:true,status:200,json:async()=>({sub:'traveller',email:'traveller@example.com',name:'Traveller'})} as Response
+    : {ok:true,status:200,json:async()=>cognito} as Response);
+  await startSignInThenLoseProcess();
+  expect(mockAuthRequests[0]).toEqual(expect.objectContaining({usePKCE:true,scopes:['openid','email','profile'],extraParams:{identity_provider:'Google'}}));
+  jest.spyOn(Linking,'getInitialURL').mockResolvedValue('roamie:/auth/callback?code=code-1&state=state-1');
+  await render(<AuthProvider><Who /></AuthProvider>);
+  expect(await screen.findByText('traveller@example.com')).toBeTruthy();
+  expect(AuthSession.exchangeCodeAsync).toHaveBeenCalledWith(expect.objectContaining({clientId:'android',extraParams:{code_verifier:'verifier-1'}}),expect.objectContaining({tokenEndpoint:`${hosted}/oauth2/token`}));
 });

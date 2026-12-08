@@ -5,6 +5,9 @@ export type Provider = 'google' | 'apple';
 export type NativePlatform = 'ios' | 'android';
 export type Customer = { sub: string; email: string; name: string };
 export type AuthConfig = {
+  provider?: 'zitadel' | 'cognito';
+  authorizationEndpoint?: string;
+  tokenEndpoint?: string;
   issuer: string;
   organizationId: string;
   projectId: string;
@@ -90,12 +93,31 @@ export async function authFetch(path: string, init?: RequestInit): Promise<Respo
   finally { clearTimeout(timeout); }
 }
 
+export function authEndpoints(config: AuthConfig) {
+  return config.provider === 'cognito'
+    ? {authorizationEndpoint: config.authorizationEndpoint!, tokenEndpoint: config.tokenEndpoint!}
+    : {authorizationEndpoint: `${config.issuer}/oauth/v2/authorize`, tokenEndpoint: `${config.issuer}/oauth/v2/token`};
+}
+
+export function authScopes(config: AuthConfig, provider?: Provider): string[] {
+  if (config.provider === 'cognito') return ['openid', 'email', 'profile'];
+  return ['openid', 'email', 'profile', 'offline_access', 'urn:zitadel:iam:user:resourceowner',
+    `urn:zitadel:iam:org:id:${config.organizationId}`, `urn:zitadel:iam:org:project:id:${config.projectId}:aud`,
+    ...(provider ? [`urn:zitadel:iam:org:idp:id:${config.providers[provider]}`] : [])];
+}
+
 export async function loadAuthConfig(): Promise<AuthConfig> {
   const response = await authFetch('/v1/auth/config');
   if (!response.ok) throw new Error('Sign-in is temporarily unavailable. Please try again.');
   const config = await response.json() as AuthConfig;
-  if (config.issuer !== 'https://auth.tesserix.app' || !config.organizationId || !config.projectId ||
-      !config.clientIds?.ios || !config.clientIds.android || ![config.providers?.google, config.providers?.apple].some(id => typeof id === 'string' && id.trim().length > 0)) {
+  const hosted = 'https://roamie-development-737498657979.auth.ap-south-1.amazoncognito.com';
+  const trusted = config.provider === 'cognito'
+    ? config.issuer === 'https://cognito-idp.ap-south-1.amazonaws.com/ap-south-1_ziaXoE5Ax'
+      && config.authorizationEndpoint === `${hosted}/oauth2/authorize` && config.tokenEndpoint === `${hosted}/oauth2/token`
+      && config.providers?.google === 'Google'
+    : (!config.provider || config.provider === 'zitadel') && config.issuer === 'https://auth.tesserix.app' && !!config.organizationId && !!config.projectId;
+  if (!trusted || !config.clientIds?.ios || !config.clientIds.android ||
+      ![config.providers?.google, config.providers?.apple].some(id => typeof id === 'string' && id.trim().length > 0)) {
     throw new Error('Sign-in is not configured yet. Please try again later.');
   }
   return config;
@@ -149,7 +171,7 @@ export const session = {
     const expected = revision;
     const request = (async () => {
       try {
-        const tokens = await authDeadline(AuthSession.refreshAsync({ clientId: previous.config.clientIds[previous.platform], refreshToken: previous.refreshToken }, { tokenEndpoint: `${previous.config.issuer}/oauth/v2/token` }));
+        const tokens = await authDeadline(AuthSession.refreshAsync({ clientId: previous.config.clientIds[previous.platform], refreshToken: previous.refreshToken }, authEndpoints(previous.config)));
         if (expected !== revision) throw new Error(SIGN_IN);
         await session.accept({ ...tokens, refreshToken: tokens.refreshToken ?? previous.refreshToken }, previous.customer, previous.config, previous.platform, expected);
         return tokens.accessToken;
@@ -172,7 +194,7 @@ export const session = {
       await session.clear(); return;
     }
     try {
-      const tokens = await authDeadline(AuthSession.refreshAsync({ clientId: config.clientIds[platform], refreshToken: saved.refreshToken }, { tokenEndpoint: `${config.issuer}/oauth/v2/token` }));
+      const tokens = await authDeadline(AuthSession.refreshAsync({ clientId: config.clientIds[platform], refreshToken: saved.refreshToken }, authEndpoints(config)));
       if (expected !== revision) return;
       const renewed = { ...tokens, refreshToken: tokens.refreshToken ?? saved.refreshToken };
       await persist({ ...saved, config, ...renewed, expiresAt: 0 }, expected);
@@ -197,7 +219,7 @@ export const session = {
     if (!previous) return true;
     const controller = new AbortController();
     try {
-      const response = await authDeadline(fetch(`${previous.config.issuer}/oauth/v2/revoke`, {
+      const response = await authDeadline(fetch(previous.config.provider === 'cognito' ? `${new URL(authEndpoints(previous.config).tokenEndpoint).origin}/oauth2/revoke` : `${previous.config.issuer}/oauth/v2/revoke`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: new URLSearchParams({ client_id: previous.config.clientIds[previous.platform], token: previous.refreshToken, token_type_hint: 'refresh_token' }).toString(),

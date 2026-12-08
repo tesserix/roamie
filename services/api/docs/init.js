@@ -20,11 +20,11 @@ async function start() {
     ui.initOAuth({
       clientId: config.browserClientId, appName: 'Roamie development API',
       usePkceWithAuthorizationCodeGrant: true,
-      scopes: ['openid', 'email', 'profile',
+      scopes: config.provider === 'cognito' ? ['openid', 'email', 'profile'] : ['openid', 'email', 'profile',
         `urn:zitadel:iam:org:project:id:${config.projectId}:aud`,
         `urn:zitadel:iam:org:id:${config.organizationId}`,
         `urn:zitadel:iam:org:idp:id:${config.providers.google}`],
-      additionalQueryStringParams: { prompt: 'select_account' },
+      additionalQueryStringParams: { prompt: 'select_account', ...(config.provider === 'cognito' ? {identity_provider: 'Google'} : {}) },
     });
   }
 }

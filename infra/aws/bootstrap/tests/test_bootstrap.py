@@ -16,6 +16,9 @@ class Boundary:
     def account_id(self) -> str:
         return self.account
 
+    def secret(self, arn: str) -> str:
+        raise AssertionError("unexpected shared secret read")
+
     def parameter(self, name: str) -> tuple[str, str]:
         self.reads.append(name)
         return self.kind, "synthetic-not-a-real-secret"
@@ -85,3 +88,39 @@ def test_invalid_maps_are_rejected_before_reading_values(mapping: object) -> Non
 def test_plaintext_parameters_are_refused() -> None:
     with pytest.raises(ValueError):
         resolve_environment(config(), Boundary(kind="String"))
+
+
+SHARED_RESEND = "arn:aws:secretsmanager:ap-south-1:737498657979:secret:/shared/development/resend/api-key-Abc123"
+
+
+def test_shared_resend_secret_is_loaded_from_secrets_manager() -> None:
+    class SharedBoundary(Boundary):
+        def secret(self, arn: str) -> str:
+            self.reads.append(arn)
+            return "synthetic-resend-key"
+
+    env = config()
+    env["SSM_PARAMETERS"] = json.dumps({"RESEND_API_KEY": SHARED_RESEND})
+    boundary = SharedBoundary()
+    assert (
+        resolve_environment(env, boundary)["RESEND_API_KEY"] == "synthetic-resend-key"
+    )
+    assert boundary.reads == [SHARED_RESEND]
+
+
+@pytest.mark.parametrize(
+    "key,arn",
+    [
+        ("PGPASSWORD", SHARED_RESEND),
+        ("RESEND_API_KEY", SHARED_RESEND.replace("737498657979", "838547582458")),
+        ("RESEND_API_KEY", SHARED_RESEND.replace("/development/", "/production/")),
+        ("RESEND_API_KEY", SHARED_RESEND.replace("resend/api-key", "other/api-key")),
+    ],
+)
+def test_other_shared_secret_access_is_refused(key: str, arn: str) -> None:
+    env = config()
+    env["SSM_PARAMETERS"] = json.dumps({key: arn})
+    boundary = Boundary()
+    with pytest.raises(ValueError):
+        resolve_environment(env, boundary)
+    assert boundary.reads == []

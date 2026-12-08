@@ -326,7 +326,7 @@ fn document(config: Option<&PublicConfig>) -> Value {
     paths["/v1/fx"]["get"]["parameters"] = json!([{"name":"base","in":"query","required":true,"schema":{"type":"string","pattern":"^[A-Za-z]{3}$"}}]);
     paths["/v1/groups"]["get"]["parameters"] = json!([{"name":"after","in":"query","required":false,"schema":{"type":"string","format":"uuid"}}]);
     let mut scopes = json!({"openid":"Verify account identity","email":"Verified email","profile":"Account profile"});
-    if let Some(config) = config {
+    if let Some(config) = config.filter(|config| config.provider == "zitadel") {
         scopes[format!("urn:zitadel:iam:org:project:id:{}:aud", config.project_id)] =
             json!("Roamie API audience");
         scopes[format!("urn:zitadel:iam:org:id:{}", config.organization_id)] =
@@ -335,9 +335,43 @@ fn document(config: Option<&PublicConfig>) -> Value {
             scopes[format!("urn:zitadel:iam:org:idp:id:{id}")] = json!("Google sign-in or signup");
         }
     }
+    let authorization_url = config
+        .map(|c| c.authorization_endpoint.as_str())
+        .unwrap_or("https://auth.tesserix.app/oauth/v2/authorize");
+    let token_url = config
+        .map(|c| c.token_endpoint.as_str())
+        .unwrap_or("https://auth.tesserix.app/oauth/v2/token");
     json!({"openapi":"3.1.0","info":{"title":"Roamie API","version":env!("CARGO_PKG_VERSION"),"description":"Sign in with Google using Authorize (authorization code with PKCE). API requests use your verified Roamie account and enforce ownership. AI-dependent flows remain deferred on AWS development. Destructive operations modify development data."},
         "servers":[{"url":"/"}],"security":[{"google":["openid","email","profile"]},{"bearer":[]}],"paths":paths,
         "components":{"schemas":generator.take_definitions(),"securitySchemes":{
             "bearer":{"type":"http","scheme":"bearer","bearerFormat":"JWT"},
-            "google":{"type":"oauth2","description":"Google signup/sign-in through Tesserix; public client using S256 PKCE, no client secret.","flows":{"authorizationCode":{"authorizationUrl":"https://auth.tesserix.app/oauth/v2/authorize","tokenUrl":"https://auth.tesserix.app/oauth/v2/token","scopes":scopes}}}}}})
+            "google":{"type":"oauth2","description":"Google signup/sign-in through Tesserix; public client using S256 PKCE, no client secret.","flows":{"authorizationCode":{"authorizationUrl":authorization_url,"tokenUrl":token_url,"scopes":scopes}}}}}})
+}
+
+#[cfg(test)]
+mod cognito_docs_tests {
+    use super::*;
+    #[test]
+    fn cognito_spec_uses_hosted_endpoints_and_only_supported_scopes() {
+        let hosted = "https://roamie-development-737498657979.auth.ap-south-1.amazoncognito.com";
+        let config = PublicConfig {
+            provider: "cognito".into(),
+            issuer: "https://cognito-idp.ap-south-1.amazonaws.com/ap-south-1_ziaXoE5Ax".into(),
+            authorization_endpoint: format!("{hosted}/oauth2/authorize"),
+            token_endpoint: format!("{hosted}/oauth2/token"),
+            organization_id: String::new(),
+            project_id: String::new(),
+            client_ids: json!({"ios":"ios","android":"android"}),
+            providers: json!({"google":"Google"}),
+            browser_client_id: Some("browser".into()),
+        };
+        let spec = document(Some(&config));
+        let flow = &spec["components"]["securitySchemes"]["google"]["flows"]["authorizationCode"];
+        assert_eq!(
+            flow["authorizationUrl"],
+            format!("{hosted}/oauth2/authorize")
+        );
+        assert_eq!(flow["tokenUrl"], format!("{hosted}/oauth2/token"));
+        assert_eq!(flow["scopes"].as_object().unwrap().len(), 3);
+    }
 }

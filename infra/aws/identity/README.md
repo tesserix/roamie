@@ -11,18 +11,18 @@ Only authorization-code OAuth grants are enabled; public clients have no client
 secret. The browser callback is restricted to the dev Swagger callback. Existing
 Mark8ly Cognito pools and Roamie's production identity are not managed here.
 
-Google federation remains disabled until a Roamie-owned Google web client is
-registered with this exact redirect URI:
+Google federation uses the dedicated `roamie-development-cognito` Google web
+client in `tesseracthub-480811`, registered with this exact redirect URI:
 
 `https://roamie-development-737498657979.auth.ap-south-1.amazoncognito.com/oauth2/idpresponse`
 
 Store its ID and secret in the dev SSM SecureStrings
 `/roamie/development/auth/google/client-id` and
 `/roamie/development/auth/google/client-secret` using stdin/in-memory APIs.
-Never put credentials on command lines or in source/logs. After credentials and
-the redirect are verified, set the checked-in `google_enabled` default to true,
-review/apply the plan and switch the API/mobile code to the published Cognito
-contract. Creating this stack alone does not change the live API's provider.
+Never put credentials on command lines or in source/logs. The checked-in `google_enabled` default is true. Review/apply the plan before
+deploying the runtime; API, Swagger and mobile consume the same Cognito contract.
+Production retains its existing provider. Client secrets are used only between
+Google and Cognito; public mobile/Swagger clients use code grants with PKCE.
 
 The nonsecret contract is under `/roamie/development/auth/cognito/*` and includes
 issuer, login/token/UserInfo/revocation endpoints, client IDs and Google status.

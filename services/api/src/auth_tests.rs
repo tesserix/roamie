@@ -27,7 +27,11 @@ fn key() -> &'static KeyPair {
 pub fn token(overrides: Value) -> String {
     let mut claims = json!({"sub":"customer-a","iss":"https://identity.example","aud":["roamie-project"],"client_id":"roamie-ios","exp":SystemTime::now().duration_since(UNIX_EPOCH).expect("clock").as_secs()+600});
     for (name, value) in overrides.as_object().expect("overrides") {
-        claims[name] = value.clone();
+        if value.is_null() {
+            claims.as_object_mut().expect("claims").remove(name);
+        } else {
+            claims[name] = value.clone();
+        }
     }
     let der = key().as_der().expect("test DER");
     let mut header = Header::new(Algorithm::RS256);
@@ -56,6 +60,15 @@ fn verifier_with_statuses(
     profile: Value,
     keys_status: axum::http::StatusCode,
     userinfo_status: axum::http::StatusCode,
+) -> (Verifier, Arc<AtomicUsize>) {
+    verifier_for_provider(profile, keys_status, userinfo_status, false)
+}
+
+fn verifier_for_provider(
+    profile: Value,
+    keys_status: axum::http::StatusCode,
+    userinfo_status: axum::http::StatusCode,
+    cognito: bool,
 ) -> (Verifier, Arc<AtomicUsize>) {
     let public = PublicKeyComponents::from(key().public_key());
     let keys = json!({"keys":[{"kty":"RSA","use":"sig","alg":"RS256","kid":"test-key","n":URL_SAFE_NO_PAD.encode(public.n),"e":URL_SAFE_NO_PAD.encode(public.e)}]});
@@ -88,6 +101,7 @@ fn verifier_with_statuses(
     });
     (
         Verifier::new(Config {
+            cognito,
             public: None,
             issuer: "https://identity.example".into(),
             audience: "roamie-project".into(),
@@ -428,5 +442,52 @@ async fn missing_verifier_fails_closed_on_every_customer_route() {
             StatusCode::SERVICE_UNAVAILABLE,
             "{method} {path}"
         );
+    }
+}
+
+#[tokio::test]
+async fn cognito_requires_a_signed_access_token_for_an_allowed_client_and_verified_user() {
+    let mut identity = profile();
+    identity
+        .as_object_mut()
+        .unwrap()
+        .remove("urn:zitadel:iam:user:resourceowner:id");
+    identity["email_verified"] = json!("true");
+    let (verifier, _) = verifier_for_provider(
+        identity,
+        axum::http::StatusCode::OK,
+        axum::http::StatusCode::OK,
+        true,
+    );
+    let access = json!({"aud":null,"token_use":"access"});
+    assert!(verifier.verify(&token(access.clone())).await.is_ok());
+    for invalid in [
+        json!({"token_use":"id"}),
+        json!({"token_use":null}),
+        json!({"client_id":"another-product"}),
+        json!({"iss":"https://another-pool.example"}),
+    ] {
+        let mut claims = access.clone();
+        for (key, value) in invalid.as_object().unwrap() {
+            claims[key] = value.clone();
+        }
+        assert!(matches!(
+            verifier.verify(&token(claims)).await,
+            Err(AuthError::Required)
+        ));
+    }
+    for verified in [json!(false), json!("false")] {
+        let mut identity = profile();
+        identity["email_verified"] = verified;
+        let (unverified, _) = verifier_for_provider(
+            identity,
+            axum::http::StatusCode::OK,
+            axum::http::StatusCode::OK,
+            true,
+        );
+        assert!(matches!(
+            unverified.verify(&token(access.clone())).await,
+            Err(AuthError::Forbidden)
+        ));
     }
 }

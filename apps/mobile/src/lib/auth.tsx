@@ -2,13 +2,13 @@ import * as AuthSession from 'expo-auth-session';
 import * as WebBrowser from 'expo-web-browser';
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import { Linking, Platform } from 'react-native';
-import { AccountVerificationError, developmentAuthDisabled, authDeadline, fetchCustomer, loadAuthConfig, pendingSignIn, providersFor, session, type AuthConfig, type Customer, type NativePlatform, type Provider } from './auth-client';
+import { AccountVerificationError, authEndpoints, authScopes, developmentAuthDisabled, authDeadline, fetchCustomer, loadAuthConfig, pendingSignIn, providersFor, session, type AuthConfig, type Customer, type NativePlatform, type Provider } from './auth-client';
 
 WebBrowser.maybeCompleteAuthSession();
 type Auth = { customer: Customer | null; ready: boolean; busy: boolean; error: string | null; config: AuthConfig | null; retry: () => Promise<void>; signIn: (provider?: Provider) => Promise<void> };
 const Context = createContext<Auth | null>(null);
 const REDIRECT_URI = 'roamie:/auth/callback';
-const endpoints = (config: AuthConfig) => ({ authorizationEndpoint: `${config.issuer}/oauth/v2/authorize`, tokenEndpoint: `${config.issuer}/oauth/v2/token` });
+const endpoints = authEndpoints;
 const signInFailure = (error: unknown) => error instanceof AccountVerificationError ? error.message : 'Sign-in did not finish. Please try again.';
 
 async function completeSignIn(config: AuthConfig, platform: NativePlatform, code: string, codeVerifier: string, expected: number) {
@@ -67,9 +67,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         clientId: config.clientIds[platform], redirectUri: REDIRECT_URI,
         responseType: AuthSession.ResponseType.Code, usePKCE: true,
         prompt: provider ? undefined : AuthSession.Prompt.Login,
-        scopes: ['openid', 'email', 'profile', 'offline_access', 'urn:zitadel:iam:user:resourceowner',
-          `urn:zitadel:iam:org:id:${config.organizationId}`, `urn:zitadel:iam:org:project:id:${config.projectId}:aud`,
-          ...(provider ? [`urn:zitadel:iam:org:idp:id:${config.providers[provider]}`] : [])],
+        scopes: authScopes(config, provider),
+        ...(config.provider === 'cognito' && provider === 'google' ? {extraParams: {identity_provider: 'Google'}} : {}),
       });
       const url = await request.makeAuthUrlAsync(discovery);
       if (!request.codeVerifier) throw new Error('Sign-in did not finish.');

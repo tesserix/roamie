@@ -79,6 +79,14 @@ export default $config({
       }
       return sharedDb.address;
     });
+    const identity = Object.fromEntries(await Promise.all([
+      "user-pool-id", "hosted-origin", "clients/ios", "clients/android", "clients/browser", "google-enabled",
+    ].map(async path => [path, (await aws.ssm.getParameter({
+      name: `/roamie/development/auth/cognito/${path}`, withDecryption: false,
+    })).value])));
+    if (identity["user-pool-id"] !== "ap-south-1_ziaXoE5Ax" || identity["google-enabled"] !== "true") {
+      throw new Error("The dedicated Roamie Cognito Google provider must be ready before runtime cutover");
+    }
     const baseEnvironment = {
       ROAMIE_STAGE: "development",
       AWS_REGION: "ap-south-1",
@@ -92,13 +100,13 @@ export default $config({
       PGDATABASE: "roamie_development",
       PGUSER: "roamie_app",
       PGSSLROOTCERT: "/app/rds-ca.pem",
-      ZITADEL_ISSUER: "https://auth.tesserix.app",
-      ZITADEL_ORG_ID: "386377229942128837",
-      ZITADEL_PROJECT_ID: "392328861469115174",
-      ZITADEL_IOS_CLIENT_ID: "392328865646707494",
-      ZITADEL_ANDROID_CLIENT_ID: "392328864774226726",
-      ZITADEL_GOOGLE_IDP_ID: "386381087862948767",
-      ZITADEL_APPLE_IDP_ID: "389173155337339395",
+      AUTH_PROVIDER: "cognito",
+      COGNITO_USER_POOL_ID: identity["user-pool-id"],
+      COGNITO_HOSTED_ORIGIN: identity["hosted-origin"],
+      COGNITO_IOS_CLIENT_ID: identity["clients/ios"],
+      COGNITO_ANDROID_CLIENT_ID: identity["clients/android"],
+      COGNITO_DOCS_CLIENT_ID: identity["clients/browser"],
+      COGNITO_GOOGLE_ENABLED: identity["google-enabled"],
       RUST_LOG: "info",
     };
     const ssmKey = aws.kms.getAliasOutput({ name: "alias/aws/ssm" });
@@ -146,19 +154,22 @@ export default $config({
     if (zone.privateZone || zone.name.replace(/\.$/, "") !== config.domain) {
       throw new Error("The hosted zone must be the confirmed public development domain");
     }
-    const docsClient = await aws.ssm.getParameter({ name: "/roamie/development/auth/docs-client-id" });
-    if (!/^\d+$/.test(docsClient.value)) throw new Error("The verified dev docs client ID is required");
     const environment = { ...baseEnvironment,
-      ZITADEL_DOCS_CLIENT_ID: docsClient.value,
       RESEND_FROM: config.resendFrom,
     };
+    const sharedResendArn = (await aws.ssm.getParameter({
+      name: "/platform/development/messaging/resend-api-key-arn", withDecryption: false,
+    })).value;
+    if (!/^arn:aws:secretsmanager:ap-south-1:737498657979:secret:\/shared\/development\/resend\/api-key-[A-Za-z0-9]{6}$/.test(sharedResendArn)) {
+      throw new Error("Resend must use the approved shared development secret");
+    }
     const secrets = {
       PGPASSWORD: "db/runtime-password",
       PLACES_API_KEY: "places/api-key",
-      RESEND_API_KEY: "resend/api-key",
+      RESEND_API_KEY: sharedResendArn,
       EMAIL_RECIPIENT_ALLOWLIST: "mail/recipient-allowlist",
     };
-    const secretArns = Object.fromEntries(Object.entries(secrets).map(([key, value]) => [key, parameterArn(value)]));
+    const secretArns = Object.fromEntries(Object.entries(secrets).map(([key, value]) => [key, value.startsWith("arn:") ? value : parameterArn(value)]));
     const { AWS_REGION: _region, ...lambdaEnvironment } = environment;
     const role = new aws.iam.Role("ApiRole", {
       assumeRolePolicy: aws.iam.assumeRolePolicyForPrincipal({ Service: "lambda.amazonaws.com" }),
@@ -170,7 +181,8 @@ export default $config({
     const parameterPolicy = new aws.iam.RolePolicy("ApiParameters", {
       role: role.name,
       policy: $jsonStringify({ Version: "2012-10-17", Statement: [
-        { Effect: "Allow", Action: ["ssm:GetParameter"], Resource: Object.values(secretArns) },
+        { Effect: "Allow", Action: ["ssm:GetParameter"], Resource: Object.values(secretArns).filter(arn => arn.startsWith("arn:aws:ssm:")) },
+        { Effect: "Allow", Action: ["secretsmanager:GetSecretValue"], Resource: [sharedResendArn] },
         { Effect: "Allow", Action: ["kms:Decrypt"], Resource: ssmKey.targetKeyArn,
           Condition: { StringEquals: { "kms:ViaService": "ssm.ap-south-1.amazonaws.com" } } },
       ] }),
@@ -192,7 +204,7 @@ export default $config({
       vpcConfig: { subnetIds: privateSubnets, securityGroupIds: [appSg.id] },
       environment: { variables: {
         ...lambdaEnvironment,
-        SSM_PARAMETERS: JSON.stringify(Object.fromEntries(Object.entries(secrets).map(([key, value]) => [key, `/roamie/development/${value}`]))),
+        SSM_PARAMETERS: JSON.stringify(Object.fromEntries(Object.entries(secrets).map(([key, value]) => [key, value.startsWith("arn:") ? value : `/roamie/development/${value}`]))),
       } },
       loggingConfig: { logFormat: "JSON", logGroup: logGroup.name },
     }, { dependsOn: [logGroup, vpcPolicy, parameterPolicy] });

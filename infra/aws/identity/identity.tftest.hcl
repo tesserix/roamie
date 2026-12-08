@@ -1,4 +1,5 @@
 mock_provider "aws" {
+  mock_data "aws_ssm_parameter" { defaults = { type = "SecureString", value = "synthetic-google-credential" } }
   mock_data "aws_caller_identity" { defaults = { account_id = "737498657979" } }
 }
 
@@ -21,8 +22,8 @@ run "dedicated_minimum_cost_dev_identity" {
     error_message = "Browser authorization must return only to the exact dev callback."
   }
   assert {
-    condition     = length(aws_cognito_identity_provider.google) == 0
-    error_message = "Google federation must wait for its separately registered client credentials."
+    condition     = length(aws_cognito_identity_provider.google) == 1 && alltrue([for c in aws_cognito_user_pool_client.clients : contains(c.supported_identity_providers, "Google")])
+    error_message = "All dedicated public clients must use the registered Google provider."
   }
 }
 

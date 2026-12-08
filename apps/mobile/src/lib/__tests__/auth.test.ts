@@ -86,3 +86,20 @@ test('a forbidden account response does not claim that the email is unverified',
  global.fetch=jest.fn<typeof fetch>().mockResolvedValue({ok:false,status:403} as Response);
  await expect(fetchCustomer('test-access')).rejects.toThrow('This account could not be verified for Roamie. Try another account or contact support.');
 });
+
+test('accepts the dedicated Cognito configuration and refreshes through its hosted token endpoint', async () => {
+  const hosted = 'https://roamie-development-737498657979.auth.ap-south-1.amazoncognito.com';
+  const cognito = { ...config, provider: 'cognito' as const,
+    issuer: 'https://cognito-idp.ap-south-1.amazonaws.com/ap-south-1_ziaXoE5Ax',
+    organizationId: '', projectId: '', providers: {google:'Google'},
+    authorizationEndpoint: `${hosted}/oauth2/authorize`, tokenEndpoint: `${hosted}/oauth2/token`,
+  };
+  global.fetch = jest.fn<typeof fetch>().mockResolvedValue({ok:true,json:async()=>cognito} as Response);
+  await expect(loadAuthConfig()).resolves.toEqual(cognito);
+  jest.mocked(AuthSession.refreshAsync).mockResolvedValue({accessToken:'renewed',expiresIn:600} as AuthSession.TokenResponse);
+  await session.accept({accessToken:'expired',refreshToken:'refresh',expiresIn:1,issuedAt:0},user,cognito,'ios');
+  await session.accessToken();
+  expect(AuthSession.refreshAsync).toHaveBeenLastCalledWith(expect.any(Object),expect.objectContaining({tokenEndpoint:`${hosted}/oauth2/token`}));
+  global.fetch = jest.fn<typeof fetch>().mockResolvedValue({ok:true,json:async()=>({...cognito,tokenEndpoint:'https://attacker.example/token'})} as Response);
+  await expect(loadAuthConfig()).rejects.toThrow('not configured');
+});
