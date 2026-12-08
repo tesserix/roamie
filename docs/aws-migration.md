@@ -20,6 +20,32 @@ input allows a foundation-phase image build/smoke test without touching RDS.
 Use `phase=foundation`, `apply=true`, `build_image=true` to prepare the immutable
 image; database and application phases retain their normal build behavior.
 
+Preparation run [47984097518, attempt 2](https://github.com/tesserix/roamie/actions/runs/47984097518/attempts/2)
+succeeded on commit `97a13fa`. All hosted verification gates, the AWS image
+build/authenticated smoke test, infrastructure type checks and foundation apply
+passed. The published image is:
+
+```text
+737498657979.dkr.ecr.ap-south-1.amazonaws.com/roamie-development-api@sha256:809f46dfff89f2d40abc15319529c94abd422130fb3d1723c1f5a8bab866af1b
+```
+
+Attempt 1 failed before deployment because GitHub enables immutable OIDC subjects
+for Roamie. Foundation commit `2dccdd7` pins
+`repo:tesserix@263674381/roamie@1387237581:environment:development` in the dev
+role, matching GitHub's repository OIDC settings. Four isolated Terraform trust
+tests passed, including rejection of wildcard subjects and preservation of the
+existing Mark8ly subject. The live dev trust was synchronized without changing
+permissions; the retry authenticated successfully.
+
+Next gate: foundation must complete its handoff/rename of physical RDS resource
+`db-INTIDZYQMZQ65HSYHGPVRMOYII` to `development-dbinstance` and publish
+`/platform/postgres/clients/roamie/security-group-id`. At the final preparation
+check, `/platform/postgres/instance-id` still names
+`mark8ly-development-dbinstance-ddaaokfm`, and the client parameter is absent.
+Then deploy the database phase with the digest above, explicitly select
+`initialize`, and run `migrate` as a separate selected task before the application
+phase. TLS/API/non-AI end-to-end acceptance remains pending that deployment.
+
 The owner subsequently requested renaming the existing shared physical RDS to
 `development-dbinstance`, then connecting Mark8ly before continuing Roamie.
 The [foundation cutover plan](https://github.com/tesserix/aws-foundation/blob/feat/shared-development-postgres/shared/development/rename.md)
