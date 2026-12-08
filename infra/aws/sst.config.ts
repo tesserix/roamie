@@ -57,13 +57,17 @@ export default $config({
       name: "/platform/postgres/clients/roamie/security-group-id", withDecryption: false,
     })).value;
     const appGroup = await aws.ec2.getSecurityGroup({ id: appGroupId });
-    if (appGroup.vpcId !== vpcId || appGroup.name !== "development-roamie-runtime"
-      || !databaseGroups.some(group => group.ingress.some(rule =>
-        rule.protocol === "tcp" && rule.fromPort === 5432 && rule.toPort === 5432
-        && rule.securityGroups?.includes(appGroupId)))) {
+    if (appGroup.vpcId !== vpcId || appGroup.name !== "development-roamie-runtime") {
       throw new Error("Foundation must approve the Roamie runtime group before deployment");
     }
     const appSg = aws.ec2.SecurityGroup.get("Application", appGroupId);
+    const approvedDatabaseHost = aws.ec2.SecurityGroup.get("SharedDatabaseNetwork", sharedDb.vpcSecurityGroups[0]).ingress.apply(rules => {
+      if (!rules.some(rule => rule.protocol === "tcp" && rule.fromPort === 5432
+        && rule.toPort === 5432 && rule.securityGroups?.includes(appGroupId))) {
+        throw new Error("Foundation must approve the Roamie database ingress before deployment");
+      }
+      return sharedDb.address;
+    });
     const baseEnvironment = {
       ROAMIE_STAGE: "development",
       AWS_REGION: "ap-south-1",
@@ -71,7 +75,7 @@ export default $config({
       AI_ENABLED: "false",
       RUN_WORKERS: "false",
       PORT: "8080",
-      PGHOST: sharedDb.address,
+      PGHOST: approvedDatabaseHost,
       PGPORT: "5432",
       PGPOOL_MAX_CONNECTIONS: "2",
       PGDATABASE: "roamie_development",
