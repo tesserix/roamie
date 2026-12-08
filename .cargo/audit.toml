@@ -1,5 +1,4 @@
 [advisories]
-# SQLx 0.8 records its disabled MySQL driver's rsa dependency in Cargo.lock.
-# Reviewed 2026-12-08; CI rejects rsa in the build graph and expires this exception on 2027-01-07.
-# SQLx 0.8 reaches the patched webpki-roots 1.x through its 0.26 shim; CI checks 1.x stays patched.
-ignore = ["RUSTSEC-2023-0071", "RUSTSEC-2026-0381"]
+# SQLx's disabled SQLite driver remains in Cargo.lock; bounded review and graph guard in CI.
+# No SQLite code is compiled. Review expires 2027-01-07; see docs/security-rsa-review.md.
+ignore = ["RUSTSEC-2026-0459"]

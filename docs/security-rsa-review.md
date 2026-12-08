@@ -1,10 +1,16 @@
-# SQLx unused RSA advisory review — 2026-12-08
+# Database dependency security review — 2026-12-08
 
-Owner: Roamie maintainers. Next review: 2027-01-07 (30 days).
+Owner: Roamie maintainers. SQLite exception review expires 2027-01-07 (30 days).
 
-`RUSTSEC-2023-0071` concerns RSA private-key operations. SQLx 0.8.6 includes
-its optional MySQL driver's RSA dependency in Cargo.lock even though this
-application enables only PostgreSQL with default features disabled.
+SQLx was upgraded to 0.9.1. RSA and the old webpki-roots shim are removed from
+Cargo.lock, and both previous advisory ignores are removed. JSON, URL and QUIC
+packages are updated to the patched versions reported by the release audit.
+
+The latest SQLx release still records its **disabled** SQLite driver's
+`libsqlite3-sys` 0.30.1 in Cargo.lock. RUSTSEC-2026-0459 is the sole remaining
+exception: no SQLite driver is reachable in any workspace feature/target graph.
+Roamie's server supports PostgreSQL only. This does not establish that SQLite
+itself is fixed. Enablement of SQLite invalidates the exception and fails CI.
 
 Review command actually run:
 
@@ -12,11 +18,8 @@ Review command actually run:
 cargo tree --locked --workspace --all-features --target all --edges normal,build,dev --prefix none
 ```
 
-No `rsa` package appears in the resolved graph. The API has no MySQL connection
-path or enabled MySQL driver. The existing exception is renewed for 30 days
-after this reachability review, without ignoring any additional advisory or
-disabling the graph check. CI must still fail immediately if RSA becomes
-reachable, and must fail after the new review deadline. A SQLx dependency change
-requires re-review; renewal does not establish that RSA itself is fixed.
-
-The independent webpki-roots patched-version check was also run and passed.
+Neither `rsa` nor `libsqlite3-sys` appears. `check-unused-sqlite.sh` verifies this
+reachability invariant and the 30-day review deadline; cargo-audit still checks
+all other advisories without exceptions. `check-rsa-dependency.sh` retains its
+runtime RSA guard, and the independent patched webpki-roots check remains active.
+PostgreSQL migration, ownership and runtime-role tests must pass with SQLx 0.9.1.

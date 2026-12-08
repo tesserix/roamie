@@ -65,20 +65,17 @@
     "ios": "expo run:ios",
     "web": "expo start --web",
     "lint": "expo lint",
-    "test": "jest --runInBand"
+    "test": "jest --runInBand && node --test tests/query-string.contract.mjs"
   },
   "private": true,
-  "jest": {
-    "preset": "jest-expo",
-    "testTimeout": 15000,
-    "setupFilesAfterEnv": [
-      "<rootDir>/test/setup.ts"
-    ]
-  },
   "engines": {
     "node": ">=22.19.0 <23"
   },
   "overrides": {
-    "zod": "4.6.6"
+    "zod": "4.6.6",
+    "query-string": {
+      ".": "9.4.1",
+      "decode-uri-component": "0.5.1"
+    }
   }
 }
