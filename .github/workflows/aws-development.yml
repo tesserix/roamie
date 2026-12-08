@@ -55,7 +55,7 @@ jobs:
       packages: read
     services:
       postgres:
-        image: postgres:17-bookworm@sha256:29a0456e83e903387a1ae9c4ac40f7cd3a5084e8044f6118a90f14f17bb0f5fd
+        image: postgres:17-bookworm@sha256:1eff563f6c868b9b433566e9f3cf6e5c79fbd3b95bf70ec7277d376cdbfc50d7
         env:
           POSTGRES_PASSWORD: synthetic-ci-only
         ports: ['5432:5432']
