@@ -2,6 +2,24 @@
 
 ## Scope and status — 8 December 2026
 
+Current execution status: the development ECR repository, GitHub environment,
+Roamie development OIDC trust, and delegated public Route 53 zone
+`Z029289014MXBM429A9X7` exist. Public delegation for
+`dev-roamie-api.tesserix.app` is verified. No Roamie database or application
+compute has been deployed. Database initialization/migration and source
+commit/push are owner-approved; the shared foundation handoff/rename remains
+an external prerequisite. The retained Roamie client security-group parameter
+is still absent. Do not bypass these guards or rename the shared instance
+from this product repository.
+
+AWS run `47982269141` passed all 74 mobile suites (1,697 tests), the three
+query-parser contracts and the high/critical dependency audit, then failed
+Expo's SDK package-version check. The ten affected Expo packages are aligned
+with SDK 57's required patch versions. The workflow's optional `build_image`
+input allows a foundation-phase image build/smoke test without touching RDS.
+Use `phase=foundation`, `apply=true`, `build_image=true` to prepare the immutable
+image; database and application phases retain their normal build behavior.
+
 The owner subsequently requested renaming the existing shared physical RDS to
 `development-dbinstance`, then connecting Mark8ly before continuing Roamie.
 The [foundation cutover plan](https://github.com/tesserix/aws-foundation/blob/feat/shared-development-postgres/shared/development/rename.md)
@@ -36,7 +54,7 @@ available in the conversation.
 | GCP active account / project | `unidevidp@gmail.com` / `tesseracthub-480811` |
 | Kubernetes context | `gke_tesseracthub-480811_asia-south1_tesseract-prod-in-gke` |
 | Source namespace | `roamie`; OCR in `document-intelligence`; gateway in `agentgateway-system` |
-| Live mutations | Dev SSM provider-key copies and owner-only allowlist; GitHub development environment/configuration. No compute, database or DNS changes. |
+| Live mutations | Dev SSM provider-key copies and owner-only allowlist; GitHub development environment/configuration; scoped Roamie dev OIDC trust; delegated dev DNS zone; development ECR repository. No Roamie compute or database changes. |
 
 ## 1. Services
 
@@ -220,7 +238,7 @@ cutover. Keep production legal copy unchanged during isolated development.
 Owner approval and exact hosting/retention evidence remain required; no legal
 or compliance acceptance is implied by infrastructure checks.
 
-## Phase status and acceptance
+## Initial phase assessment (historical; current status above)
 
 | Phase | Status | Exit evidence still needed |
 |---|---|---|
@@ -302,7 +320,7 @@ mobile and alert delivery remain unverified. The development account's CloudFron
 verified through its us-east-1 control-plane API: 120 seconds (`L-AECE9FA7`),
 which supports the configured 95-second origin response timeout.
 
-## DNS validation and deployment gate update
+## Initial DNS validation and deployment gates (historical)
 
 - Confirmed production `https://roamie-api.tesserix.app/healthz`: HTTP 200, TLS
   verification successful. Public auth configuration matches the IDs in SST.
