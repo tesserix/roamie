@@ -61,7 +61,15 @@ resource "aws_cognito_identity_provider" "google" {
     client_secret    = data.aws_ssm_parameter.google_secret[0].value
     authorize_scopes = "openid email profile"
   }
-  attribute_mapping = { email = "email", email_verified = "email_verified", name = "name" }
+  attribute_mapping = { email = "email", email_verified = "email_verified", name = "name", username = "sub" }
+  lifecycle {
+    # Cognito discovers these Google endpoints; they are not credential changes.
+    ignore_changes = [
+      provider_details["attributes_url"], provider_details["attributes_url_add_attributes"],
+      provider_details["authorize_url"], provider_details["oidc_issuer"],
+      provider_details["token_request_method"], provider_details["token_url"],
+    ]
+  }
 }
 
 resource "aws_cognito_user_pool_client" "clients" {
