@@ -47,6 +47,12 @@ security route inventory. The public deployment gate is
 404 docs response and restrict browser-client acceptance to explicit development.
 The identity provisioner was run twice to verify idempotence; the token endpoint
 returned the exact allowed dev origin on a rejected dummy-code exchange.
+An authorization request using the registered dev client, exact callback, org
+and project scopes and an S256 challenge reached `accounts.google.com`.
+HTTP tracing records the request path without its query string; a regression
+test verifies callback codes and state are omitted even at trace level. This
+test uses an isolated process to avoid tracing's shared callsite cache across
+parallel tests.
 
 DNS delegation and authoritative public answers were already correct when the
 reported browser screenshot showed NXDOMAIN. The workstation's cached negative

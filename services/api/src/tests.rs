@@ -261,6 +261,64 @@ async fn openapi_matches_actual_protected_routes() {
     check_refs(&spec, &spec);
 }
 
+#[tokio::test]
+async fn oauth_callback_query_is_never_written_to_http_logs() {
+    // Isolate tracing's global callsite cache from parallel router tests.
+    if std::env::var("ROAMIE_ISOLATED_TRACE_TEST").as_deref() != Ok("1") {
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "tests::oauth_callback_query_is_never_written_to_http_logs",
+                "--nocapture",
+            ])
+            .env("ROAMIE_ISOLATED_TRACE_TEST", "1")
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stdout)
+        );
+        return;
+    }
+    use std::{io::Write, sync::Mutex};
+    use tracing::instrument::WithSubscriber;
+    struct Log(Arc<Mutex<Vec<u8>>>);
+    impl Write for Log {
+        fn write(&mut self, value: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(value);
+            Ok(value.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let sink = log.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .without_time()
+        .with_ansi(false)
+        .with_max_level(tracing::Level::TRACE)
+        .with_span_events(tracing_subscriber::fmt::format::FmtSpan::FULL)
+        .with_writer(move || Log(sink.clone()))
+        .finish();
+    let response = router(state("http://unused", "http://unused", None))
+        .oneshot(
+            Request::builder()
+                .uri("/docs/oauth2-redirect.html?code=private-test-code&state=private-test-state")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .with_subscriber(subscriber)
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let text = String::from_utf8(log.lock().unwrap().clone()).unwrap();
+    assert!(text.contains("/docs/oauth2-redirect.html"));
+    assert!(!text.contains("private-test-code"), "{text}");
+    assert!(!text.contains("private-test-state"), "{text}");
+}
+
 async fn call(
     state: Arc<AppState>,
     method: &str,

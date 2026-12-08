@@ -356,7 +356,9 @@ fn router(state: Arc<AppState>) -> Router {
         .layer(RequestBodyLimitLayer::new(12 * 1024 * 1024))
         .nest("/v1", v1)
         .with_state(state)
-        .layer(TraceLayer::new_for_http())
+        .layer(TraceLayer::new_for_http().make_span_with(|request: &axum::http::Request<axum::body::Body>| {
+            tracing::debug_span!("request", method = %request.method(), path = request.uri().path(), version = ?request.version())
+        }))
 }
 
 fn ocr_from_env(http: &reqwest::Client) -> anyhow::Result<ocr::Ocr> {
