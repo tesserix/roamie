@@ -44,6 +44,22 @@ def test_only_named_secrets_enter_child_environment() -> None:
     assert "SSM_PARAMETERS" not in resolved
 
 
+def test_swagger_session_credentials_are_loaded_only_from_product_secure_parameters() -> (
+    None
+):
+    boundary = Boundary()
+    env = config()
+    mapping = {
+        "SWAGGER_ALLOWED_EMAILS": "/roamie/development/auth/swagger/allowed-emails",
+        "SWAGGER_SESSION_KEY": "/roamie/development/auth/swagger/session-key",
+    }
+    env["SSM_PARAMETERS"] = json.dumps(mapping)
+    resolved = resolve_environment(env, boundary)
+    assert set(boundary.reads) == set(mapping.values())
+    assert resolved["SWAGGER_SESSION_KEY"] == "synthetic-not-a-real-secret"
+    assert "SWAGGER_SESSION_KEY" not in env
+
+
 @pytest.mark.parametrize("account", ["838547582458", "916521377677", "unknown"])
 def test_wrong_account_cannot_read_any_secret(account: str) -> None:
     boundary = Boundary(account)

@@ -64,7 +64,7 @@ fn verifier_with_statuses(
     verifier_for_provider(profile, keys_status, userinfo_status, false)
 }
 
-fn verifier_for_provider(
+pub(crate) fn verifier_for_provider(
     profile: Value,
     keys_status: axum::http::StatusCode,
     userinfo_status: axum::http::StatusCode,
@@ -75,6 +75,12 @@ fn verifier_for_provider(
     let hits = Arc::new(AtomicUsize::new(0));
     let count = hits.clone();
     let app = Router::new()
+        .route("/token", axum::routing::post(|axum::Form(form): axum::Form<std::collections::HashMap<String,String>>| async move {
+            if form.len()!=5 || form.get("code").map(String::as_str)!=Some("synthetic-code") || form.get("grant_type").map(String::as_str)!=Some("authorization_code") || form.get("client_id").map(String::as_str)!=Some("roamie-docs") || form.get("redirect_uri").map(String::as_str)!=Some("https://dev-roamie-api.tesserix.app/docs/login/callback") || !form.get("code_verifier").is_some_and(|value| (43..=128).contains(&value.len())) {
+                return (axum::http::StatusCode::BAD_REQUEST,Json(json!({"error":"invalid_grant"})));
+            }
+            (axum::http::StatusCode::OK,Json(json!({"access_token":token(json!({"aud":null,"token_use":"access","client_id":"roamie-docs"})),"token_type":"Bearer"})))
+        }))
         .route(
             "/keys",
             get(move || {
@@ -101,18 +107,125 @@ fn verifier_for_provider(
     });
     (
         Verifier::new(Config {
+            docs: cognito.then(|| crate::auth::DocsPolicy {
+                client_id: "roamie-docs".into(),
+                allowed_emails: ["owner@example.com".into(), "colleague@example.com".into()].into(),
+                cookie_key: [7; 32],
+            }),
             cognito,
-            public: None,
+            public: cognito.then(|| crate::auth::PublicConfig {
+                provider: "cognito".into(),
+                authorization_endpoint: format!("http://{addr}/authorize"),
+                token_endpoint: format!("http://{addr}/token"),
+                issuer: "https://identity.example".into(),
+                organization_id: String::new(),
+                project_id: String::new(),
+                client_ids: json!({"ios":"roamie-ios","android":"roamie-android"}),
+                providers: json!({"google":"Google"}),
+                browser_client_id: Some("roamie-docs".into()),
+            }),
             issuer: "https://identity.example".into(),
             audience: "roamie-project".into(),
             organization: "tesserix-org".into(),
-            clients: ["roamie-ios".to_string(), "roamie-android".to_string()].into(),
+            clients: [
+                "roamie-ios".to_string(),
+                "roamie-android".to_string(),
+                "roamie-docs".to_string(),
+            ]
+            .into(),
             jwks_url: format!("http://{addr}/keys"),
             userinfo_url: format!("http://{addr}/userinfo"),
         })
         .expect("verifier"),
         hits,
     )
+}
+
+#[tokio::test]
+async fn cognito_swagger_clients_require_allowlisted_email_while_mobile_remains_open() {
+    for (email, permitted) in [
+        ("owner@example.com", true),
+        ("colleague@example.com", true),
+        ("traveller@example.com", false),
+    ] {
+        let mut identity = profile();
+        identity["email"] = json!(email);
+        let (verifier, _) = verifier_for_provider(
+            identity,
+            axum::http::StatusCode::OK,
+            axum::http::StatusCode::OK,
+            true,
+        );
+        for client in ["roamie-ios", "roamie-android", "roamie-docs"] {
+            let result = verifier
+                .verify(&token(
+                    json!({"aud":null,"token_use":"access","client_id":client}),
+                ))
+                .await;
+            if client == "roamie-docs" && !permitted {
+                assert!(
+                    matches!(result, Err(AuthError::DocsForbidden)),
+                    "a nonallowlisted Swagger account was accepted"
+                );
+            } else {
+                assert!(
+                    result.is_ok(),
+                    "a permitted Swagger/mobile account was refused"
+                );
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn cognito_documentation_is_private_without_affecting_mobile_discovery() {
+    use axum::{
+        body::Body,
+        http::{Request, StatusCode},
+    };
+    use tower::ServiceExt;
+    let mut state = crate::tests::state("http://unused", "http://unused", None);
+    let (verifier, _) = verifier_for_provider(profile(), StatusCode::OK, StatusCode::OK, true);
+    let owner = Arc::get_mut(&mut state).unwrap();
+    owner.auth = Some(verifier);
+    owner.development_auth_disabled = false;
+    for path in [
+        "/",
+        "/docs",
+        "/docs/",
+        "/openapi.json",
+        "/docs/swagger-ui-bundle.js",
+        "/docs/swagger-ui.css",
+        "/docs/oauth2-redirect.html",
+        "/docs/oauth2-redirect.js",
+    ] {
+        let response = crate::router(state.clone())
+            .oneshot(Request::builder().uri(path).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let expected = if ["/", "/docs", "/docs/"].contains(&path) {
+            StatusCode::SEE_OTHER
+        } else {
+            StatusCode::UNAUTHORIZED
+        };
+        assert_eq!(
+            response.status(),
+            expected,
+            "private documentation path {path} leaked"
+        );
+        assert_eq!(response.headers()["cache-control"], "no-store");
+    }
+    for path in ["/healthz", "/v1/auth/config"] {
+        let response = crate::router(state.clone())
+            .oneshot(Request::builder().uri(path).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        if path == "/healthz" {
+            assert_eq!(response.status(), StatusCode::OK);
+        } else {
+            assert_ne!(response.status(), StatusCode::SEE_OTHER);
+        }
+    }
 }
 
 #[tokio::test]

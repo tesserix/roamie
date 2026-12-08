@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 const CALLBACK: &str = include_str!("../docs/oauth2-redirect.html");
 
-fn asset(body: &'static str, mime: &'static str) -> Response {
+fn asset(body: &'static str, mime: &'static str, state: &AppState) -> Response {
     let mut response = (
         [
             (header::CONTENT_TYPE, mime),
@@ -25,17 +25,31 @@ fn asset(body: &'static str, mime: &'static str) -> Response {
         body,
     )
         .into_response();
-    response.headers_mut().insert(header::CONTENT_SECURITY_POLICY, String::from("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://auth.tesserix.app; base-uri 'none'; frame-ancestors 'none'; form-action 'self' https://auth.tesserix.app").parse().expect("static CSP"));
+    let origin = state
+        .auth
+        .as_ref()
+        .and_then(|verifier| verifier.public_configuration())
+        .and_then(|config| reqwest::Url::parse(&config.token_endpoint).ok())
+        .map(|url| url.origin().ascii_serialization())
+        .unwrap_or_else(|| "https://auth.tesserix.app".into());
+    let csp = format!("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' {origin}; base-uri 'none'; frame-ancestors 'none'; form-action 'self' {origin}");
+    let Ok(csp) = csp.parse() else {
+        return axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response();
+    };
+    response
+        .headers_mut()
+        .insert(header::CONTENT_SECURITY_POLICY, csp);
     response
 }
 
-pub async fn index() -> Response {
+pub async fn index(State(state): State<Arc<AppState>>) -> Response {
     asset(
         include_str!("../docs/index.html"),
         "text/html; charset=utf-8",
+        &state,
     )
 }
-pub async fn bundle() -> Response {
+pub async fn bundle(State(state): State<Arc<AppState>>) -> Response {
     asset(
         concat!(
             include_str!("../docs/swagger-ui-bundle.js"),
@@ -43,22 +57,25 @@ pub async fn bundle() -> Response {
             include_str!("../docs/init.js")
         ),
         "text/javascript; charset=utf-8",
+        &state,
     )
 }
-pub async fn stylesheet() -> Response {
+pub async fn stylesheet(State(state): State<Arc<AppState>>) -> Response {
     asset(
         include_str!("../docs/swagger-ui.css"),
         "text/css; charset=utf-8",
+        &state,
     )
 }
-pub async fn callback() -> Response {
-    asset(CALLBACK, "text/html; charset=utf-8")
+pub async fn callback(State(state): State<Arc<AppState>>) -> Response {
+    asset(CALLBACK, "text/html; charset=utf-8", &state)
 }
 
-pub async fn callback_script() -> Response {
+pub async fn callback_script(State(state): State<Arc<AppState>>) -> Response {
     asset(
         include_str!("../docs/oauth2-redirect.js"),
         "text/javascript; charset=utf-8",
+        &state,
     )
 }
 

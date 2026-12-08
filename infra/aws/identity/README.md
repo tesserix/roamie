@@ -37,3 +37,38 @@ Run `terraform init`, `terraform fmt -check`, `terraform validate` and
 `AWS_PROFILE=tesserix-development`. Apply only reviewed dev changes. The source
 protects users/clients against deletion; destructive identity changes require
 their named approval and recovery plan.
+
+## Private Swagger access
+
+Development documentation (including root, assets and OpenAPI JSON) requires a
+separate browser session from this stack's browser client. The two approved
+verified Google email addresses are stored in SSM, never published as part of
+the mobile discovery contract. Native iOS/Android clients remain open to every
+verified customer. Browser tokens outside the documentation allowlist are also
+rejected by protected API handlers, regardless of the caller's browser/Origin.
+
+Provision the exact approved address array through stdin to
+`configure_swagger.py` using the bootstrap project's locked Python environment.
+It checks account `737498657979`, writes the policy to SecureString
+`/roamie/development/auth/swagger/allowed-emails`, and creates the SecureString
+`/roamie/development/auth/swagger/session-key` only if absent. It never decrypts
+or replaces an existing signing key. Do not pass addresses or keys on command
+lines, print values, or include them in source/CI artifacts. A later key rotation
+is a separate approved operation.
+
+Apply the additional exact browser callback `/docs/login/callback` before runtime
+deployment; retain `/docs/oauth2-redirect.html` for Swagger's explicit API grant.
+Documentation login uses S256 PKCE, a five-minute signed state/verifier cookie,
+and a fifteen-minute signed session cookie. Both cookies use the `__Host-`
+prefix, Secure, HttpOnly, SameSite=Lax and Path=/, with separate signing purposes.
+The session contains an access token and must be treated as a credential, never
+logged. Every protected documentation request rechecks signature/issuer/token
+type/client, live UserInfo subject/verified email and the server allowlist.
+The app enforces no-store and uses its canonical API origin for login so the
+media host does not create a callback cookie on the wrong host.
+
+The protected page's Authorize action grants API access to the same approved
+browser identity; documentation cookies never replace mobile/API bearer auth.
+Sign-out clears both documentation cookies and requires a same-origin POST.
+Keep CloudFront caching disabled and cookie/access-token fields out of logs.
+Production continues to use its existing Zitadel configuration.

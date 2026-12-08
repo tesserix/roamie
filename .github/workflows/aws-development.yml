@@ -86,8 +86,8 @@ jobs:
         run: |
           python3 -m venv /tmp/roamie-uv
           /tmp/roamie-uv/bin/pip install uv==0.9.17
-          /tmp/roamie-uv/bin/uv run --locked --project infra/aws/bootstrap pytest infra/aws/bootstrap/tests
-          /tmp/roamie-uv/bin/uv run --locked --project infra/aws/bootstrap ruff check infra/aws/bootstrap
+          /tmp/roamie-uv/bin/uv run --locked --project infra/aws/bootstrap pytest infra/aws/bootstrap/tests infra/aws/identity/test_configure_swagger.py
+          /tmp/roamie-uv/bin/uv run --locked --project infra/aws/bootstrap ruff check infra/aws/bootstrap infra/aws/identity/*.py
           /tmp/roamie-uv/bin/uv run --locked --project infra/aws/bootstrap mypy --strict infra/aws/bootstrap/src
       - uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708
         with:

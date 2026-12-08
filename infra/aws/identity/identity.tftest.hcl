@@ -18,8 +18,8 @@ run "dedicated_minimum_cost_dev_identity" {
     error_message = "Public browser/mobile clients must use code grants without a client secret."
   }
   assert {
-    condition     = toset(aws_cognito_user_pool_client.clients["browser"].callback_urls) == toset(["https://dev-roamie-api.tesserix.app/docs/oauth2-redirect.html"])
-    error_message = "Browser authorization must return only to the exact dev callback."
+    condition     = toset(aws_cognito_user_pool_client.clients["browser"].callback_urls) == toset(["https://dev-roamie-api.tesserix.app/docs/oauth2-redirect.html", "https://dev-roamie-api.tesserix.app/docs/login/callback"])
+    error_message = "Browser authorization must return only to the exact dev Swagger and protected-login callbacks."
   }
   assert {
     condition     = length(aws_cognito_identity_provider.google) == 1 && alltrue([for c in aws_cognito_user_pool_client.clients : contains(c.supported_identity_providers, "Google")])

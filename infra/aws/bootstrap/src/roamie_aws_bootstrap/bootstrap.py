@@ -21,6 +21,8 @@ SECRET_ENV = frozenset(
         "PLACES_API_KEY",
         "RESEND_API_KEY",
         "EMAIL_RECIPIENT_ALLOWLIST",
+        "SWAGGER_ALLOWED_EMAILS",
+        "SWAGGER_SESSION_KEY",
     }
 )
 

@@ -168,6 +168,8 @@ export default $config({
       PLACES_API_KEY: "places/api-key",
       RESEND_API_KEY: sharedResendArn,
       EMAIL_RECIPIENT_ALLOWLIST: "mail/recipient-allowlist",
+      SWAGGER_ALLOWED_EMAILS: "auth/swagger/allowed-emails",
+      SWAGGER_SESSION_KEY: "auth/swagger/session-key",
     };
     const secretArns = Object.fromEntries(Object.entries(secrets).map(([key, value]) => [key, value.startsWith("arn:") ? value : parameterArn(value)]));
     const { AWS_REGION: _region, ...lambdaEnvironment } = environment;
@@ -254,7 +256,9 @@ export default $config({
       cluster, image: config.image, architecture: "x86_64", cpu: "0.25 vCPU", memory: "0.5 GB",
       environment: { ...environment, RUN_WORKERS: "true" },
       ssm: { PGPASSWORD: secretArns.PGPASSWORD, RESEND_API_KEY: secretArns.RESEND_API_KEY,
-        EMAIL_RECIPIENT_ALLOWLIST: secretArns.EMAIL_RECIPIENT_ALLOWLIST },
+        EMAIL_RECIPIENT_ALLOWLIST: secretArns.EMAIL_RECIPIENT_ALLOWLIST,
+        SWAGGER_ALLOWED_EMAILS: secretArns.SWAGGER_ALLOWED_EMAILS,
+        SWAGGER_SESSION_KEY: secretArns.SWAGGER_SESSION_KEY },
       scaling: { min: 1, max: 1 },
       wait: true,
       logging: { retention: "2 weeks" },

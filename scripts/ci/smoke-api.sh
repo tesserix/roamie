@@ -54,7 +54,9 @@ if [[ "${SMOKE_AUTH_PROVIDER:-zitadel}" == cognito ]]; then
   auth_args=(-e AUTH_PROVIDER=cognito -e COGNITO_USER_POOL_ID=ap-south-1_ziaXoE5Ax
     -e COGNITO_HOSTED_ORIGIN=https://roamie-development-737498657979.auth.ap-south-1.amazoncognito.com
     -e COGNITO_IOS_CLIENT_ID=smokeios1 -e COGNITO_ANDROID_CLIENT_ID=smokeandroid1
-    -e COGNITO_DOCS_CLIENT_ID=smokebrowser1 -e COGNITO_GOOGLE_ENABLED=true)
+    -e COGNITO_DOCS_CLIENT_ID=smokebrowser1 -e COGNITO_GOOGLE_ENABLED=true
+    -e 'SWAGGER_ALLOWED_EMAILS=["owner@example.com","colleague@example.com"]'
+    -e SWAGGER_SESSION_KEY=MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY)
 fi
 # Copy the public CA into each container; never mount the server's private key.
 docker create --name "$smoke_name-api" --network "$smoke_name" \
@@ -74,9 +76,10 @@ docker cp "$smoke_dir/ca.crt" "$smoke_name-api:/tmp/ca.crt"
 docker start "$smoke_name-api" >/dev/null
 
 # Probe from the database container so this also runs inside Cloud Build.
-docker exec -i "$smoke_name-db" bash -s -- "$smoke_name-api" <<'SH'
+docker exec -i "$smoke_name-db" bash -s -- "$smoke_name-api" "${SMOKE_AUTH_PROVIDER:-zitadel}" <<'SH'
 set -euo pipefail
 host=$1
+provider=$2
 probe() {
   local path=$1 expected=$2 response
   exec 3<>"/dev/tcp/$host/8080"
@@ -96,6 +99,11 @@ probe /v1/auth/me 401
 probe /v1/auth/audit 401
 probe /v1/reference/trip-styles 401
 probe /v1/nearby 401
+if [[ "$provider" == cognito ]]; then
+  probe /docs/ 303
+  probe /openapi.json 401
+  probe /docs/swagger-ui-bundle.js 401
+fi
 SH
 docker exec "$smoke_name-db" psql -U postgres -d roamie_smoke_test -Atc \
   'SELECT count(*)=8 FROM travel_styles' | grep -qx t

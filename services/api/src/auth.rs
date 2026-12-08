@@ -25,6 +25,7 @@ pub fn development_mode(flag: &str, development_build: bool) -> anyhow::Result<b
 const MAX_RESPONSE: usize = 32 * 1024;
 
 pub struct Config {
+    pub docs: Option<DocsPolicy>,
     pub cognito: bool,
     pub public: Option<PublicConfig>,
     pub issuer: String,
@@ -33,6 +34,12 @@ pub struct Config {
     pub clients: HashSet<String>,
     pub jwks_url: String,
     pub userinfo_url: String,
+}
+
+pub struct DocsPolicy {
+    pub client_id: String,
+    pub allowed_emails: HashSet<String>,
+    pub cookie_key: [u8; 32],
 }
 
 #[derive(Clone, Serialize)]
@@ -120,6 +127,7 @@ impl Config {
         let mut clients: HashSet<String> = [ios, android].into();
         clients.extend(browser);
         Ok(Self {
+            docs: None,
             cognito: false,
             jwks_url: format!("{issuer}/oauth/v2/keys"),
             userinfo_url: format!("{issuer}/oidc/v1/userinfo"),
@@ -158,6 +166,25 @@ impl Config {
         let ios = required("COGNITO_IOS_CLIENT_ID")?;
         let android = required("COGNITO_ANDROID_CLIENT_ID")?;
         let browser = required("COGNITO_DOCS_CLIENT_ID")?;
+        let allowed: Vec<String> = serde_json::from_str(&required("SWAGGER_ALLOWED_EMAILS")?)?;
+        let allowed_emails: HashSet<String> = allowed
+            .iter()
+            .map(|email| email.to_ascii_lowercase())
+            .collect();
+        anyhow::ensure!(
+            allowed.len() == 2
+                && allowed_emails.len() == 2
+                && allowed.iter().all(|email| email.is_ascii()
+                    && email.len() <= 254
+                    && email.contains('@')
+                    && !email.chars().any(char::is_whitespace)),
+            "Swagger requires exactly two valid approved email addresses"
+        );
+        use base64::Engine;
+        let cookie_key: [u8; 32] = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(required("SWAGGER_SESSION_KEY")?)?
+            .try_into()
+            .map_err(|_| anyhow::anyhow!("Swagger requires a 32-byte session key"))?;
         for id in [&ios, &android, &browser] {
             anyhow::ensure!(
                 (8..=128).contains(&id.len()) && id.bytes().all(|c| c.is_ascii_alphanumeric()),
@@ -181,6 +208,11 @@ impl Config {
             browser_client_id: Some(browser.clone()),
         };
         Ok(Self {
+            docs: Some(DocsPolicy {
+                client_id: browser.clone(),
+                allowed_emails,
+                cookie_key,
+            }),
             cognito: true,
             jwks_url: format!("{issuer}/.well-known/jwks.json"),
             userinfo_url: format!("{hosted}/oauth2/userInfo"),
@@ -237,11 +269,17 @@ pub enum AuthError {
     Required,
     Forbidden,
     Unavailable,
+    DocsForbidden,
 }
 
 impl IntoResponse for AuthError {
     fn into_response(self) -> Response {
         let (status, code, message) = match self {
+            Self::DocsForbidden => (
+                StatusCode::FORBIDDEN,
+                "documentation_access_denied",
+                "This account cannot access the API documentation.",
+            ),
             Self::Required => (
                 StatusCode::UNAUTHORIZED,
                 "authentication_required",
@@ -278,6 +316,9 @@ impl IntoResponse for AuthError {
 }
 
 impl Verifier {
+    pub fn docs_policy(&self) -> Option<&DocsPolicy> {
+        self.config.docs.as_ref()
+    }
     pub fn public_configuration(&self) -> Option<PublicConfig> {
         self.config.public.clone()
     }
@@ -285,6 +326,14 @@ impl Verifier {
         &self.config.issuer
     }
     pub fn new(config: Config) -> anyhow::Result<Self> {
+        anyhow::ensure!(
+            !config.cognito
+                || config
+                    .docs
+                    .as_ref()
+                    .is_some_and(|policy| config.clients.contains(&policy.client_id)),
+            "Cognito requires a configured Swagger policy"
+        );
         Ok(Self {
             config,
             http: reqwest::Client::builder()
@@ -328,6 +377,25 @@ impl Verifier {
     }
 
     pub async fn verify(&self, token: &str) -> Result<Customer, AuthError> {
+        self.verify_with_client(token)
+            .await
+            .map(|(customer, _)| customer)
+    }
+
+    pub async fn verify_docs(&self, token: &str) -> Result<Customer, AuthError> {
+        let (customer, client) = self.verify_with_client(token).await?;
+        let policy = self.docs_policy().ok_or(AuthError::Unavailable)?;
+        if client != policy.client_id
+            || !policy
+                .allowed_emails
+                .contains(&customer.email.to_ascii_lowercase())
+        {
+            return Err(AuthError::DocsForbidden);
+        }
+        Ok(customer)
+    }
+
+    async fn verify_with_client(&self, token: &str) -> Result<(Customer, String), AuthError> {
         if token.len() > 16 * 1024 {
             return Err(AuthError::Required);
         }
@@ -384,11 +452,19 @@ impl Verifier {
         {
             return Err(AuthError::Forbidden);
         }
-        Ok(customer)
+        if self.config.docs.as_ref().is_some_and(|policy| {
+            claims.client_id == policy.client_id
+                && !policy
+                    .allowed_emails
+                    .contains(&customer.email.to_ascii_lowercase())
+        }) {
+            return Err(AuthError::DocsForbidden);
+        }
+        Ok((customer, claims.client_id))
     }
 }
 
-async fn bounded_json<T: DeserializeOwned>(
+pub(crate) async fn bounded_json<T: DeserializeOwned>(
     mut response: reqwest::Response,
 ) -> Result<T, AuthError> {
     let mut bytes = Vec::new();
@@ -534,6 +610,8 @@ mod cognito_config_tests {
                 "COGNITO_ANDROID_CLIENT_ID" => "androidclient123",
                 "COGNITO_DOCS_CLIENT_ID" => "browserclient123",
                 "COGNITO_GOOGLE_ENABLED" => "true",
+                "SWAGGER_ALLOWED_EMAILS" => r#"["owner@example.com","colleague@example.com"]"#,
+                "SWAGGER_SESSION_KEY" => "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY",
                 _ => return None,
             }
             .into(),

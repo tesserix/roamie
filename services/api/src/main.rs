@@ -11,6 +11,7 @@ mod cache;
 mod database;
 mod decisions;
 mod destinations;
+mod docs_login;
 mod documents;
 mod error;
 mod fx;
@@ -331,6 +332,19 @@ fn router(state: Arc<AppState>) -> Router {
             state.clone(),
             auth::require_customer,
         ));
+    let docs = Router::new()
+        .route("/", get(api_docs::index))
+        .route("/docs", get(api_docs::index))
+        .route("/docs/", get(api_docs::index))
+        .route("/openapi.json", get(api_docs::specification))
+        .route("/docs/swagger-ui-bundle.js", get(api_docs::bundle))
+        .route("/docs/swagger-ui.css", get(api_docs::stylesheet))
+        .route("/docs/oauth2-redirect.html", get(api_docs::callback))
+        .route("/docs/oauth2-redirect.js", get(api_docs::callback_script))
+        .route_layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            docs_login::require_docs,
+        ));
     Router::new()
         .route("/internal/v1/travel/nearby", get(travel_mcp::nearby))
         .route("/internal/v1/travel/planning", get(travel_mcp::planning))
@@ -340,14 +354,11 @@ fn router(state: Arc<AppState>) -> Router {
         )
         .route("/privacy", get(privacy::privacy))
         .route("/account-deletion", get(privacy::account_deletion))
-        .route("/", get(api_docs::index))
-        .route("/docs", get(api_docs::index))
-        .route("/docs/", get(api_docs::index))
-        .route("/openapi.json", get(api_docs::specification))
-        .route("/docs/swagger-ui-bundle.js", get(api_docs::bundle))
-        .route("/docs/swagger-ui.css", get(api_docs::stylesheet))
-        .route("/docs/oauth2-redirect.html", get(api_docs::callback))
-        .route("/docs/oauth2-redirect.js", get(api_docs::callback_script))
+        .merge(docs)
+        .route("/docs/login", get(docs_login::login))
+        .route("/docs/login/start", get(docs_login::start))
+        .route("/docs/login/callback", get(docs_login::callback))
+        .route("/docs/logout", post(docs_login::logout))
         .route("/healthz", get(|| async { "ok" }))
         .route("/readyz", get(readiness))
         .route("/v1/auth/config", get(auth::configuration))
