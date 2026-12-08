@@ -14,7 +14,7 @@ test('foundation does not need app secrets or an unconfirmed domain', () => {
 test('application requires a delegated domain, immutable owned image and real recipient allowlist', () => {
   const env = {
     ROAMIE_DEPLOY_PHASE: 'application',
-    ROAMIE_SHARED_RDS_ID: 'mark8ly-development-dbinstance-ddaaokfm',
+    ROAMIE_SHARED_RDS_ID: 'development-dbinstance',
     ROAMIE_DEV_DOMAIN: 'dev-roamie-api.tesserix.app',
     ROAMIE_DEV_ZONE_ID: 'Z123456',
     ROAMIE_API_IMAGE: `737498657979.dkr.ecr.ap-south-1.amazonaws.com/roamie-development-api@sha256:${'a'.repeat(64)}`,
@@ -38,9 +38,13 @@ test('application requires a delegated domain, immutable owned image and real re
 test('database preparation requires an existing RDS and immutable image, without starting the app', () => {
   const env = {
     ROAMIE_DEPLOY_PHASE: 'database',
-    ROAMIE_SHARED_RDS_ID: 'mark8ly-development-dbinstance-ddaaokfm',
+    ROAMIE_SHARED_RDS_ID: 'development-dbinstance',
     ROAMIE_API_IMAGE: `737498657979.dkr.ecr.ap-south-1.amazonaws.com/roamie-development-api@sha256:${'b'.repeat(64)}`,
   };
   assert.equal(deployment('development', env).phase, 'database');
   assert.throws(() => deployment('development', { ...env, ROAMIE_SHARED_RDS_ID: '' }));
+});
+
+test('the former product-owned identifier is refused after the shared rename', () => {
+  assert.throws(() => deployment('development', { ROAMIE_DEPLOY_PHASE: 'database', ROAMIE_SHARED_RDS_ID: 'mark8ly-development-dbinstance-ddaaokfm' }), /ROAMIE_SHARED_RDS_ID/);
 });

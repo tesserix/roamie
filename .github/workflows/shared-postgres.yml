@@ -1,0 +1,46 @@
+name: Shared development Postgres
+on:
+  push:
+    branches: [feat/shared-development-postgres]
+    paths: ['infra/aws/**', '.github/workflows/shared-postgres.yml', '.github/workflows/aws-development.yml']
+  pull_request:
+    paths: ['infra/aws/**', '.github/workflows/shared-postgres.yml', '.github/workflows/aws-development.yml']
+permissions:
+  contents: read
+jobs:
+  infrastructure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17-bookworm@sha256:29a0456e83e903387a1ae9c4ac40f7cd3a5084e8044f6118a90f14f17bb0f5fd
+        env:
+          POSTGRES_PASSWORD: synthetic-ci-only
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      ROAMIE_BOOTSTRAP_TEST_DSN: postgres://postgres:synthetic-ci-only@127.0.0.1:5432/postgres
+      ROAMIE_DEPLOY_PHASE: foundation
+      AWS_REGION: ap-south-1
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: 22.19.0
+      - run: npm ci && npm test
+        working-directory: infra/aws
+      - name: Verify bootstrap against isolated Postgres
+        run: |
+          python3 -m venv /tmp/roamie-uv
+          /tmp/roamie-uv/bin/pip install uv==0.9.17
+          /tmp/roamie-uv/bin/uv run --locked --project infra/aws/bootstrap pytest infra/aws/bootstrap/tests
+          /tmp/roamie-uv/bin/uv run --locked --project infra/aws/bootstrap ruff format --check infra/aws/bootstrap
+          /tmp/roamie-uv/bin/uv run --locked --project infra/aws/bootstrap ruff check infra/aws/bootstrap
+          /tmp/roamie-uv/bin/uv run --locked --project infra/aws/bootstrap mypy --strict infra/aws/bootstrap/src
+      - name: Install infrastructure providers and check types without deploying
+        working-directory: infra/aws
+        run: |
+          ./node_modules/.bin/sst install --stage development
+          ./node_modules/.bin/tsc --noEmit

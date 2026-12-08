@@ -45,26 +45,25 @@ export default $config({
       throw new Error("Foundation must provide two private and two public subnets");
     }
     const sharedDb = await aws.rds.getInstance({ dbInstanceIdentifier: config.sharedRds });
-    if (sharedDb.publiclyAccessible || sharedDb.engine !== "postgres" || sharedDb.port !== 5432) {
+    if (sharedDb.resourceId !== "db-INTIDZYQMZQ65HSYHGPVRMOYII" || !sharedDb.storageEncrypted
+      || sharedDb.publiclyAccessible || sharedDb.engine !== "postgres" || sharedDb.port !== 5432) {
       throw new Error("Shared RDS must be private PostgreSQL on port 5432");
     }
     const databaseGroups = await Promise.all(sharedDb.vpcSecurityGroups.map(id => aws.ec2.getSecurityGroup({ id })));
     if (!databaseGroups.length || databaseGroups.some(group => group.vpcId !== vpcId)) {
       throw new Error("Shared RDS must use the foundation development VPC");
     }
-    const appSg = new aws.ec2.SecurityGroup("Application", {
-      vpcId,
-      description: "Roamie development Lambda and Fargate",
-      egress: [{ protocol: "-1", fromPort: 0, toPort: 0, cidrBlocks: ["0.0.0.0/0"] }],
-    });
-    databaseGroups.forEach((group, index) => {
-      new aws.vpc.SecurityGroupIngressRule(`DatabaseAccess${index}`, {
-        securityGroupId: group.id,
-        referencedSecurityGroupId: appSg.id,
-        ipProtocol: "tcp", fromPort: 5432, toPort: 5432,
-        description: "Roamie development only",
-      });
-    });
+    const appGroupId = (await aws.ssm.getParameter({
+      name: "/platform/postgres/clients/roamie/security-group-id", withDecryption: false,
+    })).value;
+    const appGroup = await aws.ec2.getSecurityGroup({ id: appGroupId });
+    if (appGroup.vpcId !== vpcId || appGroup.name !== "development-roamie-runtime"
+      || !databaseGroups.some(group => group.ingress.some(rule =>
+        rule.protocol === "tcp" && rule.fromPort === 5432 && rule.toPort === 5432
+        && rule.securityGroups?.includes(appGroupId)))) {
+      throw new Error("Foundation must approve the Roamie runtime group before deployment");
+    }
+    const appSg = aws.ec2.SecurityGroup.get("Application", appGroupId);
     const baseEnvironment = {
       ROAMIE_STAGE: "development",
       AWS_REGION: "ap-south-1",

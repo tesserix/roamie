@@ -4,7 +4,7 @@ export function deployment(stage, env) {
   if (!['foundation', 'database', 'application'].includes(phase)) throw new Error('Invalid deployment phase');
   const config = { account: '737498657979', region: 'ap-south-1', phase };
   if (phase === 'foundation') return config;
-  if (env.ROAMIE_SHARED_RDS_ID !== 'mark8ly-development-dbinstance-ddaaokfm') {
+  if (env.ROAMIE_SHARED_RDS_ID !== 'development-dbinstance') {
     throw new Error('ROAMIE_SHARED_RDS_ID must identify the confirmed existing development instance');
   }
   if (!/^737498657979\.dkr\.ecr\.ap-south-1\.amazonaws\.com\/roamie-development-api@sha256:[a-f0-9]{64}$/.test(env.ROAMIE_API_IMAGE || '')) {

@@ -2,6 +2,19 @@
 
 ## Scope and status — 8 December 2026
 
+The owner subsequently requested renaming the existing shared physical RDS to
+`development-dbinstance`, then connecting Mark8ly before continuing Roamie.
+The [foundation cutover plan](https://github.com/tesserix/aws-foundation/blob/feat/shared-development-postgres/shared/development/rename.md)
+preserves immutable resource ID `db-INTIDZYQMZQ65HSYHGPVRMOYII`, existing data,
+passwords and KMS key. This branch requires the neutral identifier in workflow
+inputs and bootstrap host checks, and validates the resource ID against AWS.
+It references the retained foundation-approved Roamie runtime group from
+`/platform/postgres/clients/roamie/security-group-id`; Roamie does not create
+shared RDS ingress rules or own the physical database. Do not run its database
+phase before Mark8ly cutover/health, foundation ownership and the approved group
+are verified. This source update is not evidence that the rename or Roamie
+database/application deployment has already occurred.
+
 The owner requested AWS development first, using Lambda where compatible, with
 AI remaining on GCP/Vertex. The owner subsequently chose **migrate non-AI first;
 defer AI-dependent development flows**, and required all development services

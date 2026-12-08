@@ -22,8 +22,8 @@ on:
       shared_rds:
         description: Confirmed existing shared development RDS instance
         type: choice
-        options: [mark8ly-development-dbinstance-ddaaokfm]
-        default: mark8ly-development-dbinstance-ddaaokfm
+        options: [development-dbinstance]
+        default: development-dbinstance
       database_action:
         description: Separately approved operation on roamie_development only
         type: choice
