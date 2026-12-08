@@ -17,6 +17,9 @@ pinned to Swagger UI Dist 5.32.4, with npm integrity and license recorded in
 `services/api/docs/UPSTREAM.md`. The API serves a restrictive CSP, `nosniff`,
 `no-referrer` and `no-store` for these resources. No new hosting service,
 database or always-running process is needed; API memory remains 256 MiB.
+Initialization is appended to the self-hosted JavaScript response, keeping the
+initial page to two asset requests. Identity configuration loads before the
+specification so startup respects the dev Lambda concurrency cap of two.
 
 ## Identity configuration
 

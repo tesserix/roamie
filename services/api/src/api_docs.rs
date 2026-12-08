@@ -37,7 +37,11 @@ pub async fn index() -> Response {
 }
 pub async fn bundle() -> Response {
     asset(
-        include_str!("../docs/swagger-ui-bundle.js"),
+        concat!(
+            include_str!("../docs/swagger-ui-bundle.js"),
+            "\n",
+            include_str!("../docs/init.js")
+        ),
         "text/javascript; charset=utf-8",
     )
 }
@@ -45,12 +49,6 @@ pub async fn stylesheet() -> Response {
     asset(
         include_str!("../docs/swagger-ui.css"),
         "text/css; charset=utf-8",
-    )
-}
-pub async fn initialize() -> Response {
-    asset(
-        include_str!("../docs/init.js"),
-        "text/javascript; charset=utf-8",
     )
 }
 pub async fn callback() -> Response {
