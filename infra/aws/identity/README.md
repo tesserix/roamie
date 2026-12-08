@@ -72,3 +72,39 @@ browser identity; documentation cookies never replace mobile/API bearer auth.
 Sign-out clears both documentation cookies and requires a same-origin POST.
 Keep CloudFront caching disabled and cookie/access-token fields out of logs.
 Production continues to use its existing Zitadel configuration.
+
+## Live acceptance — 2026-12-09
+
+Runtime source `69653979200e91a0a0a7642cb873ff15f492d232` deployed successfully in
+[AWS development run 48165327037](https://github.com/tesserix/roamie/actions/runs/48165327037).
+The Lambda's resolved ECR digest matches the verified release image:
+`sha256:8a6e3c9b2ef7b513168fe56afd383c6052c7bdab3101ca1631ae96e72de71ca3`.
+The reviewed identity apply added only the protected browser callback. The user
+pool, Google provider and native clients were not replaced or modified by it.
+
+The exact two approved addresses are configured in the policy SecureString;
+the signing key is a separate SecureString created in memory without printing
+it. Both are referenced by the runtime's scoped secret configuration. Addresses
+and credential values are deliberately absent from this record.
+
+Live checks passed for API/media health, readiness and bearer-auth rejection;
+root/docs redirect to sign-in, and anonymous OpenAPI/assets return 401. A real
+ephemeral login-state cookie passed through CloudFront and was validated by the
+callback; missing/duplicate cookies were refused. Same-origin sign-out clears
+both cookies, while cross-origin sign-out is refused. The live PKCE redirect
+uses the exact protected callback and Google provider. Public mobile discovery
+still returns its distinct iOS/Android client IDs. Synthetic signed-token tests
+prove both approved browser identities are accepted, other browser identities
+are refused, and those other verified identities remain accepted on native
+clients. No personal Google account was impersonated or used for acceptance.
+
+The existing shared Google consent brand in project `tesseracthub-480811` was in
+Testing, which would have restricted native sign-in to test users. With the
+owner's explicit approval, its existing public policy links were saved as
+`https://tesserix.app/privacy` and `https://tesserix.app/terms`, and publishing
+status was changed to **In production**, **External**. This affects all OAuth
+clients in that project. Existing name, homepage, contacts and scopes were
+preserved. Roamie requests only `openid email profile`, independently of its
+server-side Swagger allowlist. Google's separate verification notice for the
+shared project's broader configuration remains; no verification review was
+submitted and no additional scopes were enabled by this change.
