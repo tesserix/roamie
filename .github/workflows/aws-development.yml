@@ -12,6 +12,10 @@ on:
         description: Apply reviewed dev stack; DB task requires a separate selection
         type: boolean
         default: false
+      build_image:
+        description: Build and smoke-test the image during foundation preparation
+        type: boolean
+        default: false
       domain:
         description: Roamie development API hostname
         type: string
@@ -91,7 +95,7 @@ jobs:
           aws-region: ap-south-1
           allowed-account-ids: '737498657979'
       - name: Build and verify AWS application image
-        if: inputs.phase != 'foundation' && inputs.apply && inputs.image_digest == ''
+        if: (inputs.phase != 'foundation' || inputs.build_image) && inputs.apply && inputs.image_digest == ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
