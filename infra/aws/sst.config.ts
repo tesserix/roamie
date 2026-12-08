@@ -1,0 +1,244 @@
+/// <reference path="./.sst/platform/config.d.ts" />
+
+export default $config({
+  async app(input) {
+    const { deployment } = await import("./config.mjs");
+    const config = deployment(input.stage, process.env);
+    return {
+      name: "roamie",
+      home: "aws",
+      removal: "retain",
+      protect: true,
+      providers: {
+        aws: {
+          version: "7.20.0",
+          region: "ap-south-1",
+          allowedAccountIds: [config.account],
+          ...(process.env.AWS_ACCESS_KEY_ID ? {} : { profile: "tesserix-development" }),
+        },
+      },
+    };
+  },
+  async run() {
+    const { deployment } = await import("./config.mjs");
+    const config = deployment($app.stage, process.env);
+    const repository = new aws.ecr.Repository("ApiRepository", {
+      name: "roamie-development-api",
+      imageTagMutability: "IMMUTABLE",
+      imageScanningConfiguration: { scanOnPush: true },
+      encryptionConfigurations: [{ encryptionType: "AES256" }],
+      forceDelete: false,
+    });
+    if (config.phase === "foundation") return { repository: repository.repositoryUrl };
+
+    const parameterArn = (name: string) =>
+      `arn:aws:ssm:ap-south-1:${config.account}:parameter/roamie/development/${name}`;
+    const vpcId = (await aws.ssm.getParameter({ name: "/platform/network/vpc-id" })).value;
+    const privateSubnets = (await aws.ssm.getParameter({
+      name: "/platform/network/private-subnet-ids",
+    })).value.split(",");
+    const publicSubnets = (await aws.ec2.getSubnets({ filters: [
+      { name: "vpc-id", values: [vpcId] },
+      { name: "tag:Name", values: ["development-public-*"] },
+    ] })).ids;
+    if (privateSubnets.length < 2 || publicSubnets.length < 2) {
+      throw new Error("Foundation must provide two private and two public subnets");
+    }
+    const sharedDb = await aws.rds.getInstance({ dbInstanceIdentifier: config.sharedRds });
+    if (sharedDb.publiclyAccessible || sharedDb.engine !== "postgres" || sharedDb.port !== 5432) {
+      throw new Error("Shared RDS must be private PostgreSQL on port 5432");
+    }
+    const databaseGroups = await Promise.all(sharedDb.vpcSecurityGroups.map(id => aws.ec2.getSecurityGroup({ id })));
+    if (!databaseGroups.length || databaseGroups.some(group => group.vpcId !== vpcId)) {
+      throw new Error("Shared RDS must use the foundation development VPC");
+    }
+    const appSg = new aws.ec2.SecurityGroup("Application", {
+      vpcId,
+      description: "Roamie development Lambda and Fargate",
+      egress: [{ protocol: "-1", fromPort: 0, toPort: 0, cidrBlocks: ["0.0.0.0/0"] }],
+    });
+    databaseGroups.forEach((group, index) => {
+      new aws.vpc.SecurityGroupIngressRule(`DatabaseAccess${index}`, {
+        securityGroupId: group.id,
+        referencedSecurityGroupId: appSg.id,
+        ipProtocol: "tcp", fromPort: 5432, toPort: 5432,
+        description: "Roamie development only",
+      });
+    });
+    const baseEnvironment = {
+      ROAMIE_STAGE: "development",
+      AWS_REGION: "ap-south-1",
+      AUTH_ENABLED: "true",
+      AI_ENABLED: "false",
+      RUN_WORKERS: "false",
+      PORT: "8080",
+      PGHOST: sharedDb.address,
+      PGPORT: "5432",
+      PGPOOL_MAX_CONNECTIONS: "2",
+      PGDATABASE: "roamie_development",
+      PGUSER: "roamie_app",
+      PGSSLROOTCERT: "/app/rds-ca.pem",
+      ZITADEL_ISSUER: "https://auth.tesserix.app",
+      ZITADEL_ORG_ID: "386377229942128837",
+      ZITADEL_PROJECT_ID: "392328861469115174",
+      ZITADEL_IOS_CLIENT_ID: "392328865646707494",
+      ZITADEL_ANDROID_CLIENT_ID: "392328864774226726",
+      ZITADEL_GOOGLE_IDP_ID: "386381087862948767",
+      ZITADEL_APPLE_IDP_ID: "389173155337339395",
+      RUST_LOG: "info",
+    };
+    const ssmKey = aws.kms.getAliasOutput({ name: "alias/aws/ssm" });
+    const namespace = new aws.servicediscovery.PrivateDnsNamespace("Internal", {
+      name: "roamie-development.internal", vpc: vpcId,
+    });
+    const cluster = new sst.aws.Cluster("Cluster", { vpc: {
+      id: vpcId, securityGroups: [appSg.id], containerSubnets: privateSubnets,
+      loadBalancerSubnets: publicSubnets,
+      cloudmapNamespaceId: namespace.id, cloudmapNamespaceName: namespace.name,
+    } });
+    const administratorSecret = sharedDb.tags["sst:lookup:password"] || sharedDb.masterUserSecrets[0]?.secretArn;
+    if (!administratorSecret?.startsWith(`arn:aws:secretsmanager:ap-south-1:${config.account}:secret:`)) {
+      throw new Error("Shared RDS administrator secret must be in the development account");
+    }
+    const initialize = new sst.aws.Task("InitializeDatabase", {
+      cluster, image: config.image, architecture: "x86_64", cpu: "0.25 vCPU", memory: "0.5 GB",
+      command: ["init-db"],
+      logging: { retention: "2 weeks" },
+      environment: { ...baseEnvironment, SHARED_DB_ADMIN_SECRET_ARN: administratorSecret },
+      permissions: [
+        { actions: ["secretsmanager:GetSecretValue"], resources: [administratorSecret] },
+        { actions: ["ssm:GetParameter", "ssm:PutParameter"], resources: [
+          parameterArn("db/migration-password"), parameterArn("db/runtime-password"),
+        ] },
+        { actions: ["kms:Decrypt", "kms:Encrypt", "kms:GenerateDataKey"], resources: [ssmKey.targetKeyArn] },
+      ],
+    });
+    const migration = new sst.aws.Task("Migrate", {
+      cluster, image: config.image, architecture: "x86_64", cpu: "0.25 vCPU", memory: "0.5 GB",
+      command: ["migrate"],
+      logging: { retention: "2 weeks" },
+      environment: { ...baseEnvironment, PGUSER: "roamie_migration" },
+      ssm: { PGPASSWORD: parameterArn("db/migration-password") },
+    });
+    const databaseOutputs = {
+      repository: repository.repositoryUrl,
+      sharedDatabase: sharedDb.id, database: "roamie_development",
+      cluster: cluster.nodes.cluster.arn, subnets: privateSubnets, securityGroup: appSg.id,
+      initializeTask: initialize.taskDefinition, migrationTask: migration.taskDefinition,
+    };
+    if (config.phase === "database") return databaseOutputs;
+    const zone = await aws.route53.getZone({ zoneId: config.zoneId });
+    if (zone.privateZone || zone.name.replace(/\.$/, "") !== config.domain) {
+      throw new Error("The hosted zone must be the confirmed public development domain");
+    }
+    const environment = { ...baseEnvironment,
+      RESEND_FROM: config.resendFrom,
+    };
+    const secrets = {
+      PGPASSWORD: "db/runtime-password",
+      PLACES_API_KEY: "places/api-key",
+      RESEND_API_KEY: "resend/api-key",
+      EMAIL_RECIPIENT_ALLOWLIST: "mail/recipient-allowlist",
+    };
+    const secretArns = Object.fromEntries(Object.entries(secrets).map(([key, value]) => [key, parameterArn(value)]));
+    const { AWS_REGION: _region, ...lambdaEnvironment } = environment;
+    const role = new aws.iam.Role("ApiRole", {
+      assumeRolePolicy: aws.iam.assumeRolePolicyForPrincipal({ Service: "lambda.amazonaws.com" }),
+    });
+    const vpcPolicy = new aws.iam.RolePolicyAttachment("ApiVpcAccess", {
+      role: role.name,
+      policyArn: "arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole",
+    });
+    const parameterPolicy = new aws.iam.RolePolicy("ApiParameters", {
+      role: role.name,
+      policy: $jsonStringify({ Version: "2012-10-17", Statement: [
+        { Effect: "Allow", Action: ["ssm:GetParameter"], Resource: Object.values(secretArns) },
+        { Effect: "Allow", Action: ["kms:Decrypt"], Resource: ssmKey.targetKeyArn,
+          Condition: { StringEquals: { "kms:ViaService": "ssm.ap-south-1.amazonaws.com" } } },
+      ] }),
+    });
+    const logGroup = new aws.cloudwatch.LogGroup("ApiLogs", {
+      name: "/aws/lambda/roamie-development-api",
+      retentionInDays: 14,
+    });
+    const api = new aws.lambda.Function("Api", {
+      name: "roamie-development-api",
+      packageType: "Image",
+      imageUri: config.image,
+      architectures: ["x86_64"],
+      role: role.arn,
+      memorySize: 1024,
+      timeout: 95,
+      reservedConcurrentExecutions: 2,
+      ephemeralStorage: { size: 512 },
+      vpcConfig: { subnetIds: privateSubnets, securityGroupIds: [appSg.id] },
+      environment: { variables: {
+        ...lambdaEnvironment,
+        SSM_PARAMETERS: JSON.stringify(Object.fromEntries(Object.entries(secrets).map(([key, value]) => [key, `/roamie/development/${value}`]))),
+      } },
+      loggingConfig: { logFormat: "JSON", logGroup: logGroup.name },
+    }, { dependsOn: [logGroup, vpcPolicy, parameterPolicy] });
+    const url = new aws.lambda.FunctionUrl("ApiUrl", {
+      functionName: api.name,
+      authorizationType: "NONE",
+    });
+    new aws.lambda.Permission("PublicApiUrl", {
+      action: "lambda:InvokeFunctionUrl", function: api.name, principal: "*", functionUrlAuthType: "NONE",
+    });
+    new aws.lambda.Permission("PublicApiInvoke", {
+      action: "lambda:InvokeFunction", function: api.name, principal: "*", invokedViaFunctionUrl: true,
+    });
+    const media = new sst.aws.Service("Media", {
+      cluster, image: config.image, architecture: "x86_64", cpu: "1 vCPU", memory: "2 GB",
+      environment, ssm: secretArns,
+      scaling: { min: 1, max: 1 },
+      logging: { retention: "2 weeks" },
+      transform: { loadBalancer: { idleTimeout: 100 } },
+      loadBalancer: {
+        domain: { name: `media.${config.domain}`, dns: sst.aws.dns({ zone: config.zoneId }) },
+        rules: [{ listen: "443/https", forward: "8080/http" }],
+        health: { "8080/http": { path: "/healthz" } },
+      },
+    });
+    new sst.aws.Service("ReminderWorker", {
+      cluster, image: config.image, architecture: "x86_64", cpu: "0.25 vCPU", memory: "0.5 GB",
+      environment: { ...environment, RUN_WORKERS: "true" },
+      ssm: { PGPASSWORD: secretArns.PGPASSWORD, RESEND_API_KEY: secretArns.RESEND_API_KEY,
+        EMAIL_RECIPIENT_ALLOWLIST: secretArns.EMAIL_RECIPIENT_ALLOWLIST },
+      scaling: { min: 1, max: 1 },
+      logging: { retention: "2 weeks" },
+    });
+    const noCache = await aws.cloudfront.getCachePolicy({ name: "Managed-CachingDisabled" });
+    if (!noCache.id) throw new Error("CloudFront caching-disabled policy is required");
+    const cachePolicy = noCache.id;
+    const routes: Record<string, { url: $util.Input<string>; cachePolicy: string }> = {
+      "/*": { url: url.functionUrl, cachePolicy },
+    };
+    for (const route of ["memories/*", "talk/*", "signs/*", "receipts/*", "statements/*"]) {
+      routes[`/v1/${route}`] = { url: media.url, cachePolicy };
+    }
+    const router = new sst.aws.Router("ApiEdge", {
+      domain: { name: config.domain, dns: sst.aws.dns({ zone: config.zoneId }) },
+      routes,
+      transform: { cdn: args => {
+        args.origins = $util.output(args.origins).apply(origins => origins.map(origin => ({
+          ...origin,
+          customOriginConfig: origin.customOriginConfig
+            ? { ...origin.customOriginConfig, originReadTimeout: 95 }
+            : undefined,
+        })));
+        args.customErrorResponses = [403, 404, 500, 502, 503, 504].map(errorCode => ({
+          errorCode, errorCachingMinTtl: 0,
+        }));
+      } },
+    });
+    for (const [name, metricName] of [["ApiErrors", "Errors"], ["ApiThrottles", "Throttles"]]) {
+      new aws.cloudwatch.MetricAlarm(name, {
+        namespace: "AWS/Lambda", metricName, dimensions: { FunctionName: api.name },
+        comparisonOperator: "GreaterThanOrEqualToThreshold", threshold: 1,
+        evaluationPeriods: 1, period: 300, statistic: "Sum", treatMissingData: "notBreaching",
+      });
+    }
+    return { ...databaseOutputs, api: router.url };
+  },
+});

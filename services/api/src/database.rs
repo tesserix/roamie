@@ -41,12 +41,18 @@ impl Database {
                 .ssl_mode(PgSslMode::VerifyFull)
                 .ssl_root_cert(std::env::var("PGSSLROOTCERT")?);
         }
-        Ok(Some(Self::connect(options).await?))
+        let maximum = pool_limit(std::env::var("PGPOOL_MAX_CONNECTIONS").ok().as_deref())?;
+        Ok(Some(Self::connect_with_limit(options, maximum).await?))
     }
 
+    #[cfg(test)]
     pub async fn connect(options: PgConnectOptions) -> anyhow::Result<Self> {
+        Self::connect_with_limit(options, 10).await
+    }
+
+    async fn connect_with_limit(options: PgConnectOptions, maximum: u32) -> anyhow::Result<Self> {
         let pool = PgPoolOptions::new()
-            .max_connections(10)
+            .max_connections(maximum)
             .min_connections(1)
             .acquire_timeout(Duration::from_secs(3))
             .idle_timeout(Duration::from_secs(120))
@@ -69,10 +75,27 @@ impl Database {
     }
 }
 
+fn pool_limit(value: Option<&str>) -> anyhow::Result<u32> {
+    let maximum: u32 = value.unwrap_or("10").parse()?;
+    anyhow::ensure!(
+        (1..=10).contains(&maximum),
+        "PGPOOL_MAX_CONNECTIONS must be 1 to 10"
+    );
+    Ok(maximum)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::str::FromStr;
+    #[test]
+    fn runtime_pool_is_bounded_for_shared_database_consumers() {
+        assert_eq!(pool_limit(None).unwrap(), 10);
+        assert_eq!(pool_limit(Some("2")).unwrap(), 2);
+        for value in ["0", "11", "-1", "invalid", ""] {
+            assert!(pool_limit(Some(value)).is_err());
+        }
+    }
     #[tokio::test]
     #[ignore = "requires the isolated ROAMIE_TEST_DATABASE_URL; run in database CI"]
     async fn database_migrations_apply_and_readiness_tracks_connectivity() {

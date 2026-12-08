@@ -6,6 +6,8 @@ apps
 **/*.md
 graft
 **/.venv
+**/node_modules
+**/.sst
 **/__pycache__
 **/.pytest_cache
 **/.mypy_cache

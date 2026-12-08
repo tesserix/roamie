@@ -1,0 +1,96 @@
+import os
+import uuid
+
+import psycopg
+import pytest
+from psycopg import sql
+from psycopg.conninfo import conninfo_to_dict
+
+from roamie_aws_bootstrap.database import DatabaseNames, initialize_database
+
+
+@pytest.fixture
+def database():
+    dsn = os.environ.get("ROAMIE_BOOTSTRAP_TEST_DSN")
+    if not dsn:
+        pytest.skip("requires an isolated PostgreSQL bootstrap test server")
+    options = conninfo_to_dict(dsn)
+    assert options.get("host", "").startswith(
+        ("/tmp/roamie-bootstrap-test.", "127.0.0.1")
+    )
+    name = "roamie_test_" + uuid.uuid4().hex[:12]
+    names = DatabaseNames(name, name + "_owner", name + "_app")
+
+    def connect(user: str, password: str, database: str):
+        return psycopg.connect(
+            **{**options, "user": user, "password": password, "dbname": database},
+            autocommit=True,
+        )
+
+    administrator = name + "_bootstrap"
+    with psycopg.connect(dsn, autocommit=True) as root:
+        root.execute(
+            sql.SQL(
+                "CREATE ROLE {} LOGIN NOSUPERUSER CREATEDB CREATEROLE NOINHERIT PASSWORD {}"
+            ).format(
+                sql.Identifier(administrator), sql.Literal("synthetic-bootstrap-only")
+            )
+        )
+    with connect(administrator, "synthetic-bootstrap-only", "postgres") as admin:
+        yield admin, connect, names
+
+
+def test_shared_server_gets_an_isolated_database_and_scoped_non_superuser_roles(
+    database,
+):
+    admin, connect, names = database
+    initialize_database(
+        admin, connect, names, "synthetic-owner-only", "synthetic-runtime-only"
+    )
+    with connect(names.runtime, "synthetic-runtime-only", names.database) as runtime:
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            runtime.execute("CREATE TABLE public.cannot_create (id integer)")
+    row = admin.execute(
+        "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname=%s",
+        (names.database,),
+    ).fetchone()
+    assert row == (names.owner,)
+    for role in [names.owner, names.runtime]:
+        row = admin.execute(
+            "SELECT rolsuper, rolcreatedb, rolcreaterole, rolbypassrls FROM pg_roles WHERE rolname=%s",
+            (role,),
+        ).fetchone()
+        assert row == (False, False, False, False)
+
+
+def test_replaying_initialization_preserves_existing_passwords(database):
+    admin, connect, names = database
+    initialize_database(
+        admin, connect, names, "synthetic-owner-only", "synthetic-runtime-only"
+    )
+    initialize_database(
+        admin, connect, names, "synthetic-owner-only", "synthetic-runtime-only"
+    )
+    with pytest.raises(psycopg.OperationalError):
+        initialize_database(
+            admin, connect, names, "synthetic-owner-only", "different-password"
+        )
+    with connect(names.runtime, "synthetic-runtime-only", names.database) as runtime:
+        assert runtime.execute("SELECT current_user").fetchone() == (names.runtime,)
+
+
+def test_existing_unowned_roles_are_never_adopted_or_modified(database):
+    admin, connect, names = database
+    admin.execute(
+        sql.SQL("CREATE ROLE {} LOGIN PASSWORD {}").format(
+            sql.Identifier(names.runtime), sql.Literal("synthetic-existing-only")
+        )
+    )
+    with pytest.raises(ValueError, match="existing role belongs to another owner"):
+        initialize_database(
+            admin, connect, names, "synthetic-owner-only", "synthetic-runtime-only"
+        )
+    assert admin.execute(
+        "SELECT shobj_description(oid, 'pg_authid') FROM pg_roles WHERE rolname=%s",
+        (names.runtime,),
+    ).fetchone() == (None,)

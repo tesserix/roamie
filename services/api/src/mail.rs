@@ -5,7 +5,7 @@ use crate::{
 use reqwest::Client;
 use serde_json::{json, Value};
 use sqlx::Row;
-use std::{fmt, sync::Arc, time::Duration};
+use std::{collections::HashSet, fmt, sync::Arc, time::Duration};
 use tokio::sync::watch;
 use uuid::Uuid;
 
@@ -13,6 +13,7 @@ pub struct Sender {
     key: String,
     from: String,
     url: String,
+    recipients: Option<HashSet<String>>,
 }
 impl fmt::Debug for Sender {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -38,12 +39,23 @@ impl Sender {
                     key,
                     from,
                     url: "https://api.resend.com/emails".into(),
+                    recipients: recipients(
+                        std::env::var("ROAMIE_STAGE").ok().as_deref(),
+                        std::env::var("EMAIL_RECIPIENT_ALLOWLIST").ok().as_deref(),
+                    )?,
                 }))
             }
             _ => anyhow::bail!("configure both RESEND_API_KEY and RESEND_FROM"),
         }
     }
     async fn send(&self, http: &Client, id: &str, to: &str, text: &str) -> Outcome {
+        if self
+            .recipients
+            .as_ref()
+            .is_some_and(|allowed| !allowed.contains(&to.to_ascii_lowercase()))
+        {
+            return Outcome::Failed;
+        }
         let result=http.post(&self.url).bearer_auth(&self.key).header("Idempotency-Key",id).timeout(Duration::from_secs(15)).json(&json!({"from":self.from,"to":[to],"subject":"Roamie: a friendly shared trip reminder","text":text})).send().await;
         let Ok(mut response) = result else {
             return Outcome::Retry;
@@ -74,6 +86,29 @@ impl Sender {
             Outcome::Failed
         }
     }
+}
+
+fn recipients(stage: Option<&str>, value: Option<&str>) -> anyhow::Result<Option<HashSet<String>>> {
+    if stage != Some("development") {
+        return Ok(None);
+    }
+    let values: Vec<String> =
+        serde_json::from_str(value.ok_or_else(|| {
+            anyhow::anyhow!("EMAIL_RECIPIENT_ALLOWLIST required in development")
+        })?)?;
+    anyhow::ensure!(
+        !values.is_empty() && values.len() <= 100,
+        "invalid development mail allowlist"
+    );
+    anyhow::ensure!(
+        values
+            .iter()
+            .all(|v| v.contains('@') && v.len() <= 254 && !v.chars().any(char::is_whitespace)),
+        "invalid development mail recipient"
+    );
+    Ok(Some(
+        values.into_iter().map(|v| v.to_ascii_lowercase()).collect(),
+    ))
 }
 enum Outcome {
     Accepted(String),
@@ -242,6 +277,35 @@ mod tests {
     use super::*;
     use axum::{routing::post, Json};
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn development_mail_requires_an_explicit_nonempty_team_allowlist() {
+        for value in [None, Some(""), Some("[]"), Some("[\"not-an-email\"]")] {
+            assert!(recipients(Some("development"), value).is_err());
+        }
+        let allowed = recipients(Some("development"), Some("[\"Team@example.invalid\"]"))
+            .unwrap()
+            .unwrap();
+        assert!(allowed.contains("team@example.invalid"));
+        assert!(!allowed.contains("customer@example.invalid"));
+        assert!(recipients(None, None).unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn development_mail_blocks_other_recipients_before_network_access() {
+        let sender = Sender {
+            key: "synthetic-only".into(),
+            from: "test@example.invalid".into(),
+            url: "http://127.0.0.1:1".into(),
+            recipients: Some(["team@example.invalid".to_owned()].into()),
+        };
+        assert!(matches!(
+            sender
+                .send(&Client::new(), "test", "customer@example.invalid", "test")
+                .await,
+            Outcome::Failed
+        ));
+    }
     #[tokio::test]
     async fn resend_retries_use_the_same_key_and_only_accept_a_valid_provider_id() {
         let calls = Arc::new(AtomicUsize::new(0));
@@ -279,6 +343,7 @@ mod tests {
             key: "synthetic-test-key".into(),
             from: "Roamie <test@example.invalid>".into(),
             url,
+            recipients: None,
         };
         assert!(!format!("{sender:?}").contains("synthetic-test-key"));
         assert!(matches!(
@@ -355,6 +420,7 @@ mod queue_tests {
             key: "synthetic-only".into(),
             from: "Roamie <test@example.invalid>".into(),
             url,
+            recipients: None,
         });
         let who = Customer {
             sub: format!("mail-test-{}", Uuid::now_v7()),

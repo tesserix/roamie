@@ -44,6 +44,9 @@ CREATE DATABASE roamie_smoke_test OWNER roamie_owner;
 SQL
 
 pg_args=(-e PGHOST=database -e PGDATABASE=roamie_smoke_test -e PGPASSWORD=isolated-ci-only -e PGSSLROOTCERT=/tmp/ca.crt)
+if [[ "${SMOKE_NON_AI:-false}" == true ]]; then
+  pg_args+=(-e ROAMIE_STAGE=development -e AI_ENABLED=false -e RUN_WORKERS=false)
+fi
 # Copy the public CA into each container; never mount the server's private key.
 docker create --name "$smoke_name-api" --network "$smoke_name" \
   "${pg_args[@]}" -e PGUSER=roamie_owner "$API_IMAGE" migrate >/dev/null

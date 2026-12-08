@@ -27,6 +27,7 @@ mod phrasebook;
 mod planning_jobs;
 mod privacy;
 mod receipts;
+mod runtime;
 mod signs;
 mod speech;
 mod statements;
@@ -88,6 +89,8 @@ async fn main() -> anyhow::Result<()> {
         )
         .init();
 
+    let runtime = runtime::Runtime::from_env()?;
+
     let development_auth_disabled =
         auth::development_mode(&env_or("AUTH_ENABLED", "true"), cfg!(debug_assertions))?;
     let database = database::Database::from_env(development_auth_disabled).await?;
@@ -112,16 +115,23 @@ async fn main() -> anyhow::Result<()> {
     let http = reqwest::Client::builder()
         .timeout(Duration::from_secs(25))
         .build()?;
-    let gateway = gateway::Gateway::from_env()?;
+    let gateway = if runtime.ai {
+        gateway::Gateway::from_env()?
+    } else {
+        tracing::info!("AI intentionally deferred in authenticated development");
+        None
+    };
     anyhow::ensure!(
-        cfg!(debug_assertions) || gateway.is_some(),
+        !runtime.ai || cfg!(debug_assertions) || gateway.is_some(),
         "AI_GATEWAY_ORIGIN required in release builds"
     );
     let model = match &gateway {
         Some(_) => gemini::GATEWAY_MODEL.to_owned(),
         None => env_or("GEMINI_MODEL", "gemini-2.5-flash"),
     };
-    let ai = if let Some(gateway) = gateway.clone() {
+    let ai = if !runtime.ai {
+        None
+    } else if let Some(gateway) = gateway.clone() {
         Some(gemini::Gemini::with_gateway(gateway))
     } else {
         gemini::Gemini::new(
@@ -144,7 +154,7 @@ async fn main() -> anyhow::Result<()> {
     if places.is_none() {
         tracing::warn!("PLACES_API_KEY unset; nearby will return 503");
     }
-    let ocr = if std::env::var("OCR_UPLOAD_URL").is_ok() {
+    let ocr = if runtime.ai && std::env::var("OCR_UPLOAD_URL").is_ok() {
         Some(ocr_from_env(&http)?)
     } else {
         None
@@ -156,6 +166,7 @@ async fn main() -> anyhow::Result<()> {
     );
     let phrasebook = database
         .as_ref()
+        .filter(|_| runtime.ai)
         .map(|db| phrasebook::Phrasebook::new(db.pool.clone(), &model));
     audio::check_runtime().expect("speech detection runtime must initialize");
     let translation =
@@ -163,8 +174,16 @@ async fn main() -> anyhow::Result<()> {
     let state = Arc::new(AppState {
         translation,
         mail: mail::Sender::from_env()?,
-        trip_manager: trip_manager::Manager::from_env()?,
-        travel_mcp_key: std::env::var("TRAVEL_MCP_API_KEY").ok(),
+        trip_manager: if runtime.ai {
+            trip_manager::Manager::from_env()?
+        } else {
+            None
+        },
+        travel_mcp_key: if runtime.ai {
+            std::env::var("TRAVEL_MCP_API_KEY").ok()
+        } else {
+            None
+        },
         auth,
         development_auth_disabled,
         database,
@@ -190,16 +209,22 @@ async fn main() -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind(&addr).await?;
     tracing::info!(%addr, "roamie-api listening");
     let (jobs_stop, jobs_shutdown) = tokio::sync::watch::channel(false);
-    let mail = tokio::spawn(mail::run(state.clone(), jobs_shutdown.clone()));
-    let jobs = tokio::spawn(planning_jobs::run(state.clone(), jobs_shutdown));
+    let mut workers = tokio::task::JoinSet::new();
+    if runtime.workers {
+        workers.spawn(mail::run(state.clone(), jobs_shutdown.clone()));
+        if runtime.ai {
+            workers.spawn(planning_jobs::run(state.clone(), jobs_shutdown));
+        }
+    }
     let served = axum::serve(listener, router(state))
         .with_graceful_shutdown(async move {
             shutdown().await;
             let _ = jobs_stop.send(true);
         })
         .await;
-    jobs.await?;
-    mail.await?;
+    while let Some(worker) = workers.join_next().await {
+        worker?;
+    }
     served?;
     Ok(())
 }

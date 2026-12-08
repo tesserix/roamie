@@ -126,6 +126,32 @@ pub(crate) fn state(gemini_url: &str, fx_url: &str, places: Option<&str>) -> Arc
     })
 }
 
+#[tokio::test]
+async fn non_ai_state_keeps_basic_routes_and_rejects_translation_and_planning() {
+    let mut s = state("http://127.0.0.1:1", "http://127.0.0.1:1", None);
+    Arc::get_mut(&mut s).unwrap().ai = None;
+    let (status, _) = call(s.clone(), "GET", "/healthz", None).await;
+    assert_eq!(status, StatusCode::OK);
+    for (path, body) in [
+        (
+            "/v1/translate/text",
+            json!({"text":"Hello","from":"en","to":"fr"}),
+        ),
+        (
+            "/v1/trips/trip/planning",
+            json!({"profile":{"trip_id":"trip","revision":"1"},"specialist":"trip-planner","request":{"plan_options":true}}),
+        ),
+    ] {
+        let (status, body) = call(s.clone(), "POST", path, Some(body)).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{path}");
+        assert_eq!(body["error"], "unavailable", "{path}");
+    }
+    Arc::get_mut(&mut s).unwrap().development_auth_disabled = false;
+    let (status, body) = call(s, "GET", "/v1/auth/me", None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(body["error"], "authentication_required");
+}
+
 async fn call(
     state: Arc<AppState>,
     method: &str,
