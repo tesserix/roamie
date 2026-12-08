@@ -7,7 +7,7 @@ use crate::gemini::Gemini;
 use crate::money::{to_minor, Currency};
 use crate::receipts::CATEGORIES;
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StatementRequest {
     pub data: String,

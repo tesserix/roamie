@@ -8,7 +8,7 @@ use crate::phrasebook::{Entry, Phrasebook, Surface};
 
 pub const MAX_TEXT_CHARS: usize = 5000;
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct TextRequest {
     pub text: String,
     /// `None` means detect.

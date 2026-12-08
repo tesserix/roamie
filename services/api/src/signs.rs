@@ -13,7 +13,7 @@ use crate::translate::{pronunciation, STYLE};
 const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
 const MIME_TYPES: [&str; 3] = ["image/jpeg", "image/png", "image/webp"];
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SignRequest {
     pub data: String,

@@ -64,7 +64,7 @@ impl Renderer {
     }
 }
 mod music;
-#[derive(Debug, Default, Deserialize, PartialEq, ts_rs::TS)]
+#[derive(Debug, Default, Deserialize, PartialEq, ts_rs::TS, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 enum Theme {
     #[default]
@@ -72,7 +72,7 @@ enum Theme {
     Cinema,
     Journal,
 }
-#[derive(Debug, Default, Deserialize, PartialEq, ts_rs::TS)]
+#[derive(Debug, Default, Deserialize, PartialEq, ts_rs::TS, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 enum Soundtrack {
     #[default]
@@ -81,7 +81,7 @@ enum Soundtrack {
     Sunset,
     Upload,
 }
-#[derive(Debug, Default, Deserialize, ts_rs::TS)]
+#[derive(Debug, Default, Deserialize, ts_rs::TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[ts(rename = "MemoryOptions")]
 struct Options {
@@ -98,7 +98,7 @@ struct Options {
     #[ts(optional)]
     audio: Option<String>,
 }
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MemoryRequest {
     title: String,

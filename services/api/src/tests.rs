@@ -152,6 +152,115 @@ async fn non_ai_state_keeps_basic_routes_and_rejects_translation_and_planning() 
     assert_eq!(body["error"], "authentication_required");
 }
 
+#[tokio::test]
+async fn openapi_documents_google_pkce_and_customer_contracts() {
+    let app = router(state("http://unused", "http://unused", None));
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/openapi.json")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let spec: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(spec["openapi"], "3.1.0");
+    assert_eq!(
+        spec["components"]["securitySchemes"]["google"]["flows"]["authorizationCode"]
+            ["authorizationUrl"],
+        "https://auth.tesserix.app/oauth/v2/authorize"
+    );
+    let reference = spec["paths"]["/v1/groups"]["post"]["requestBody"]["content"]
+        ["application/json"]["schema"]["$ref"]
+        .as_str()
+        .unwrap();
+    assert!(
+        spec.pointer(reference.strip_prefix('#').unwrap()).unwrap()["required"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("requestId"))
+    );
+    assert!(spec["security"].is_array());
+    assert_eq!(spec["paths"]["/healthz"]["get"]["security"], json!([]));
+    for path in [
+        "/",
+        "/docs/",
+        "/docs/swagger-ui-bundle.js",
+        "/docs/swagger-ui.css",
+        "/docs/oauth2-redirect.html",
+    ] {
+        let response = app
+            .clone()
+            .oneshot(Request::builder().uri(path).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+        assert_eq!(response.headers()["x-content-type-options"], "nosniff");
+    }
+}
+
+#[tokio::test]
+async fn openapi_matches_actual_protected_routes() {
+    let mut s = state("http://unused", "http://unused", None);
+    Arc::get_mut(&mut s).unwrap().development_auth_disabled = false;
+    let (_, spec) = call(s.clone(), "GET", "/openapi.json", None).await;
+    let paths = spec["paths"].as_object().unwrap();
+    for (path, methods) in paths {
+        for method in methods.as_object().unwrap().keys() {
+            if methods[method]["security"] == json!([]) {
+                continue;
+            }
+            let concrete = path
+                .replace("{id}", "00000000-0000-0000-0000-000000000001")
+                .replace("{trip}", "test-trip");
+            let (status, _) = call(s.clone(), &method.to_uppercase(), &concrete, None).await;
+            assert_eq!(status, StatusCode::UNAUTHORIZED, "{method} {path}");
+        }
+    }
+    for (method, concrete) in crate::auth_tests::CUSTOMER_ROUTES {
+        let concrete = concrete.split('?').next().unwrap();
+        assert!(
+            paths.iter().any(|(template, methods)| {
+                let left: Vec<_> = template.split('/').collect();
+                let right: Vec<_> = concrete.split('/').collect();
+                left.len() == right.len()
+                    && left
+                        .iter()
+                        .zip(right)
+                        .all(|(a, b)| a.starts_with('{') || *a == b)
+                    && methods.get(method.to_lowercase()).is_some()
+            }),
+            "undocumented route: {method} {concrete}"
+        );
+    }
+    fn check_refs(value: &Value, root: &Value) {
+        match value {
+            Value::Object(fields) => {
+                if let Some(reference) = fields.get("$ref").and_then(Value::as_str) {
+                    assert!(
+                        root.pointer(reference.strip_prefix('#').unwrap()).is_some(),
+                        "{reference}"
+                    );
+                }
+                for value in fields.values() {
+                    check_refs(value, root);
+                }
+            }
+            Value::Array(values) => {
+                for value in values {
+                    check_refs(value, root);
+                }
+            }
+            _ => (),
+        }
+    }
+    check_refs(&spec, &spec);
+}
+
 async fn call(
     state: Arc<AppState>,
     method: &str,

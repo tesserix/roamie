@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 /// ISO 4217 code, uppercased.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(try_from = "String", into = "String")]
 pub struct Currency(String);
 

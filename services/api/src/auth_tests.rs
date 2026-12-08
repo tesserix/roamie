@@ -217,7 +217,7 @@ async fn conflicting_authorization_headers_are_rejected_before_identity_lookup()
     assert_eq!(hits.load(Ordering::SeqCst), 0);
 }
 
-const CUSTOMER_ROUTES: &[(&str, &str)] = &[
+pub(crate) const CUSTOMER_ROUTES: &[(&str, &str)] = &[
     ("GET", "/v1/groups"),
     ("POST", "/v1/groups"),
     ("GET", "/v1/groups/00000000-0000-0000-0000-000000000001"),

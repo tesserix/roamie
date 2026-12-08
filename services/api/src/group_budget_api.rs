@@ -83,7 +83,7 @@ fn decode<T: serde::de::DeserializeOwned>(value: Value) -> Result<T> {
     serde_json::from_value(value).map_err(|_| Error::Unavailable("Group budgets"))
 }
 
-#[derive(Debug, Deserialize, Serialize, ts_rs::TS)]
+#[derive(Debug, Deserialize, Serialize, ts_rs::TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[ts(rename = "CreateGroup")]
 pub struct Create {
@@ -97,7 +97,7 @@ pub struct Create {
 pub struct Page {
     after: Option<Uuid>,
 }
-#[derive(Debug, Deserialize, Serialize, ts_rs::TS)]
+#[derive(Debug, Deserialize, Serialize, ts_rs::TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[ts(rename = "GroupCommand")]
 pub struct Command {
@@ -107,7 +107,7 @@ pub struct Command {
     #[serde(rename = "change")]
     action: Action,
 }
-#[derive(Debug, Deserialize, Serialize, ts_rs::TS)]
+#[derive(Debug, Deserialize, Serialize, ts_rs::TS, schemars::JsonSchema)]
 #[serde(
     tag = "action",
     rename_all = "camelCase",

@@ -29,7 +29,7 @@ pub struct Manager {
     customer_enabled: bool,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Request {
     pub(crate) profile: Map<String, Value>,

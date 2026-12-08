@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 /// A primary BCP-47 language subtag, lowercased: `en`, `ja`, `zh`.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(try_from = "String", into = "String")]
 pub struct Lang(String);
 

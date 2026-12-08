@@ -1,0 +1,345 @@
+use crate::{auth::PublicConfig, AppState};
+use axum::{
+    extract::State,
+    http::header,
+    response::{IntoResponse, Response},
+    Json,
+};
+use schemars::{
+    gen::{SchemaGenerator, SchemaSettings},
+    JsonSchema,
+};
+use serde_json::{json, Map, Value};
+use std::sync::Arc;
+
+const CALLBACK: &str = include_str!("../docs/oauth2-redirect.html");
+
+fn asset(body: &'static str, mime: &'static str) -> Response {
+    let mut response = (
+        [
+            (header::CONTENT_TYPE, mime),
+            (header::CACHE_CONTROL, "no-store"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            (header::REFERRER_POLICY, "no-referrer"),
+        ],
+        body,
+    )
+        .into_response();
+    response.headers_mut().insert(header::CONTENT_SECURITY_POLICY, String::from("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://auth.tesserix.app; base-uri 'none'; frame-ancestors 'none'; form-action 'self' https://auth.tesserix.app").parse().expect("static CSP"));
+    response
+}
+
+pub async fn index() -> Response {
+    asset(
+        include_str!("../docs/index.html"),
+        "text/html; charset=utf-8",
+    )
+}
+pub async fn bundle() -> Response {
+    asset(
+        include_str!("../docs/swagger-ui-bundle.js"),
+        "text/javascript; charset=utf-8",
+    )
+}
+pub async fn stylesheet() -> Response {
+    asset(
+        include_str!("../docs/swagger-ui.css"),
+        "text/css; charset=utf-8",
+    )
+}
+pub async fn initialize() -> Response {
+    asset(
+        include_str!("../docs/init.js"),
+        "text/javascript; charset=utf-8",
+    )
+}
+pub async fn callback() -> Response {
+    asset(CALLBACK, "text/html; charset=utf-8")
+}
+
+pub async fn callback_script() -> Response {
+    asset(
+        include_str!("../docs/oauth2-redirect.js"),
+        "text/javascript; charset=utf-8",
+    )
+}
+
+fn body<T: JsonSchema>(generator: &mut SchemaGenerator) -> Value {
+    json!({"required":true,"content":{"application/json":{"schema":generator.subschema_for::<T>()}}})
+}
+
+fn add(
+    paths: &mut Map<String, Value>,
+    path: &str,
+    method: &str,
+    tag: &str,
+    summary: &str,
+    body: Option<Value>,
+) {
+    let mut operation = json!({"summary":summary,"tags":[tag],"responses":{
+        "2XX":{"description":"Successful response"},
+        "400":{"description":"Invalid input"},"401":{"description":"Sign in required"},
+        "403":{"description":"Account or ownership not authorized"},"404":{"description":"Resource not found"},
+        "409":{"description":"Revision conflict"},"413":{"description":"Payload too large"},
+        "429":{"description":"Retry after reducing request rate"},"503":{"description":"Feature or dependency unavailable"}}});
+    if let Some(body) = body {
+        operation["requestBody"] = body;
+    }
+    let parameters: Vec<Value> = path
+        .split('/')
+        .filter_map(|segment| segment.strip_prefix('{').and_then(|s| s.strip_suffix('}')))
+        .map(|name| json!({"name":name,"in":"path","required":true,"schema":{"type":"string"}}))
+        .collect();
+    if !parameters.is_empty() {
+        operation["parameters"] = json!(parameters);
+    }
+    if tag == "Health" || tag == "Configuration" {
+        operation["security"] = json!([]);
+    }
+    if tag == "AI (deferred in AWS dev)" {
+        operation["description"] = json!("AI-dependent functionality is deferred on AWS development. Sign-in is still required; a valid request can return 503 while its provider is unavailable.");
+    }
+    paths.entry(path.to_owned()).or_insert_with(|| json!({}))[method] = operation;
+}
+
+pub async fn specification(State(state): State<Arc<AppState>>) -> impl IntoResponse {
+    let config = state.auth.as_ref().and_then(|v| v.public_configuration());
+    (
+        [
+            (header::CACHE_CONTROL, "no-store"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        Json(document(config.as_ref())),
+    )
+}
+
+fn document(config: Option<&PublicConfig>) -> Value {
+    let mut settings = SchemaSettings::draft2019_09();
+    settings.definitions_path = "#/components/schemas/".into();
+    let mut generator = settings.into_generator();
+    let mut paths = Map::new();
+    macro_rules! route {
+        ($path:expr,$method:expr,$tag:expr,$summary:expr) => {
+            add(&mut paths, $path, $method, $tag, $summary, None);
+        };
+        ($path:expr,$method:expr,$tag:expr,$summary:expr,$request:ty) => {
+            add(
+                &mut paths,
+                $path,
+                $method,
+                $tag,
+                $summary,
+                Some(body::<$request>(&mut generator)),
+            );
+        };
+    }
+    route!("/healthz", "get", "Health", "Process health");
+    route!("/readyz", "get", "Health", "Database readiness");
+    route!(
+        "/v1/auth/config",
+        "get",
+        "Configuration",
+        "Public sign-in configuration"
+    );
+    route!("/v1/auth/me", "get", "Account", "Current verified account");
+    route!(
+        "/v1/auth/deletion-request",
+        "get",
+        "Account",
+        "Read account deletion request"
+    );
+    route!(
+        "/v1/auth/deletion-request",
+        "post",
+        "Account",
+        "Request account deletion"
+    );
+    route!("/v1/groups", "get", "Groups", "List accessible groups");
+    route!(
+        "/v1/groups",
+        "post",
+        "Groups",
+        "Create a group",
+        crate::group_budget_api::Create
+    );
+    route!(
+        "/v1/groups/{id}",
+        "get",
+        "Groups",
+        "Read an accessible group"
+    );
+    route!(
+        "/v1/groups/{id}/join",
+        "post",
+        "Groups",
+        "Accept a group invitation"
+    );
+    route!(
+        "/v1/groups/{id}/commands",
+        "post",
+        "Groups",
+        "Apply a revision-checked group change",
+        crate::group_budget_api::Command
+    );
+    route!(
+        "/v1/trips/{trip}/profile",
+        "get",
+        "Travel profiles",
+        "Read current travel preferences"
+    );
+    route!(
+        "/v1/trips/{trip}/profile",
+        "put",
+        "Travel profiles",
+        "Save travel preferences with revision check",
+        crate::travel_profiles::SaveRequest
+    );
+    route!(
+        "/v1/trips/{trip}/planning",
+        "get",
+        "AI (deferred in AWS dev)",
+        "Read planning job"
+    );
+    route!(
+        "/v1/trips/{trip}/planning",
+        "post",
+        "AI (deferred in AWS dev)",
+        "Enqueue planning job",
+        crate::trip_manager::Request
+    );
+    route!(
+        "/v1/trips/{trip}/planning",
+        "delete",
+        "AI (deferred in AWS dev)",
+        "Cancel planning job",
+        crate::planning_jobs::Cancellation
+    );
+    route!(
+        "/v1/trip-manager",
+        "post",
+        "AI (deferred in AWS dev)",
+        "Invoke trip specialist",
+        crate::trip_manager::Request
+    );
+    route!(
+        "/v1/destinations/search",
+        "post",
+        "Destinations",
+        "Search travel destinations",
+        crate::destinations::Search
+    );
+    route!("/v1/nearby", "get", "Destinations", "Find nearby places");
+    route!(
+        "/v1/fx",
+        "get",
+        "Currency",
+        "Reference currency exchange rates"
+    );
+    route!(
+        "/v1/memories/capabilities",
+        "post",
+        "Memories",
+        "Available rendering features"
+    );
+    route!(
+        "/v1/memories/render",
+        "post",
+        "Memories",
+        "Render a private memory video",
+        crate::memories::MemoryRequest
+    );
+    paths["/v1/memories/render"]["post"]["responses"]["2XX"]["content"] =
+        json!({"video/mp4":{"schema":{"type":"string","format":"binary"}}});
+    route!(
+        "/v1/talk/turn",
+        "post",
+        "AI (deferred in AWS dev)",
+        "Translate a conversation turn",
+        crate::talk::TurnRequest
+    );
+    route!(
+        "/v1/translate/text",
+        "post",
+        "AI (deferred in AWS dev)",
+        "Translate text",
+        crate::translate::TextRequest
+    );
+    route!(
+        "/v1/talk/speech",
+        "post",
+        "AI (deferred in AWS dev)",
+        "Generate speech",
+        crate::speech::Request
+    );
+    route!(
+        "/v1/signs/translate",
+        "post",
+        "AI (deferred in AWS dev)",
+        "Read a photographed sign",
+        crate::signs::SignRequest
+    );
+    route!(
+        "/v1/receipts/extract",
+        "post",
+        "AI (deferred in AWS dev)",
+        "Parse a receipt",
+        crate::receipts::ReceiptRequest
+    );
+    route!(
+        "/v1/statements/extract",
+        "post",
+        "AI (deferred in AWS dev)",
+        "Parse a statement",
+        crate::statements::StatementRequest
+    );
+    route!(
+        "/v1/auth/audit",
+        "get",
+        "Account",
+        "Read your private account audit history"
+    );
+    route!(
+        "/v1/reference/trip-styles",
+        "get",
+        "Travel profiles",
+        "List supported travel styles"
+    );
+    route!(
+        "/v1/trips/plan",
+        "post",
+        "AI (deferred in AWS dev)",
+        "Create a travel plan",
+        crate::trips::PlanRequest
+    );
+    let nearby = generator.subschema_for::<crate::nearby::Query>();
+    let schema = generator
+        .definitions()
+        .get(
+            nearby
+                .into_object()
+                .reference
+                .as_ref()
+                .unwrap()
+                .trim_start_matches("#/components/schemas/"),
+        )
+        .unwrap();
+    let object = schema.clone().into_object().object.unwrap();
+    paths["/v1/nearby"]["get"]["parameters"] = json!(object.properties.iter().map(|(name,schema)|json!({"name":name,"in":"query","required":object.required.contains(name),"schema":schema})).collect::<Vec<_>>());
+    paths["/v1/fx"]["get"]["parameters"] = json!([{"name":"base","in":"query","required":true,"schema":{"type":"string","pattern":"^[A-Za-z]{3}$"}}]);
+    paths["/v1/groups"]["get"]["parameters"] = json!([{"name":"after","in":"query","required":false,"schema":{"type":"string","format":"uuid"}}]);
+    let mut scopes = json!({"openid":"Verify account identity","email":"Verified email","profile":"Account profile"});
+    if let Some(config) = config {
+        scopes[format!("urn:zitadel:iam:org:project:id:{}:aud", config.project_id)] =
+            json!("Roamie API audience");
+        scopes[format!("urn:zitadel:iam:org:id:{}", config.organization_id)] =
+            json!("Tesserix account organization");
+        if let Some(id) = config.providers["google"].as_str() {
+            scopes[format!("urn:zitadel:iam:org:idp:id:{id}")] = json!("Google sign-in or signup");
+        }
+    }
+    json!({"openapi":"3.1.0","info":{"title":"Roamie API","version":env!("CARGO_PKG_VERSION"),"description":"Sign in with Google using Authorize (authorization code with PKCE). API requests use your verified Roamie account and enforce ownership. AI-dependent flows remain deferred on AWS development. Destructive operations modify development data."},
+        "servers":[{"url":"/"}],"security":[{"google":["openid","email","profile"]},{"bearer":[]}],"paths":paths,
+        "components":{"schemas":generator.take_definitions(),"securitySchemes":{
+            "bearer":{"type":"http","scheme":"bearer","bearerFormat":"JWT"},
+            "google":{"type":"oauth2","description":"Google signup/sign-in through Tesserix; public client using S256 PKCE, no client secret.","flows":{"authorizationCode":{"authorizationUrl":"https://auth.tesserix.app/oauth/v2/authorize","tokenUrl":"https://auth.tesserix.app/oauth/v2/token","scopes":scopes}}}}}})
+}

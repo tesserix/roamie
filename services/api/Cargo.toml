@@ -4,6 +4,7 @@ version = "0.1.3"
 edition = "2021"
 
 [dependencies]
+schemars = { version = "0.8.22", features = ["uuid1"] }
 ort.workspace = true
 time.workspace = true
 ts-rs.workspace = true

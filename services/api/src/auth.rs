@@ -42,6 +42,8 @@ pub struct PublicConfig {
     pub project_id: String,
     pub client_ids: serde_json::Value,
     pub providers: serde_json::Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub browser_client_id: Option<String>,
 }
 
 impl Config {
@@ -72,6 +74,15 @@ impl Config {
         let android = required("ZITADEL_ANDROID_CLIENT_ID")?;
         let organization = required("ZITADEL_ORG_ID")?;
         let audience = required("ZITADEL_PROJECT_ID")?;
+        let browser = input("ZITADEL_DOCS_CLIENT_ID");
+        if let Some(id) = &browser {
+            anyhow::ensure!(
+                input("ROAMIE_STAGE").as_deref() == Some("development")
+                    && !id.is_empty()
+                    && id.bytes().all(|c| c.is_ascii_digit()),
+                "ZITADEL_DOCS_CLIENT_ID requires explicit development and a numeric client ID"
+            );
+        }
         let mut providers = serde_json::Map::new();
         for (name, key) in [
             ("google", "ZITADEL_GOOGLE_IDP_ID"),
@@ -92,8 +103,10 @@ impl Config {
             project_id: audience.clone(),
             client_ids: serde_json::json!({"ios":ios,"android":android}),
             providers: providers.into(),
+            browser_client_id: browser.clone(),
         };
-        let clients = [ios, android].into();
+        let mut clients: HashSet<String> = [ios, android].into();
+        clients.extend(browser);
         Ok(Self {
             jwks_url: format!("{issuer}/oauth/v2/keys"),
             userinfo_url: format!("{issuer}/oidc/v1/userinfo"),
@@ -176,6 +189,9 @@ impl IntoResponse for AuthError {
 }
 
 impl Verifier {
+    pub fn public_configuration(&self) -> Option<PublicConfig> {
+        self.config.public.clone()
+    }
     pub fn issuer(&self) -> &str {
         &self.config.issuer
     }
@@ -357,10 +373,32 @@ pub async fn configuration(
 mod config_tests {
     use super::*;
     #[test]
+    fn browser_client_requires_explicit_development() {
+        for stage in ["production", "dev", "", "development"] {
+            let result = Config::from_lookup(|key| {
+                Some(
+                    match key {
+                        "ZITADEL_ISSUER" => "https://auth.tesserix.app",
+                        "ROAMIE_STAGE" => stage,
+                        "ZITADEL_DOCS_CLIENT_ID" => "999",
+                        _ => "123",
+                    }
+                    .into(),
+                )
+            });
+            if stage == "development" {
+                assert!(result.unwrap().clients.contains("999"));
+            } else {
+                assert!(result.is_err());
+            }
+        }
+    }
+    #[test]
     fn absent_facebook_does_not_disable_configured_social_providers() {
         let config = Config::from_lookup(|key| match key {
             "ZITADEL_ISSUER" => Some("https://auth.tesserix.app".into()),
             "ZITADEL_FACEBOOK_IDP_ID" => None,
+            "ZITADEL_DOCS_CLIENT_ID" => None,
             _ => Some("123".into()),
         })
         .expect("valid provider configuration");

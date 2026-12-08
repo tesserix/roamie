@@ -5,7 +5,7 @@ use crate::error::{Error, Result};
 use crate::gemini::Gemini;
 use crate::money::{to_minor, Currency};
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ReceiptRequest {
     pub data: String,

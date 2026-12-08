@@ -162,7 +162,7 @@ pub async fn get(
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(job)))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Cancellation {
     id: Uuid,

@@ -10,20 +10,20 @@ use crate::translate::pronunciation;
 const MAX_TEXT_CHARS: usize = 1000;
 const MAX_HISTORY: usize = 6;
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Audio {
     pub data: String,
     pub mime_type: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct HistoryTurn {
     pub original: String,
     pub translation: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct TurnRequest {
     pub mine: Lang,
@@ -39,7 +39,7 @@ pub struct TurnRequest {
     pub expected_speaker: Option<Speaker>,
 }
 
-#[derive(Debug, Deserialize, Serialize, PartialEq)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Speaker {
     Mine,

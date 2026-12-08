@@ -1,5 +1,6 @@
 mod account_deletion;
 mod accounts;
+mod api_docs;
 mod audio;
 #[cfg(test)]
 mod audit_tests;
@@ -339,6 +340,15 @@ fn router(state: Arc<AppState>) -> Router {
         )
         .route("/privacy", get(privacy::privacy))
         .route("/account-deletion", get(privacy::account_deletion))
+        .route("/", get(api_docs::index))
+        .route("/docs", get(api_docs::index))
+        .route("/docs/", get(api_docs::index))
+        .route("/openapi.json", get(api_docs::specification))
+        .route("/docs/swagger-ui-bundle.js", get(api_docs::bundle))
+        .route("/docs/swagger-ui.css", get(api_docs::stylesheet))
+        .route("/docs/init.js", get(api_docs::initialize))
+        .route("/docs/oauth2-redirect.html", get(api_docs::callback))
+        .route("/docs/oauth2-redirect.js", get(api_docs::callback_script))
         .route("/healthz", get(|| async { "ok" }))
         .route("/readyz", get(readiness))
         .route("/v1/auth/config", get(auth::configuration))

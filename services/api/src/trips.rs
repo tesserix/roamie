@@ -38,7 +38,7 @@ pub const FOOD_PREFERENCES: &[&str] = &[
     "Low-FODMAP",
 ];
 
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PlanningPreferences {
     pub styles: Vec<String>,
@@ -48,13 +48,13 @@ pub struct PlanningPreferences {
     pub food_preferences: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TripStay {
     pub destination: crate::destinations::Destination,
     pub days: u32,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PlanRequest {
     pub title: String,

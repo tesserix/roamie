@@ -146,7 +146,10 @@ export default $config({
     if (zone.privateZone || zone.name.replace(/\.$/, "") !== config.domain) {
       throw new Error("The hosted zone must be the confirmed public development domain");
     }
+    const docsClient = await aws.ssm.getParameter({ name: "/roamie/development/auth/docs-client-id" });
+    if (!/^\d+$/.test(docsClient.value)) throw new Error("The verified dev docs client ID is required");
     const environment = { ...baseEnvironment,
+      ZITADEL_DOCS_CLIENT_ID: docsClient.value,
       RESEND_FROM: config.resendFrom,
     };
     const secrets = {
