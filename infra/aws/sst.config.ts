@@ -182,7 +182,7 @@ export default $config({
       imageUri: config.image,
       architectures: ["x86_64"],
       role: role.arn,
-      memorySize: 1024,
+      memorySize: 256,
       timeout: 95,
       reservedConcurrentExecutions: 2,
       ephemeralStorage: { size: 512 },
@@ -203,17 +203,37 @@ export default $config({
     new aws.lambda.Permission("PublicApiInvoke", {
       action: "lambda:InvokeFunction", function: api.name, principal: "*", invokedViaFunctionUrl: true,
     });
+    const mediaIngress = new aws.ec2.SecurityGroup("MediaIngress", {
+      vpcId, description: "Roamie media load balancer ingress",
+    });
     const media = new sst.aws.Service("Media", {
       cluster, image: config.image, architecture: "x86_64", cpu: "1 vCPU", memory: "2 GB",
       environment, ssm: secretArns,
       scaling: { min: 1, max: 1 },
+      wait: true,
       logging: { retention: "2 weeks" },
-      transform: { loadBalancer: { idleTimeout: 100 } },
+      transform: {
+        loadBalancer: { idleTimeout: 100 },
+        service: args => {
+          args.networkConfiguration = {
+            assignPublicIp: false, subnets: privateSubnets,
+            securityGroups: [appSg.id, mediaIngress.id],
+          };
+        },
+      },
       loadBalancer: {
         domain: { name: `media.${config.domain}`, dns: sst.aws.dns({ zone: config.zoneId }) },
         rules: [{ listen: "443/https", forward: "8080/http" }],
         health: { "8080/http": { path: "/healthz" } },
       },
+    });
+    new aws.ec2.SecurityGroupRule("MediaFromLoadBalancer", {
+      type: "ingress", securityGroupId: mediaIngress.id,
+      sourceSecurityGroupId: media.nodes.loadBalancer.securityGroups.apply(groups => {
+        if (groups.length !== 1) throw new Error("Media must have exactly one load balancer security group");
+        return groups[0];
+      }),
+      protocol: "tcp", fromPort: 8080, toPort: 8080,
     });
     new sst.aws.Service("ReminderWorker", {
       cluster, image: config.image, architecture: "x86_64", cpu: "0.25 vCPU", memory: "0.5 GB",
@@ -221,6 +241,7 @@ export default $config({
       ssm: { PGPASSWORD: secretArns.PGPASSWORD, RESEND_API_KEY: secretArns.RESEND_API_KEY,
         EMAIL_RECIPIENT_ALLOWLIST: secretArns.EMAIL_RECIPIENT_ALLOWLIST },
       scaling: { min: 1, max: 1 },
+      wait: true,
       logging: { retention: "2 weeks" },
     });
     const noCache = await aws.cloudfront.getCachePolicy({ name: "Managed-CachingDisabled" });

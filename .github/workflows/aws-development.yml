@@ -169,9 +169,7 @@ jobs:
         run: |
           set -euo pipefail
           base=https://dev-roamie-api.tesserix.app
-          curl --fail --silent --show-error --max-time 30 --retry 5 --retry-delay 5 "$base/healthz"
-          code=$(curl --silent --show-error --max-time 30 -o /tmp/roamie-auth-check.json -w '%{http_code}' "$base/v1/auth/me")
-          test "$code" = 401
+          bash scripts/ci/check-aws-development.sh
           curl --fail --silent --show-error --max-time 30 "$base/v1/auth/config" > /tmp/roamie-auth-config.json
           python3 - <<'PYCODE'
           import json

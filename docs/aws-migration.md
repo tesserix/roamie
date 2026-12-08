@@ -12,8 +12,21 @@ Roamie uses only `/platform/development-next/network/*` and
 `/platform/development-next/postgres/*`; the old metadata is not redirected.
 The new VPC and RDS are created. The private encrypted micro instance is in
 `ap-south-1c`, resource ID `db-3JVMXNZ43HN2PRVLUOVJWQSAQU`, with 20 GiB storage.
-The minimum-size cap is being reconciled; Roamie app deployment remains pending.
-No Roamie application or database has been initialized on either target yet.
+Minimum infrastructure sizing is applied and verified: one `db.t4g.micro`,
+20 GiB storage with autoscaling disabled, single AZ, no read replica, and one
+`t4g.nano` NAT. The server allows 79 connections; planned steady-state runtime
+budgets total 36 across the three products, leaving administrative headroom.
+Roamie's initializer and separate migration task both exited successfully on
+the new shared instance. Its runtime role connects using verified TLS, sees
+20 public tables, and cannot connect to the Mark8ly or OpenFGA databases.
+The public API is deployed at `https://dev-roamie-api.tesserix.app`.
+TLS, health, database readiness and authentication configuration returned 200;
+an unauthenticated `/v1/auth/me` returned 401. The Lambda now uses 256 MiB,
+down from 1,024 MiB, with a measured 100 MiB peak for these checks and reserved
+concurrency two. These checks do not establish authenticated journey or render
+performance acceptance. Media's target is healthy, and the same public TLS,
+health, database readiness and unauthenticated-rejection checks also passed for
+`https://media.dev-roamie-api.tesserix.app`.
 
 The earlier approved in-place rename completed before this plan changed. The
 retained source is now `development-dbinstance`, still physical resource
@@ -26,8 +39,43 @@ Roamie's separate `roamie_development` database and roles, dev API hostname
 `dev-roamie-api.tesserix.app`, eight-connection runtime cap and explicit AI
 deferral are retained. Local dev builds/tests/runs and direct dev pushes/deploys
 are owner-authorized; production and hard-to-recover operations retain their
-named approval requirements. Rebuild the AWS wrapper for the verified new RDS
-endpoint before selecting its initializer task.
+named approval requirements. Workflow
+[48003357878](https://github.com/tesserix/roamie/actions/runs/48003357878)
+passed verification and rebuilt the AWS wrapper for the new RDS endpoint:
+
+```text
+737498657979.dkr.ecr.ap-south-1.amazonaws.com/roamie-development-api@sha256:ca8c92d6e343f726f7e5abe270e7dcb83d176602bae661126b1b22f1a12e4008
+```
+
+The database phase was reviewed with `sst diff --stage development` and applied
+locally with `sst deploy --stage development`. Initializer task
+`840e467a3039497f9fc4a48336e413c6` and migration task
+`5ea5cb0617e84c2e81ae2bee95b36c0b` each exited 0. Both use the Fargate minimum
+0.25 vCPU/0.5 GiB and have no idle task count. Product-isolation SQL from the
+foundation repository was applied to the new clone only. The retained source
+was not modified by these operations.
+
+The reminder worker is capped at one 0.25 vCPU/0.5 GiB task. Media is capped at
+one 1 vCPU/2 GiB task while render resource/deadline acceptance remains pending;
+it is the remaining compute sizing candidate. The public media health probe
+first reproduced a 504: the foundation-owned client group intentionally has no
+HTTP ingress. The product now owns a separate ingress group allowing only its
+load balancer on TCP 8080. Shared database ingress was not widened. Service
+deployments wait for steady state. The development workflow runs
+`bash scripts/ci/check-aws-development.sh` to verify both public origins, their
+database readiness and unauthenticated rejection.
+
+Validation for this deployment: five infrastructure configuration tests,
+`tsc --noEmit`, `bash -n`, `actionlint` and `git diff --check` passed. The new
+public acceptance script reproduced media's 504 before the ingress fix and
+passed afterward. The final public probe used curl's Google DNS-over-HTTPS
+resolver because the workstation resolver retained the pre-creation negative
+answer; independent Google and Cloudflare DNS-over-HTTPS queries returned the
+CloudFront addresses with 60-second TTLs. The dev issuer and project matched
+the existing approved Zitadel configuration. These were read-only probes;
+no user impersonation or email was involved. The owned SSM database tunnel was
+closed after SQL verification. Authenticated journeys, full render performance,
+parallel Mark8ly deployment and Helivanta runtime migration remain pending.
 
 ## Previous target and preparation history — 8 December 2026
 
