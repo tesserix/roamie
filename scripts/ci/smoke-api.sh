@@ -47,6 +47,15 @@ pg_args=(-e PGHOST=database -e PGDATABASE=roamie_smoke_test -e PGPASSWORD=isolat
 if [[ "${SMOKE_NON_AI:-false}" == true ]]; then
   pg_args+=(-e ROAMIE_STAGE=development -e AI_ENABLED=false -e RUN_WORKERS=false)
 fi
+auth_args=(-e ZITADEL_ISSUER=https://identity.example -e ZITADEL_ORG_ID=smoke-org
+  -e ZITADEL_PROJECT_ID=smoke-project -e ZITADEL_IOS_CLIENT_ID=smoke-ios
+  -e ZITADEL_ANDROID_CLIENT_ID=smoke-android -e ZITADEL_GOOGLE_IDP_ID=smoke-google)
+if [[ "${SMOKE_AUTH_PROVIDER:-zitadel}" == cognito ]]; then
+  auth_args=(-e AUTH_PROVIDER=cognito -e COGNITO_USER_POOL_ID=ap-south-1_ziaXoE5Ax
+    -e COGNITO_HOSTED_ORIGIN=https://roamie-development-737498657979.auth.ap-south-1.amazoncognito.com
+    -e COGNITO_IOS_CLIENT_ID=smokeios1 -e COGNITO_ANDROID_CLIENT_ID=smokeandroid1
+    -e COGNITO_DOCS_CLIENT_ID=smokebrowser1 -e COGNITO_GOOGLE_ENABLED=true)
+fi
 # Copy the public CA into each container; never mount the server's private key.
 docker create --name "$smoke_name-api" --network "$smoke_name" \
   "${pg_args[@]}" -e PGUSER=roamie_owner "$API_IMAGE" migrate >/dev/null
@@ -59,9 +68,7 @@ docker create --name "$smoke_name-api" --network "$smoke_name" \
   --add-host metadata.google.internal:127.0.0.1 \
   "${pg_args[@]}" -e PGUSER=roamie_app -e AUTH_ENABLED=true \
   -e AI_GATEWAY_ORIGIN=http://roamie-ai.agentgateway-system.svc.cluster.local:8080 \
-  -e ZITADEL_ISSUER=https://identity.example -e ZITADEL_ORG_ID=smoke-org \
-  -e ZITADEL_PROJECT_ID=smoke-project -e ZITADEL_IOS_CLIENT_ID=smoke-ios \
-  -e ZITADEL_ANDROID_CLIENT_ID=smoke-android -e ZITADEL_GOOGLE_IDP_ID=smoke-google \
+  "${auth_args[@]}" \
   "$API_IMAGE" >/dev/null
 docker cp "$smoke_dir/ca.crt" "$smoke_name-api:/tmp/ca.crt"
 docker start "$smoke_name-api" >/dev/null
