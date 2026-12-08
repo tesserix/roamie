@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.18
 ARG RUST_BUILDER=rust:1.97-slim-bookworm@sha256:2775a09d208ff0d7c1f50490c45b62db929e87ba1dcbc3f2132ac71a704bcdd3
-ARG TESSERIX_RUNTIME=ghcr.io/tesserix/base-debian-runtime@sha256:01451751252978db5b1fddd334d8390d8d856311ab2b83efeebefc41c4d38d3a
+ARG TESSERIX_RUNTIME=debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
 
 FROM ${RUST_BUILDER} AS build
 # ONNX Runtime's prebuilt library links against libstdc++.
@@ -23,7 +23,7 @@ FROM ${TESSERIX_RUNTIME}
 USER root
 RUN apt-get update \
     && apt-get upgrade -y \
-    && apt-get install --no-install-recommends -y ffmpeg fonts-dejavu-core libstdc++6 libbrotli1 \
+    && apt-get install --no-install-recommends -y ca-certificates tini ffmpeg fonts-dejavu-core libstdc++6 libbrotli1 \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/* /var/cache/apt/*
 USER 10001:10001

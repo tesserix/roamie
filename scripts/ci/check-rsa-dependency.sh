@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# Revisit the unused SQLx MySQL lock entry before this date.
-if [[ "$(date -u +%Y-%m-%d)" > '2026-10-26' ]]; then
+# Reviewed 2026-12-08 across all targets/features; see docs/security-rsa-review.md.
+if [[ "$(date -u +%Y-%m-%d)" > '2027-01-07' ]]; then
   echo 'The SQLx unused-rsa advisory exception has expired.' >&2
   exit 1
 fi

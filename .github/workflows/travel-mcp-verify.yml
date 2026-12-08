@@ -13,9 +13,6 @@ jobs:
     strategy:
       matrix:
         package: [services/travel-mcp]
-    container:
-      image: ghcr.io/tesserix/base-python-runtime-3.14@sha256:19998ee5086dd48a151384b42324c916dfda841dcf000123a3bae27a55ce87a0
-      options: --user root
     defaults:
       run:
         working-directory: ${{ matrix.package }}
@@ -26,6 +23,7 @@ jobs:
       - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
         with:
           version: "0.12.5"
+          python-version: "3.14"
       - run: uv sync --frozen
         env:
           UV_PROJECT_ENVIRONMENT: .venv
