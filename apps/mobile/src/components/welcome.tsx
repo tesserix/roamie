@@ -51,7 +51,7 @@ export default function Welcome() {
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}><BrandHeader /><ProfileSettings /></View>
         <TravelHero />
         <View style={{ gap: 8, marginTop: 4 }}>
-          <Text accessibilityRole="header" style={[font.largeTitle, { color: c.text, fontSize: 30 }]}>Make yourself at home.</Text>
+          <Text accessibilityRole="header" style={[font.largeTitle, { color: c.text }]}>Make yourself at home.</Text>
           <Text style={[font.body, { color: c.muted }]}>Start with your language. We’ll help you feel local, wherever you land.</Text>
         </View>
 

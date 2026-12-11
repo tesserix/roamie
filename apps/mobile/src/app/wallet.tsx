@@ -8,7 +8,7 @@ import { Alert, FlatList, KeyboardAvoidingView, Modal, Platform, Pressable, Scro
 import { Text, TextInput } from '@/components/typography';
 
 import { Badge, Button, Icon, IconButton, Message, Screen, SectionLabel, TAB_CLEARANCE } from '@/components/ui';
-import { font, lift, radius, space, useColors } from '@/constants/theme';
+import { font, lift, liftHigh, radius, space, useColors } from '@/constants/theme';
 import { StatementReview } from '@/components/statement-review';
 import { ApplePaySetup } from '@/components/apple-pay-setup';
 import { GroupBudget } from '@/components/group-budget';
@@ -236,9 +236,9 @@ function BudgetCard({ spent, budget, pct, home }: { spent: number; budget: numbe
   const c = useColors();
   const bg = pct >= 1 ? c.danger : pct >= 0.8 ? c.warn : c.accent;
   return (
-    <View style={[styles.hero, lift, { backgroundColor: bg }]}>
-      <Text style={[font.overline, { color: c.onAccent, opacity: 0.8 }]}>{budget > 0 ? 'Spent of trip budget' : 'Spent so far'}</Text>
-      <Text style={{ color: c.onAccent, fontSize: 40, fontWeight: '700', letterSpacing: -1 }}>{format(spent, home)}</Text>
+    <View style={[styles.hero, liftHigh, { backgroundColor: bg }]}>
+      <Text style={[font.overline, { color: c.onAccent }]}>{budget > 0 ? 'Spent of trip budget' : 'Spent so far'}</Text>
+      <Text style={[font.display, { color: c.onAccent }]}>{format(spent, home)}</Text>
       {budget > 0 ? (
         <>
           <View
@@ -252,7 +252,7 @@ function BudgetCard({ spent, budget, pct, home }: { spent: number; budget: numbe
             <Text style={[font.body, { color: c.onAccent, fontWeight: '600' }]}>
               {spent >= budget ? `Over by ${format(spent - budget, home)}` : `${format(budget - spent, home)} left`}
             </Text>
-            <Text style={[font.body, { color: c.onAccent, opacity: 0.8 }]}>of {format(budget, home)}</Text>
+            <Text style={[font.body, { color: c.onAccent }]}>of {format(budget, home)}</Text>
           </View>
         </>
       ) : null}

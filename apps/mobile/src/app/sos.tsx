@@ -66,7 +66,7 @@ export default function Sos() {
               <Text style={[font.headline, { color: c.text, flex: 1 }]}>{l.label}</Text>
               <Text selectable style={{ color: c.danger, fontSize: 28, fontWeight: '800', letterSpacing: -0.5 }}>{l.number}</Text>
               <View style={[styles.phone, { backgroundColor: c.danger }]}>
-                <Icon name="phone.fill" size={18} color="#FFFFFF" />
+                <Icon name="phone.fill" size={18} color={c.onAccent} />
               </View>
             </Pressable>
           ))}

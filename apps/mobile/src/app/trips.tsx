@@ -328,7 +328,7 @@ export default function Trips() {
           <View style={{ width: 56, height: 56, borderRadius: 18, backgroundColor: c.surface, alignItems: 'center', justifyContent: 'center' }}><Icon name="map" size={28} color={c.accent} /></View>
           <Text style={[font.overline, { color: c.accent, flex: 1 }]}>Your next chapter</Text>
         </View>
-        <Text accessibilityRole="header" style={[font.largeTitle, { color: c.text, fontSize: 30 }]}>A little planning. A great adventure.</Text>
+        <Text accessibilityRole="header" style={[font.largeTitle, { color: c.text }]}>A little planning. A great adventure.</Text>
         <Text style={[font.body, { color: c.muted }]}>Bring your places, plans and favourite moments together.</Text>
         <Button label="Plan my first trip" onPress={() => setCreating(true)} />
       </View>
