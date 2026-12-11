@@ -245,6 +245,93 @@ pub struct Customer {
         default
     )]
     pub organization: String,
+    /// Cognito's system-managed federated identities; users cannot write it.
+    #[serde(skip_serializing, default)]
+    pub identities: Option<serde_json::Value>,
+    /// Issuer of the stored account when it differs from the verifier (a linked legacy account).
+    #[serde(skip)]
+    pub account_issuer: Option<String>,
+}
+
+impl Customer {
+    /// `(provider, provider account ID)` pairs for Google and Apple federation.
+    pub(crate) fn federated(&self) -> Vec<(&'static str, String)> {
+        let list = match &self.identities {
+            Some(serde_json::Value::String(raw)) => serde_json::from_str(raw).unwrap_or_default(),
+            Some(serde_json::Value::Array(items)) => items.clone(),
+            _ => Vec::new(),
+        };
+        list.iter()
+            .filter_map(|item| {
+                let provider = match item.get("providerName")?.as_str()? {
+                    "Google" => "google",
+                    "SignInWithApple" => "apple",
+                    _ => return None,
+                };
+                let id = item.get("userId")?.as_str()?;
+                (!id.is_empty() && id.len() <= 255).then(|| (provider, id.to_owned()))
+            })
+            .collect()
+    }
+}
+
+/// Maps a Cognito identity onto the existing account behind the same Google or Apple ID.
+/// A Cognito identity that already owns an account is never moved.
+pub(crate) async fn link_legacy_account(
+    pool: &sqlx::PgPool,
+    issuer: &str,
+    mut customer: Customer,
+) -> Result<Customer, AuthError> {
+    let lookup = "SELECT l.subject, a.issuer FROM identity_links l JOIN accounts a USING(subject) WHERE l.issuer=$1 AND l.external_subject=$2";
+    let unavailable = |_| AuthError::Unavailable;
+    let mut linked: Option<(String, String)> = sqlx::query_as(lookup)
+        .bind(issuer)
+        .bind(&customer.sub)
+        .fetch_optional(pool)
+        .await
+        .map_err(unavailable)?;
+    if linked.is_none() {
+        let owns_account: bool =
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM accounts WHERE subject=$1)")
+                .bind(&customer.sub)
+                .fetch_one(pool)
+                .await
+                .map_err(unavailable)?;
+        if owns_account {
+            return Ok(customer);
+        }
+        for (provider, id) in customer.federated() {
+            let legacy: Option<String> = sqlx::query_scalar(
+                "SELECT subject FROM legacy_provider_links WHERE provider=$1 AND provider_subject=$2",
+            )
+            .bind(provider)
+            .bind(&id)
+            .fetch_optional(pool)
+            .await
+            .map_err(unavailable)?;
+            if let Some(subject) = legacy {
+                sqlx::query("INSERT INTO identity_links(issuer,external_subject,subject) VALUES($1,$2,$3) ON CONFLICT DO NOTHING")
+                    .bind(issuer)
+                    .bind(&customer.sub)
+                    .bind(subject)
+                    .execute(pool)
+                    .await
+                    .map_err(unavailable)?;
+                linked = sqlx::query_as(lookup)
+                    .bind(issuer)
+                    .bind(&customer.sub)
+                    .fetch_optional(pool)
+                    .await
+                    .map_err(unavailable)?;
+                break;
+            }
+        }
+    }
+    if let Some((subject, account_issuer)) = linked {
+        customer.sub = subject;
+        customer.account_issuer = Some(account_issuer);
+    }
+    Ok(customer)
 }
 
 #[derive(Clone, Deserialize)]
@@ -324,6 +411,9 @@ impl Verifier {
     }
     pub fn issuer(&self) -> &str {
         &self.config.issuer
+    }
+    pub fn is_cognito(&self) -> bool {
+        self.config.cognito
     }
     pub fn new(config: Config) -> anyhow::Result<Self> {
         anyhow::ensure!(
@@ -489,6 +579,8 @@ pub async fn require_customer(
             name: "Local traveller".into(),
             email_verified: false,
             organization: "local-development".into(),
+            identities: None,
+            account_issuer: None,
         });
         return Ok(private_response(next.run(request).await));
     }
@@ -502,12 +594,13 @@ pub async fn require_customer(
     if credentials.next().is_some() {
         return Err(AuthError::Required);
     }
-    let customer = state
-        .auth
-        .as_ref()
-        .ok_or(AuthError::Unavailable)?
-        .verify(token)
-        .await?;
+    let verifier = state.auth.as_ref().ok_or(AuthError::Unavailable)?;
+    let mut customer = verifier.verify(token).await?;
+    if verifier.is_cognito() {
+        if let Some(db) = state.database.as_ref() {
+            customer = link_legacy_account(&db.pool, verifier.issuer(), customer).await?;
+        }
+    }
     let token = token.to_owned();
     let capability = request
         .uri()

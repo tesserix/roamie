@@ -94,7 +94,7 @@ resource "aws_cognito_user_pool_client" "clients" {
     id_token      = "minutes"
     refresh_token = "days"
   }
-  read_attributes  = ["email", "email_verified", "name"]
+  read_attributes  = ["email", "email_verified", "identities", "name"]
   write_attributes = ["email", "name"]
   depends_on       = [aws_cognito_identity_provider.google]
   lifecycle { prevent_destroy = true }
