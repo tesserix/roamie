@@ -380,7 +380,7 @@ function AddSheet({
               onChangeText={(t) => set({ note: t })}
               placeholder="What was it? (optional)"
               placeholderTextColor={c.faint}
-              style={[styles.note, { color: c.text, backgroundColor: c.surface, borderColor: c.border }]}
+              style={[styles.note, { color: c.text, backgroundColor: c.surface, borderColor: c.borderStrong }]}
             />
           </View>
 

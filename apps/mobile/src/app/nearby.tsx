@@ -130,7 +130,7 @@ export default function Nearby() {
             })}
           </View>)}
         </View>
-        <View style={[styles.search, { backgroundColor: c.surface, borderColor: c.border }]}>
+        <View style={[styles.search, { backgroundColor: c.surface, borderColor: c.borderStrong }]}>
           <Icon name="magnifyingglass" size={18} color={c.muted} />
           <TextInput accessibilityLabel="Search these places" placeholder="Search these places by name or street" placeholderTextColor={c.muted}
             value={query} onChangeText={setQuery} maxLength={120} returnKeyType="search" onSubmitEditing={Keyboard.dismiss}

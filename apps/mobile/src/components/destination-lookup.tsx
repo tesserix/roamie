@@ -39,7 +39,7 @@ export function DestinationLookup({ selected, onSelect, label = 'Destination' }:
     </Pressable> : <TextInput accessibilityLabel={label} value={query} maxLength={160} autoCorrect={false}
       onChangeText={text => { setQuery(text); onSelect(null); setResults([]); setStatus(text.trim().length >= 2 ? 'Searching destinations…' : 'Type a city or country.'); }}
       placeholder="Search a city or country" placeholderTextColor={c.muted}
-      style={{ minHeight: 52, borderRadius: 14, padding: 14, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface, color: c.text }} />}
+      style={{ minHeight: 52, borderRadius: 14, padding: 14, borderWidth: 1, borderColor: c.borderStrong, backgroundColor: c.surface, color: c.text }} />}
     {!selected && status ? <Text accessibilityLiveRegion="polite" style={[font.caption, { color: c.muted }]}>{status}</Text> : null}
     {!selected && results.map(item => <Pressable key={item.placeId} accessibilityRole="button" accessibilityLabel={item.label}
       onPress={() => { setQuery(item.label); onSelect(item); setResults([]); setStatus(''); }}
