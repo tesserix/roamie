@@ -237,8 +237,32 @@ and `token_use=access`, then verifies the matching UserInfo subject and verified
 email. Swagger and mobile use Cognito's hosted endpoints and supported scopes.
 Refresh tokens stay in SecureStore; a provider change clears old mobile sessions.
 Production retains the existing Zitadel code path and Google/Apple providers.
-Existing subjects are not imported, relinked by email, or reassigned: a Cognito
-identity is a new account, and old dev ownership records remain unchanged.
+
+**Production account continuity (owner decision, 2026-12-12).** Existing accounts
+keep their Zitadel subject. `legacy_provider_links` holds the Google or Apple account
+ID behind each existing account, exported from Zitadel with
+`infra/aws/identity/export_zitadel_links.py` for Roamie's own subjects only (the
+Zitadel organisation is shared). On a Cognito sign-in, the API reads Cognito's
+system-managed `identities` attribute from UserInfo, matches provider + account ID,
+records the match in `identity_links`, and serves the old subject and issuer, so
+server data and on-device data (keyed by subject) carry over. Email is never used to
+link. A Cognito identity that already owns an account is never moved, so load links
+**before** production sign-in switches to Cognito. Apple sign-in in the production
+pool must use the same Apple developer team as Zitadel, or Apple account IDs differ.
+
+Cutover order: create the production pool with Google and Apple and the `identities`
+read attribute; run the migration; export and load links:
+
+```sh
+psql "$ROAMIE_DB" -Atc "SELECT subject FROM accounts WHERE issuer='https://auth.tesserix.app'" \
+  | ZITADEL_TOKEN=... python3 infra/aws/identity/export_zitadel_links.py > links.csv
+psql "$ROAMIE_DB" -c "CREATE TEMP TABLE l(provider text, provider_subject text, subject text)" \
+  -c "\copy l FROM links.csv CSV" \
+  -c "INSERT INTO legacy_provider_links SELECT l.* FROM l JOIN accounts USING(subject) ON CONFLICT DO NOTHING"
+```
+
+then switch the API and mobile config to Cognito. Development identities created
+before this change are not relinked.
 
 ## 6. Secrets
 

@@ -428,6 +428,8 @@ mod queue_tests {
             name: "Alice".into(),
             email_verified: true,
             organization: "test".into(),
+            identities: None,
+            account_issuer: None,
         };
         let group = fixture(&state, &who).await;
         let from = group.participants[1].id;

@@ -8,6 +8,8 @@ fn customer(name: &str) -> Customer {
         name: name.into(),
         email_verified: true,
         organization: "test".into(),
+        identities: None,
+        account_issuer: None,
     }
 }
 async fn state() -> Arc<AppState> {

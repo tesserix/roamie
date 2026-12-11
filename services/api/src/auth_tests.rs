@@ -604,3 +604,117 @@ async fn cognito_requires_a_signed_access_token_for_an_allowed_client_and_verifi
         ));
     }
 }
+
+fn federated_customer(sub: &str, identities: Option<Value>) -> crate::auth::Customer {
+    crate::auth::Customer {
+        sub: sub.into(),
+        email: format!("{sub}@example.invalid"),
+        name: "Synthetic traveller".into(),
+        email_verified: true,
+        organization: String::new(),
+        identities,
+        account_issuer: None,
+    }
+}
+
+#[test]
+fn federated_identities_accept_cognito_string_and_array_forms() {
+    let raw = r#"[{"providerName":"Google","userId":"g-1"},{"providerName":"SignInWithApple","userId":"a-1"},{"providerName":"Facebook","userId":"f-1"},{"providerName":"Google","userId":""}]"#;
+    let expected = vec![("google", "g-1".to_string()), ("apple", "a-1".to_string())];
+    assert_eq!(
+        federated_customer("c", Some(json!(raw))).federated(),
+        expected
+    );
+    assert_eq!(
+        federated_customer("c", Some(serde_json::from_str(raw).unwrap())).federated(),
+        expected
+    );
+    assert!(federated_customer("c", None).federated().is_empty());
+    assert!(federated_customer("c", Some(json!("not json")))
+        .federated()
+        .is_empty());
+}
+
+#[tokio::test]
+#[ignore = "requires isolated Postgres and runtime role"]
+async fn cognito_identity_links_to_the_legacy_account_by_provider_id_only() {
+    use sqlx::postgres::PgConnectOptions;
+    use std::str::FromStr;
+    let options =
+        PgConnectOptions::from_str(&std::env::var("ROAMIE_TEST_DATABASE_URL").expect("test DB"))
+            .expect("options");
+    let owner = crate::database::Database::connect(options.clone())
+        .await
+        .expect("owner");
+    owner.migrate().await.expect("migrations");
+    let runtime = crate::database::Database::connect(
+        options
+            .username("roamie_app")
+            .password(&std::env::var("ROAMIE_TEST_RUNTIME_PASSWORD").unwrap_or_default()),
+    )
+    .await
+    .expect("runtime");
+    let run = uuid::Uuid::now_v7().to_string();
+    let (legacy, google, issuer) = (
+        format!("zitadel-{run}"),
+        format!("google-{run}"),
+        "https://cognito.example",
+    );
+    let mut tx = owner.pool.begin().await.expect("tx");
+    sqlx::query("SELECT set_config('roamie.actor',$1,true)")
+        .bind(&legacy)
+        .execute(&mut *tx)
+        .await
+        .expect("actor");
+    sqlx::query("INSERT INTO accounts(subject,issuer,email,display_name) VALUES($1,'https://zitadel.example',$2,'Legacy')")
+        .bind(&legacy)
+        .bind(format!("{legacy}@example.invalid"))
+        .execute(&mut *tx)
+        .await
+        .expect("legacy account");
+    sqlx::query("INSERT INTO legacy_provider_links(provider,provider_subject,subject) VALUES('google',$1,$2)")
+        .bind(&google)
+        .bind(&legacy)
+        .execute(&mut *tx)
+        .await
+        .expect("legacy link");
+    tx.commit().await.expect("commit");
+    let identities = json!([{"providerName":"Google","userId":google}]);
+
+    let first = crate::auth::link_legacy_account(
+        &runtime.pool,
+        issuer,
+        federated_customer(&format!("cognito-{run}"), Some(identities.clone())),
+    )
+    .await
+    .expect("link");
+    assert_eq!(first.sub, legacy);
+    assert_eq!(
+        first.account_issuer.as_deref(),
+        Some("https://zitadel.example")
+    );
+
+    // Later sign-ins resolve from the stored link even without federation data.
+    let again = crate::auth::link_legacy_account(
+        &runtime.pool,
+        issuer,
+        federated_customer(&format!("cognito-{run}"), None),
+    )
+    .await
+    .expect("relink");
+    assert_eq!(again.sub, legacy);
+
+    // An unknown provider ID stays a new account; the same email does not link.
+    let stranger = crate::auth::link_legacy_account(
+        &runtime.pool,
+        issuer,
+        federated_customer(
+            &format!("other-{run}"),
+            Some(json!([{"providerName":"Google","userId":format!("x-{run}")}])),
+        ),
+    )
+    .await
+    .expect("stranger");
+    assert_eq!(stranger.sub, format!("other-{run}"));
+    assert!(stranger.account_issuer.is_none());
+}
