@@ -3,6 +3,7 @@ import * as WebBrowser from 'expo-web-browser';
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import { Linking, Platform } from 'react-native';
 import { AccountVerificationError, authEndpoints, authScopes, developmentAuthDisabled, authDeadline, fetchCustomer, loadAuthConfig, pendingSignIn, providersFor, session, type AuthConfig, type Customer, type NativePlatform, type Provider } from './auth-client';
+import { analytics, track } from './analytics';
 
 WebBrowser.maybeCompleteAuthSession();
 type Auth = { customer: Customer | null; ready: boolean; busy: boolean; error: string | null; config: AuthConfig | null; retry: () => Promise<void>; signIn: (provider?: Provider) => Promise<void> };
@@ -54,10 +55,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
   useEffect(() => session.subscribe(() => setCustomer(session.current())), []);
   useEffect(() => { void retry(); }, [retry]);
+  useEffect(() => { if (customer) analytics.identify(customer.sub, { auth_provider: config?.provider ?? 'zitadel', platform: Platform.OS }); }, [customer, config?.provider]);
 
   async function signIn(provider?: Provider) {
     if (!config || busy || !providersFor(Platform.OS).length || (provider && (!providersFor(Platform.OS).includes(provider) || !config.providers[provider]))) return;
     setBusy(true); setError(null);
+    const method = provider ?? 'email';
+    track('sign_in_started', { method });
     try {
       await session.clear();
       const expected = session.revision();
@@ -74,10 +78,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!request.codeVerifier) throw new Error('Sign-in did not finish.');
       await pendingSignIn.save(request.state, request.codeVerifier, config.clientIds[platform]);
       const result = await request.promptAsync(discovery, { url });
-      if (result.type === 'cancel' || result.type === 'dismiss') return;
+      if (result.type === 'cancel' || result.type === 'dismiss') { track('sign_in_cancelled', { method }); return; }
       if (result.type !== 'success' || !result.params.code) throw new Error('Sign-in did not finish.');
       await completeSignIn(config, platform, result.params.code, request.codeVerifier, expected);
+      track('sign_in_completed', { method });
     } catch (error) {
+      track('sign_in_failed', { method, reason: error instanceof AccountVerificationError ? 'verification' : 'other' });
       setError(signInFailure(error));
     } finally {
       await pendingSignIn.clear().catch(() => {});

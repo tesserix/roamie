@@ -11,7 +11,8 @@
       "node": "22.19.0",
       "env": {
         "EXPO_PUBLIC_API_URL": "https://dev-roamie-api.tesserix.app",
-        "EXPO_PUBLIC_AUTH_ENABLED": "true"
+        "EXPO_PUBLIC_AUTH_ENABLED": "true",
+        "EXPO_PUBLIC_APP_ENV": "development"
       },
       "android": {
         "buildType": "apk"

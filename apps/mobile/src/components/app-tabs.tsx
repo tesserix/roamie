@@ -1,4 +1,5 @@
-import { useRootNavigationState, useRouter } from 'expo-router';
+import { usePathname, useRootNavigationState, useRouter } from 'expo-router';
+import { analytics } from '@/lib/analytics';
 import { NativeTabs } from 'expo-router/unstable-native-tabs';
 import { useEffect, useRef } from 'react';
 import * as Notifications from 'expo-notifications';
@@ -16,6 +17,8 @@ export default function AppTabs() {
   const reminders = useReminders();
   const response = Notifications.useLastNotificationResponse();
   const {trips, ready: tripsReady, accountId} = useTrips();
+  const pathname = usePathname();
+  useEffect(() => { void analytics.screen(pathname); }, [pathname]);
   useEffect(() => {
     if (!navigation?.key || !tripsReady) return;
     if (response?.notification.request.content.data?.kind === 'group-reminder' && reminders && !reminders.ready) return;

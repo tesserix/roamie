@@ -8,6 +8,7 @@ import { font, lift, radius, space, useColors } from '@/constants/theme';
 import { EMERGENCY } from '@/data/emergency';
 import { SearchPicker } from '@/components/search-picker';
 import { useHere } from '@/lib/location';
+import { track } from '@/lib/analytics';
 
 export default function Sos() {
   const c = useColors();
@@ -23,6 +24,7 @@ export default function Sos() {
     : numbers ? 'Detected from your phone location'
     : 'No emergency listing available for this location. Choose a country if needed.';
   async function call(number: string) {
+    track('emergency_call_started');
     try { await Linking.openURL('tel:' + number); }
     catch { Alert.alert('Could not open the phone app', 'Dial ' + number + ' using your phone.'); }
   }
