@@ -13,6 +13,7 @@ let mockNavigation: { key: string } | undefined;
 jest.mock('expo-router', () => ({
   useRouter: () => ({ replace: mockReplace }),
   useRootNavigationState: () => mockNavigation,
+  usePathname: () => '/',
 }));
 jest.mock('expo-router/unstable-native-tabs', () => {
   const { View } = jest.requireActual<typeof import('react-native')>('react-native');

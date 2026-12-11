@@ -1,6 +1,7 @@
 import type { MemoryOptions } from './memory-contract';
 import { fetch } from 'expo/fetch';
 import { API_BASE, session } from './auth-client';
+import { endpointOf, track } from './analytics';
 import { assertAIConsent, requireAIConsent, usesAI } from './ai-consent';
 import type { Destination, PlanRequest, PlanResponse } from './trip-contract';
 
@@ -21,12 +22,15 @@ export async function apiRequest<T>(path: string, payload: unknown, read: (respo
   const timer = setTimeout(abort, milliseconds);
   signal?.addEventListener('abort', abort);
   if (signal?.aborted) abort();
+  const started = Date.now();
+  let status = 0;
   try {
     const token = await session.accessToken();
     if (usesAI(path, method)) await assertAIConsent(customer);
     if (!customer || changed()) throw new Error('The account changed. Please try again.');
     if (controller.signal.aborted) throw new Error('Request cancelled or timed out.');
     const response = await fetch(`${API_BASE}${path}`, { method, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: method === 'GET' ? undefined : JSON.stringify(payload), signal: controller.signal });
+    status = response.status;
     if (!customer || changed()) throw new Error('The account changed. Please try again.');
     if (response.status === 401) { if (!changed()) await session.clear(); throw new Error('Sign in again to continue.'); }
     if (!response.ok) {
@@ -42,7 +46,10 @@ export async function apiRequest<T>(path: string, payload: unknown, read: (respo
     if (signal?.aborted || controller.signal.aborted) throw new Error('Request cancelled or timed out.');
     if (!customer || changed()) throw new Error('The account changed. Please try again.');
     return data;
-  } finally { clearTimeout(timer); signal?.removeEventListener('abort', abort); }
+  } finally {
+    clearTimeout(timer); signal?.removeEventListener('abort', abort);
+    track('api_request', { endpoint: endpointOf(path), method, status, duration_ms: Date.now() - started, aborted: controller.signal.aborted });
+  }
 }
 export const planTrip = (trip: PlanRequest, signal?: AbortSignal) => apiRequest<PlanResponse>('/v1/trips/plan', trip, res => res.json(), 60000, signal);
 export type { MemoryOptions } from './memory-contract';

@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { track } from './analytics';
 
 export type Diet = 'none' | 'vegetarian' | 'vegan' | 'jain' | 'pescatarian' | 'halal' | 'kosher';
 
@@ -89,20 +90,26 @@ export function StoreProvider({ children, accountId }: { children: ReactNode; ac
     else setAttempt(value => value + 1);
   }, [ready]);
 
-  const saveProfile = useCallback((profile: Profile) => setState((s) => ({ ...s, profile })), []);
+  const saveProfile = useCallback((profile: Profile) => {
+    track('profile_saved', { language: profile.language, home_currency: profile.homeCurrency, diet: profile.diet, has_budget: profile.budgetMinor > 0 });
+    setState((s) => ({ ...s, profile }));
+  }, []);
   const addExpense = useCallback(
-    (e: Omit<Expense, 'id' | 'at'> & { at?: string }) =>
+    (e: Omit<Expense, 'id' | 'at'> & { at?: string }) => {
+      track('expense_added', { category: e.category, currency: e.currency, backdated: !!e.at });
       setState((s) => ({
         ...s,
         expenses: [{ ...e, id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, at: e.at ?? new Date().toISOString() }, ...s.expenses],
-      })),
+      }));
+    },
     [],
   );
   const removeExpense = useCallback(
-    (id: string) => setState((s) => ({ ...s, expenses: s.expenses.filter((e) => e.id !== id) })),
+    (id: string) => { track('expense_removed', { card_payment: id.startsWith('card:') }); setState((s) => ({ ...s, expenses: s.expenses.filter((e) => e.id !== id) })); },
     [],
   );
   const addCardPayments = useCallback((payments: CardPaymentExpense[]) => {
+    if (payments.length) track('card_payments_captured', { count: payments.length });
     setState(previous => {
       const ids = new Set(previous.cardPaymentIds);
       const added: Expense[] = [];
@@ -120,6 +127,7 @@ export function StoreProvider({ children, accountId }: { children: ReactNode; ac
   const clearAll = useCallback(async () => {
     await writes.current;
     await AsyncStorage.removeItem(key);
+    track('wallet_cleared');
     setState(EMPTY);
     setSavedCardPaymentIds([]);
   }, [key]);

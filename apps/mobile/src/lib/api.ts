@@ -1,6 +1,7 @@
 import { ApiError as RequestError, apiRequest } from './trip-api';
 import type { StatementLine } from './statement';
 import { isOnline, offlineTurn, translateOffline } from './offline-translation';
+import { track } from './analytics';
 const OFFLINE = "Can't reach Roamie. Check your connection and try again.";
 
 export class ApiError extends Error {
@@ -64,6 +65,7 @@ export async function talkTurn(req: TurnRequest, signal?: AbortSignal, onRetry?:
     try {
       const result = await offlineTurn(req, signal);
       if (signal?.aborted) throw new Error('Request cancelled.');
+      track('offline_translation', { kind: req.audio ? 'voice' : 'conversation_text', mine: req.mine, partner: req.partner });
       return result;
     } catch (error) { throw new ApiError(error instanceof Error ? error.message : 'Offline translation could not finish.', undefined, 'offline'); }
   };
@@ -109,6 +111,7 @@ export async function translateText(text: string, to: string, from?: string, sig
     try {
       const translation = await translateOffline(text, from, to, signal);
       if (signal?.aborted) throw new Error('Request cancelled.');
+      track('offline_translation', { kind: 'text', from, to });
       return { offline: true, detected: from, translation, romanized: '', sourceRomanized: '', alternatives: [] };
     } catch (error) { throw new ApiError(error instanceof Error ? error.message : 'Offline translation could not finish.', undefined, 'offline'); }
   };

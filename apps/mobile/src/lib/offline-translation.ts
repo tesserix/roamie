@@ -1,6 +1,7 @@
 import { requireOptionalNativeModule } from 'expo';
 import { Paths } from 'expo-file-system';
 import type { TurnRequest, TurnResponse } from './api';
+import { track } from './analytics';
 
 export type OfflineStatus = { available: boolean; online: boolean; wifi: boolean; supported: string[]; downloaded: string[] };
 type NativeTranslator = {
@@ -85,6 +86,7 @@ export async function downloadOfflinePair(from: string, to: string, cellular = f
 }
 
 export async function downloadOfflineLanguages(languages: string[], cellular = false): Promise<void> {
+  track('offline_languages_download_started', { count: languages.length, cellular });
   return runModelOperation('download', async () => {
     const module = native();
     if (!module) throw new Error('Offline translation needs the latest mobile app.');
@@ -111,6 +113,7 @@ export async function downloadOfflineLanguages(languages: string[], cellular = f
 }
 
 export async function removeOfflineLanguage(language: string): Promise<void> {
+  track('offline_language_removed', { language });
   return runModelOperation('remove', async () => {
     const module = native();
     if (!module) throw new Error('Offline translation needs the latest mobile app.');
