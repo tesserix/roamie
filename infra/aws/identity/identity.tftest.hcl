@@ -35,3 +35,70 @@ run "refuse_another_account" {
   }
   expect_failures = [data.aws_caller_identity.current]
 }
+
+run "development_names_are_unchanged" {
+  command = plan
+  assert {
+    condition = (
+      aws_cognito_user_pool_domain.login.domain == "roamie-development-737498657979"
+      && aws_cognito_user_pool_client.clients["ios"].name == "roamie-development-ios"
+      && aws_ssm_parameter.contract["issuer"].name == "/roamie/development/auth/cognito/issuer"
+      && aws_cognito_user_pool_client.clients["ios"].refresh_token_validity == 7
+      && length(aws_cognito_identity_provider.apple) == 0
+      && toset(aws_cognito_user_pool_client.clients["ios"].supported_identity_providers) == toset(["COGNITO", "Google"])
+    )
+    error_message = "Parameterizing environments must not rename or change any development identity resource."
+  }
+}
+
+run "production_federates_google_and_apple_without_swagger" {
+  command = plan
+  variables {
+    environment        = "production"
+    account_id         = "111122223333"
+    api_origin         = "https://roamie-api.tesserix.app"
+    apple_enabled      = true
+    refresh_token_days = 30
+  }
+  override_data {
+    target = data.aws_caller_identity.current
+    values = { account_id = "111122223333" }
+  }
+  assert {
+    condition     = aws_cognito_user_pool.users.name == "roamie-production-users" && aws_cognito_user_pool.users.deletion_protection == "ACTIVE"
+    error_message = "Production needs its own protected pool."
+  }
+  assert {
+    condition     = toset(keys(aws_cognito_user_pool_client.clients)) == toset(["ios", "android"])
+    error_message = "Production has no Swagger browser client."
+  }
+  assert {
+    condition = alltrue([for c in aws_cognito_user_pool_client.clients :
+      toset(c.supported_identity_providers) == toset(["COGNITO", "Google", "SignInWithApple"])
+      && contains(c.read_attributes, "identities") && c.refresh_token_validity == 30
+    ])
+    error_message = "Production clients must offer Google and Apple and read identities for legacy linking."
+  }
+  assert {
+    condition     = aws_cognito_identity_provider.apple[0].provider_type == "SignInWithApple" && aws_cognito_identity_provider.apple[0].attribute_mapping["username"] == "sub"
+    error_message = "Apple federation must key users by Apple's stable subject."
+  }
+  assert {
+    condition     = aws_ssm_parameter.contract["issuer"].name == "/roamie/production/auth/cognito/issuer"
+    error_message = "Production publishes its contract under its own SSM path."
+  }
+}
+
+run "production_requires_apple" {
+  command = plan
+  variables {
+    environment   = "production"
+    account_id    = "111122223333"
+    apple_enabled = false
+  }
+  override_data {
+    target = data.aws_caller_identity.current
+    values = { account_id = "111122223333" }
+  }
+  expect_failures = [check.production_federation]
+}

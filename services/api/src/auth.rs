@@ -140,6 +140,10 @@ impl Config {
     }
 }
 
+const DEVELOPMENT_POOL: &str = "ap-south-1_ziaXoE5Ax";
+const DEVELOPMENT_HOSTED: &str =
+    "https://roamie-development-737498657979.auth.ap-south-1.amazoncognito.com";
+
 impl Config {
     fn cognito(input: &impl Fn(&str) -> Option<String>) -> anyhow::Result<Self> {
         let required = |key| {
@@ -147,25 +151,133 @@ impl Config {
                 .filter(|v| !v.trim().is_empty())
                 .ok_or_else(|| anyhow::anyhow!("{key} is required"))
         };
-        anyhow::ensure!(
-            required("ROAMIE_STAGE")? == "development",
-            "Cognito cutover is development-only"
-        );
+        let flag = |key: &str, default: Option<bool>| -> anyhow::Result<bool> {
+            match (input(key).as_deref(), default) {
+                (Some("true"), _) => Ok(true),
+                (Some("false"), _) => Ok(false),
+                (None, Some(value)) => Ok(value),
+                _ => anyhow::bail!("{key} must be true or false"),
+            }
+        };
+        let production = match required("ROAMIE_STAGE")?.as_str() {
+            "development" => false,
+            "production" => true,
+            _ => anyhow::bail!("Cognito requires ROAMIE_STAGE development or production"),
+        };
         let pool = required("COGNITO_USER_POOL_ID")?;
         let hosted = required("COGNITO_HOSTED_ORIGIN")?;
+        let (region, pool_suffix) = pool
+            .split_once('_')
+            .ok_or_else(|| anyhow::anyhow!("invalid Cognito user pool ID"))?;
         anyhow::ensure!(
-            pool == "ap-south-1_ziaXoE5Ax"
-                && hosted
-                    == "https://roamie-development-737498657979.auth.ap-south-1.amazoncognito.com",
-            "Cognito must use Roamie's dedicated development pool and domain"
+            (9..=25).contains(&region.len())
+                && region.split('-').count() >= 3
+                && region
+                    .bytes()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+                && (1..=55).contains(&pool_suffix.len())
+                && pool_suffix.bytes().all(|c| c.is_ascii_alphanumeric()),
+            "invalid Cognito user pool ID"
         );
+        if production {
+            anyhow::ensure!(
+                pool != DEVELOPMENT_POOL && hosted != DEVELOPMENT_HOSTED,
+                "production must not use Roamie's development Cognito pool"
+            );
+            let url = reqwest::Url::parse(&hosted)?;
+            anyhow::ensure!(
+                url.scheme() == "https"
+                    && url.host_str().is_some()
+                    && url.port().is_none()
+                    && url.username().is_empty()
+                    && url.password().is_none()
+                    && url.path() == "/"
+                    && url.query().is_none()
+                    && url.fragment().is_none()
+                    && !hosted.ends_with('/'),
+                "COGNITO_HOSTED_ORIGIN must be an HTTPS origin"
+            );
+        } else {
+            anyhow::ensure!(
+                pool == DEVELOPMENT_POOL && hosted == DEVELOPMENT_HOSTED,
+                "Cognito must use Roamie's dedicated development pool and domain"
+            );
+        }
+        let google = flag("COGNITO_GOOGLE_ENABLED", None)?;
+        let apple = flag("COGNITO_APPLE_ENABLED", Some(false))?;
         anyhow::ensure!(
-            required("COGNITO_GOOGLE_ENABLED")? == "true",
+            google,
             "Google federation must be configured before cutover"
+        );
+        // Existing production accounts signed up with Google or Apple; both must reach their links.
+        anyhow::ensure!(
+            !production || apple,
+            "Sign in with Apple must be configured before production cutover"
         );
         let ios = required("COGNITO_IOS_CLIENT_ID")?;
         let android = required("COGNITO_ANDROID_CLIENT_ID")?;
-        let browser = required("COGNITO_DOCS_CLIENT_ID")?;
+        let browser = if production {
+            input("COGNITO_DOCS_CLIENT_ID").filter(|id| !id.trim().is_empty())
+        } else {
+            Some(required("COGNITO_DOCS_CLIENT_ID")?)
+        };
+        let docs = match &browser {
+            Some(browser) => Some(Self::docs_policy(input, browser)?),
+            None => None,
+        };
+        let mut ids = vec![&ios, &android];
+        ids.extend(browser.as_ref());
+        for id in &ids {
+            anyhow::ensure!(
+                (8..=128).contains(&id.len()) && id.bytes().all(|c| c.is_ascii_alphanumeric()),
+                "invalid Cognito public client ID"
+            );
+        }
+        anyhow::ensure!(
+            ids.iter().collect::<HashSet<_>>().len() == ids.len(),
+            "Cognito requires separate public clients"
+        );
+        let issuer = format!("https://cognito-idp.{region}.amazonaws.com/{pool}");
+        let mut providers = serde_json::Map::new();
+        providers.insert("google".into(), "Google".into());
+        if apple {
+            providers.insert("apple".into(), "SignInWithApple".into());
+        }
+        let public = PublicConfig {
+            provider: "cognito".into(),
+            issuer: issuer.clone(),
+            organization_id: String::new(),
+            project_id: String::new(),
+            authorization_endpoint: format!("{hosted}/oauth2/authorize"),
+            token_endpoint: format!("{hosted}/oauth2/token"),
+            client_ids: serde_json::json!({"ios":ios,"android":android}),
+            providers: providers.into(),
+            browser_client_id: browser.clone(),
+        };
+        let mut clients: HashSet<String> = [ios, android].into();
+        clients.extend(browser);
+        Ok(Self {
+            docs,
+            cognito: true,
+            jwks_url: format!("{issuer}/.well-known/jwks.json"),
+            userinfo_url: format!("{hosted}/oauth2/userInfo"),
+            issuer,
+            audience: String::new(),
+            organization: String::new(),
+            clients,
+            public: Some(public),
+        })
+    }
+
+    fn docs_policy(
+        input: &impl Fn(&str) -> Option<String>,
+        browser: &str,
+    ) -> anyhow::Result<DocsPolicy> {
+        let required = |key| {
+            input(key)
+                .filter(|v| !v.trim().is_empty())
+                .ok_or_else(|| anyhow::anyhow!("{key} is required"))
+        };
         let allowed: Vec<String> = serde_json::from_str(&required("SWAGGER_ALLOWED_EMAILS")?)?;
         let allowed_emails: HashSet<String> = allowed
             .iter()
@@ -185,42 +297,10 @@ impl Config {
             .decode(required("SWAGGER_SESSION_KEY")?)?
             .try_into()
             .map_err(|_| anyhow::anyhow!("Swagger requires a 32-byte session key"))?;
-        for id in [&ios, &android, &browser] {
-            anyhow::ensure!(
-                (8..=128).contains(&id.len()) && id.bytes().all(|c| c.is_ascii_alphanumeric()),
-                "invalid Cognito public client ID"
-            );
-        }
-        anyhow::ensure!(
-            ios != android && ios != browser && android != browser,
-            "Cognito requires separate public clients"
-        );
-        let issuer = format!("https://cognito-idp.ap-south-1.amazonaws.com/{pool}");
-        let public = PublicConfig {
-            provider: "cognito".into(),
-            issuer: issuer.clone(),
-            organization_id: String::new(),
-            project_id: String::new(),
-            authorization_endpoint: format!("{hosted}/oauth2/authorize"),
-            token_endpoint: format!("{hosted}/oauth2/token"),
-            client_ids: serde_json::json!({"ios":ios,"android":android}),
-            providers: serde_json::json!({"google":"Google"}),
-            browser_client_id: Some(browser.clone()),
-        };
-        Ok(Self {
-            docs: Some(DocsPolicy {
-                client_id: browser.clone(),
-                allowed_emails,
-                cookie_key,
-            }),
-            cognito: true,
-            jwks_url: format!("{issuer}/.well-known/jwks.json"),
-            userinfo_url: format!("{hosted}/oauth2/userInfo"),
-            issuer,
-            audience: String::new(),
-            organization: String::new(),
-            clients: [ios, android, browser].into(),
-            public: Some(public),
+        Ok(DocsPolicy {
+            client_id: browser.to_owned(),
+            allowed_emails,
+            cookie_key,
         })
     }
 }
@@ -417,12 +497,11 @@ impl Verifier {
     }
     pub fn new(config: Config) -> anyhow::Result<Self> {
         anyhow::ensure!(
-            !config.cognito
-                || config
-                    .docs
-                    .as_ref()
-                    .is_some_and(|policy| config.clients.contains(&policy.client_id)),
-            "Cognito requires a configured Swagger policy"
+            config
+                .docs
+                .as_ref()
+                .is_none_or(|policy| config.clients.contains(&policy.client_id)),
+            "the Swagger policy must use a configured client"
         );
         Ok(Self {
             config,
@@ -725,10 +804,92 @@ mod cognito_config_tests {
         assert_eq!(public.token_endpoint,"https://roamie-development-737498657979.auth.ap-south-1.amazoncognito.com/oauth2/token");
         assert_eq!(public.providers["google"], "Google");
     }
+    fn production(key: &str) -> Option<String> {
+        match key {
+            "ROAMIE_STAGE" => Some("production".into()),
+            "COGNITO_USER_POOL_ID" => Some("ap-southeast-2_Prod12345".into()),
+            "COGNITO_HOSTED_ORIGIN" => Some("https://login.roamie.example".into()),
+            "COGNITO_APPLE_ENABLED" => Some("true".into()),
+            "COGNITO_DOCS_CLIENT_ID" | "SWAGGER_ALLOWED_EMAILS" | "SWAGGER_SESSION_KEY" => None,
+            _ => environment(key),
+        }
+    }
     #[test]
-    fn cognito_rejects_foreign_pools_production_and_incomplete_google_setup() {
+    fn production_uses_its_own_pool_with_google_and_apple() {
+        let config = Config::from_lookup(production).expect("production Cognito config");
+        assert_eq!(
+            config.issuer,
+            "https://cognito-idp.ap-southeast-2.amazonaws.com/ap-southeast-2_Prod12345"
+        );
+        assert!(config.docs.is_none());
+        assert_eq!(config.clients.len(), 2);
+        let public = config.public.unwrap();
+        assert_eq!(public.providers["google"], "Google");
+        assert_eq!(public.providers["apple"], "SignInWithApple");
+        assert!(public.browser_client_id.is_none());
+        assert_eq!(
+            public.authorization_endpoint,
+            "https://login.roamie.example/oauth2/authorize"
+        );
+        Verifier::new(Config::from_lookup(production).unwrap()).expect("docs are optional");
+    }
+    #[test]
+    fn production_rejects_the_dev_pool_missing_apple_and_bad_origins() {
         for (key, value) in [
-            ("ROAMIE_STAGE", "production"),
+            ("COGNITO_USER_POOL_ID", "ap-south-1_ziaXoE5Ax"),
+            ("COGNITO_USER_POOL_ID", "not-a-pool"),
+            ("COGNITO_USER_POOL_ID", "ap-south-1_bad/id"),
+            (
+                "COGNITO_HOSTED_ORIGIN",
+                "https://roamie-development-737498657979.auth.ap-south-1.amazoncognito.com",
+            ),
+            ("COGNITO_HOSTED_ORIGIN", "http://login.roamie.example"),
+            ("COGNITO_HOSTED_ORIGIN", "https://login.roamie.example/path"),
+            ("COGNITO_HOSTED_ORIGIN", "https://login.roamie.example/"),
+            ("COGNITO_APPLE_ENABLED", "false"),
+            ("COGNITO_APPLE_ENABLED", "yes"),
+            ("COGNITO_ANDROID_CLIENT_ID", "iosclient123"),
+            ("ROAMIE_STAGE", "staging"),
+        ] {
+            assert!(
+                Config::from_lookup(|name| if name == key {
+                    Some(value.into())
+                } else {
+                    production(name)
+                })
+                .is_err(),
+                "{key}={value} must be rejected"
+            );
+        }
+    }
+    #[test]
+    fn production_docs_still_require_the_swagger_policy() {
+        let docs = |key: &str| match key {
+            "COGNITO_DOCS_CLIENT_ID" => Some("browserclient123".into()),
+            "SWAGGER_ALLOWED_EMAILS" | "SWAGGER_SESSION_KEY" => environment(key),
+            _ => production(key),
+        };
+        assert!(Config::from_lookup(docs).unwrap().docs.is_some());
+        assert!(Config::from_lookup(|key| match key {
+            "SWAGGER_SESSION_KEY" => None,
+            _ => docs(key),
+        })
+        .is_err());
+    }
+    #[test]
+    fn development_can_enable_apple() {
+        let config = Config::from_lookup(|key| match key {
+            "COGNITO_APPLE_ENABLED" => Some("true".into()),
+            _ => environment(key),
+        })
+        .unwrap();
+        assert_eq!(config.public.unwrap().providers["apple"], "SignInWithApple");
+    }
+    #[test]
+    fn cognito_rejects_foreign_pools_and_incomplete_google_setup() {
+        for (key, value) in [
+            ("ROAMIE_STAGE", "staging"),
+            ("COGNITO_DOCS_CLIENT_ID", ""),
             ("COGNITO_USER_POOL_ID", "ap-south-1_other"),
             ("COGNITO_HOSTED_ORIGIN", "https://attacker.example"),
             ("COGNITO_GOOGLE_ENABLED", "false"),

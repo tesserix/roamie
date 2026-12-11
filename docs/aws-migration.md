@@ -236,7 +236,8 @@ The dev API validates the pool issuer, signature, expiry, allowed `client_id`
 and `token_use=access`, then verifies the matching UserInfo subject and verified
 email. Swagger and mobile use Cognito's hosted endpoints and supported scopes.
 Refresh tokens stay in SecureStore; a provider change clears old mobile sessions.
-Production retains the existing Zitadel code path and Google/Apple providers.
+Production retains the existing Zitadel code path and Google/Apple providers until the
+[production Cognito cutover](cognito-production-cutover.md).
 
 **Production account continuity (owner decision, 2026-12-12).** Existing accounts
 keep their Zitadel subject. `legacy_provider_links` holds the Google or Apple account
