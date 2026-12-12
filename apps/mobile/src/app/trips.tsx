@@ -33,7 +33,7 @@ import { choosePhotos, chooseMusic, discardVideo, deletePhotos, exportTrip, phot
 
 function Field({ label, value, change, placeholder, numeric = false, multiline = false }: { label: string; value: string; change: (s: string) => void; placeholder?: string; numeric?: boolean; multiline?: boolean }) {
   const c = useColors();
-  return <View style={{ gap: 5 }}><Text style={[font.caption, { color: c.muted }]}>{label}</Text><TextInput accessibilityLabel={label} value={value} onChangeText={change} placeholder={placeholder} placeholderTextColor={c.faint} keyboardType={numeric ? 'decimal-pad' : 'default'} multiline={multiline} maxLength={multiline ? 500 : 160} style={{ minHeight: 48, borderWidth: 1, borderColor: c.border, borderRadius: 12, padding: 12, color: c.text, backgroundColor: c.surface }} /></View>;
+  return <View style={{ gap: 5 }}><Text style={[font.caption, { color: c.muted }]}>{label}</Text><TextInput accessibilityLabel={label} value={value} onChangeText={change} placeholder={placeholder} placeholderTextColor={c.faint} keyboardType={numeric ? 'decimal-pad' : 'default'} multiline={multiline} maxLength={multiline ? 500 : 160} style={{ minHeight: 48, borderWidth: 1, borderColor: c.borderStrong, borderRadius: 12, padding: 12, color: c.text, backgroundColor: c.surface }} /></View>;
 }
 function NewTrip({ done, cancel }: { done: (id: string) => void; cancel: () => void }) {
   const c = useColors(), store = useTrips(), { profile } = useStore();
@@ -65,7 +65,7 @@ function NewTrip({ done, cancel }: { done: (id: string) => void; cancel: () => v
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingTop: 16, borderTopWidth: 1, borderTopColor: c.border }}>
         <Text style={[font.body, { color: c.text }]}>Duration</Text>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-        <TextInput accessibilityLabel={'Days at destination ' + (index + 1)} value={stay.days} onChangeText={value => updateStay(stay.key, {days:value})} keyboardType="number-pad" maxLength={2} selectTextOnFocus style={[font.body, { minWidth: 64, minHeight: 48, padding: 10, textAlign: 'center', borderWidth: 1, borderColor: c.border, borderRadius: 12, backgroundColor: c.surface, color: c.text }]} />
+        <TextInput accessibilityLabel={'Days at destination ' + (index + 1)} value={stay.days} onChangeText={value => updateStay(stay.key, {days:value})} keyboardType="number-pad" maxLength={2} selectTextOnFocus style={[font.body, { minWidth: 64, minHeight: 48, padding: 10, textAlign: 'center', borderWidth: 1, borderColor: c.borderStrong, borderRadius: 12, backgroundColor: c.surface, color: c.text }]} />
         <Text style={[font.body, { color: c.muted }]}>{stay.days === '1' ? 'day' : 'days'}</Text></View>
       </View>
       {ranges[index] ? <Text style={[font.caption, {color:c.muted}]}>{tripDateLabel(ranges[index].start)}{ranges[index].end !== ranges[index].start ? ' — ' + tripDateLabel(ranges[index].end) : ''}</Text> : null}
@@ -289,7 +289,7 @@ function TripDetails({ trip, back }: { trip: Trip; back: () => void }) {
               <Image source={photo.uri} contentFit="cover" style={{ width: '100%', aspectRatio: 1, borderRadius: 12 }} accessibilityLabel={photo.caption || `Trip photo ${i + 1}`} />
               <Text style={[font.caption, { color: c.muted }]}>Photo {i + 1}</Text>
               {!suggested && <>
-                <TextInput accessibilityLabel={`Caption for photo ${i + 1}`} placeholder="Add a caption…" placeholderTextColor={c.faint} defaultValue={photo.caption} maxLength={100} multiline onEndEditing={event => { const caption = event.nativeEvent.text; void work('Saving caption…', () => store.save({ ...trip, photos: trip.photos.map(p => p.id === photo.id ? { ...p, caption } : p) })); }} style={[font.caption, { minHeight: 48, color: c.text, padding: 10, borderWidth: 1, borderColor: c.border, borderRadius: 12 }]} />
+                <TextInput accessibilityLabel={`Caption for photo ${i + 1}`} placeholder="Add a caption…" placeholderTextColor={c.faint} defaultValue={photo.caption} maxLength={100} multiline onEndEditing={event => { const caption = event.nativeEvent.text; void work('Saving caption…', () => store.save({ ...trip, photos: trip.photos.map(p => p.id === photo.id ? { ...p, caption } : p) })); }} style={[font.caption, { minHeight: 48, color: c.text, padding: 10, borderWidth: 1, borderColor: c.borderStrong, borderRadius: 12 }]} />
                 <View style={{ flexDirection: 'row', gap: 8 }}>
                   <Pressable accessibilityRole="button" accessibilityLabel={`Move photo ${i + 1} earlier`} accessibilityState={{ disabled: i === 0 || !!busy }} disabled={i === 0 || !!busy} onPress={() => { const moved = [...trip.photos]; [moved[i - 1], moved[i]] = [moved[i], moved[i - 1]]; void work('Saving order…', () => store.save({ ...trip, photos: moved })); }} style={({ pressed }) => ({ flex: 1, minHeight: 48, borderRadius: 12, backgroundColor: c.accentSoft, alignItems: 'center', justifyContent: 'center', opacity: i === 0 || busy ? 0.35 : pressed ? 0.7 : 1 })}><Icon name="arrow.left" size={18} color={c.accent} /></Pressable>
                   <Pressable accessibilityRole="button" accessibilityLabel={`Remove photo ${i + 1}`} accessibilityState={{ disabled: !!busy }} disabled={!!busy} onPress={() => { void work('Removing photo…', () => acceptPhotos(trip.photos.filter(p => p.id !== photo.id))); }} style={({ pressed }) => ({ flex: 1, minHeight: 48, borderRadius: 12, alignItems: 'center', justifyContent: 'center', opacity: busy ? 0.35 : pressed ? 0.7 : 1 })}><Icon name="trash" size={18} color={c.muted} /></Pressable>
@@ -328,7 +328,7 @@ export default function Trips() {
           <View style={{ width: 56, height: 56, borderRadius: 18, backgroundColor: c.surface, alignItems: 'center', justifyContent: 'center' }}><Icon name="map" size={28} color={c.accent} /></View>
           <Text style={[font.overline, { color: c.accent, flex: 1 }]}>Your next chapter</Text>
         </View>
-        <Text accessibilityRole="header" style={[font.largeTitle, { color: c.text, fontSize: 30 }]}>A little planning. A great adventure.</Text>
+        <Text accessibilityRole="header" style={[font.largeTitle, { color: c.text }]}>A little planning. A great adventure.</Text>
         <Text style={[font.body, { color: c.muted }]}>Bring your places, plans and favourite moments together.</Text>
         <Button label="Plan my first trip" onPress={() => setCreating(true)} />
       </View>

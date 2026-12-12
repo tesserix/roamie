@@ -7,7 +7,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ProfileSettings } from './profile-settings';
 import { font, lift, radius, space, touch, useColors } from '@/constants/theme';
 import { playbackVoice, speak, stopSpeaking, useSpeaking } from '@/lib/voice';
-import { useAccessibility } from '@/lib/accessibility';
+import { useAccessibility, useAppColorScheme } from '@/lib/accessibility';
 
 // iOS tabs float over content; Android tabs reserve their own space.
 export const TAB_CLEARANCE = Platform.OS === 'ios' ? 96 : space.md;
@@ -107,7 +107,7 @@ export function Screen({
             {title}
           </Text>
           {subtitle ? (
-            <Text style={[font.body, { color: c.muted }]} >
+            <Text style={[font.caption, { color: c.muted }]}>
               {subtitle}
             </Text>
           ) : null}
@@ -122,7 +122,10 @@ export function Screen({
 
 export function Card({ children, style }: { children: ReactNode; style?: ViewStyle }) {
   const c = useColors();
-  return <View style={[styles.card, { backgroundColor: c.surface, borderColor: c.border }, style]}>{children}</View>;
+  const dark = useAppColorScheme() === 'dark';
+  const { highContrast } = useAccessibility();
+  const flat = dark || highContrast; // shadows don't read on dark surfaces
+  return <View style={[styles.card, { backgroundColor: c.surface }, flat ? { borderWidth: 1, borderColor: c.border } : lift, style]}>{children}</View>;
 }
 
 type ButtonProps = {
@@ -137,8 +140,9 @@ type ButtonProps = {
 
 export function Button({ label, onPress, icon, kind = 'primary', busy, disabled, style }: ButtonProps) {
   const c = useColors();
-  const bg = kind === 'primary' ? c.accent : kind === 'danger' ? c.danger : c.surface;
-  const fg = kind === 'secondary' ? c.text : c.onAccent;
+  const { reducedMotion } = useAccessibility();
+  const bg = kind === 'primary' ? c.accent : kind === 'danger' ? c.danger : c.accentSoft;
+  const fg = kind === 'secondary' ? c.accent : c.onAccent;
   return (
     <Pressable
       accessibilityRole="button"
@@ -148,8 +152,8 @@ export function Button({ label, onPress, icon, kind = 'primary', busy, disabled,
       onPress={onPress}
       style={({ pressed }) => [
         styles.button,
-        kind === 'secondary' && { borderWidth: 1, borderColor: c.border },
-        { backgroundColor: bg, opacity: disabled ? 0.4 : pressed ? 0.85 : 1 },
+        { backgroundColor: bg, opacity: disabled ? 0.4 : pressed ? 0.9 : 1 },
+        pressed && !reducedMotion && { transform: [{ scale: 0.98 }] },
         style,
       ]}>
       {busy ? (
@@ -184,8 +188,7 @@ export function IconButton({
       hitSlop={8}
       style={({ pressed }) => [
         styles.iconButton,
-        { backgroundColor: tone === 'soft' ? c.surface : 'transparent', opacity: pressed ? 0.6 : 1 },
-        tone === 'soft' && { borderWidth: 1, borderColor: c.border },
+        { backgroundColor: tone === 'soft' ? c.card : 'transparent', opacity: pressed ? 0.6 : 1 },
       ]}>
       <Icon name={icon} size={20} color={c.text} />
     </Pressable>
@@ -204,7 +207,7 @@ export function Chip({
   onPress: () => void;
 }) {
   const c = useColors();
-  const fg = selected ? c.onAccent : c.text;
+  const fg = selected ? c.accent : c.text;
   return (
     <Pressable
       accessibilityRole="button"
@@ -214,21 +217,21 @@ export function Chip({
       style={({ pressed }) => [
         styles.chip,
         {
-          backgroundColor: selected ? c.accent : c.surface,
-          borderColor: selected ? c.accent : c.border,
+          backgroundColor: selected ? c.accentSoft : c.card,
+          borderColor: selected ? c.accent : 'transparent',
           opacity: pressed ? 0.8 : 1,
         },
       ]}>
-      {icon ? <Icon name={icon} size={15} color={fg} /> : null}
-      <Text style={{ color: fg, fontSize: 15, fontWeight: '600', flexShrink: 1 }}>{label}</Text>
+      {selected ? <Icon name="checkmark" size={15} color={fg} /> : icon ? <Icon name={icon} size={15} color={fg} /> : null}
+      <Text style={[font.subhead, { color: fg, flexShrink: 1 }]}>{label}</Text>
     </Pressable>
   );
 }
 
 export function Badge({ icon, tint, bg, size = 40 }: { icon: SFSymbol; tint: ColorValue; bg: ColorValue; size?: number }) {
   return (
-    <View style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: bg, alignItems: 'center', justifyContent: 'center' }}>
-      <Icon name={icon} size={size * 0.45} color={tint} />
+    <View style={{ width: size, height: size, borderRadius: size * 0.32, backgroundColor: bg, alignItems: 'center', justifyContent: 'center' }}>
+      <Icon name={icon} size={size * 0.5} color={tint} />
     </View>
   );
 }
@@ -238,7 +241,7 @@ export function Message({ icon, title, body, action }: { icon?: SFSymbol; title:
   return (
     <View style={styles.message}>
       {icon ? <Badge icon={icon} tint={c.accent} bg={c.accentSoft} size={64} /> : null}
-      <Text maxFontSizeMultiplier={2} style={[font.headline, { color: c.text, textAlign: 'center', fontSize: 19 }]}>{title}</Text>
+      <Text maxFontSizeMultiplier={2} style={[font.title, { color: c.text, textAlign: 'center' }]}>{title}</Text>
       {body ? <Text maxFontSizeMultiplier={2} style={[font.body, { color: c.muted, textAlign: 'center' }]}>{body}</Text> : null}
       {action ? <View style={{ paddingTop: space.sm, alignSelf: 'stretch' }}>{action}</View> : null}
     </View>
@@ -276,7 +279,7 @@ export function Segmented<T extends string>({
             onPress={() => onChange(o.value)}
             style={[styles.segment, on && [lift, { backgroundColor: c.surface }]]}>
             <Icon name={o.icon} size={15} color={on ? c.accent : c.muted} />
-            <Text maxFontSizeMultiplier={2} style={{ color: on ? c.text : c.muted, fontSize: 14, fontWeight: '600', flexShrink: 1, textAlign: 'center' }}>{o.label}</Text>
+            <Text maxFontSizeMultiplier={2} style={[font.subhead, { color: on ? c.text : c.muted, flexShrink: 1, textAlign: 'center' }]}>{o.label}</Text>
           </Pressable>
         );
       })}
@@ -311,14 +314,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: space.sm,
     paddingHorizontal: space.md,
-    paddingBottom: space.md,
+    paddingBottom: space.lg,
   },
-  card: { borderRadius: radius.lg, borderWidth: 1, padding: space.md, gap: space.md },
+  card: { borderRadius: radius.lg, padding: space.md, gap: space.md },
   button: {
     flexShrink: 1,
     minWidth: 48,
-    minHeight: touch + 4,
-    borderRadius: radius.md,
+    minHeight: touch + 6,
+    borderRadius: radius.pill,
     flexDirection: 'row',
     gap: space.sm,
     alignItems: 'center',
@@ -326,7 +329,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: space.lg,
     paddingVertical: 12,
   },
-  iconButton: { width: touch, height: touch, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },
+  iconButton: { width: touch, height: touch, borderRadius: touch / 2, alignItems: 'center', justifyContent: 'center' },
   chip: {
     minHeight: 48,
     paddingHorizontal: 14,
@@ -337,7 +340,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
   },
-  segmented: { flexDirection: 'row', borderRadius: radius.md, padding: 3, marginHorizontal: space.md },
-  segment: { flex: 1, flexDirection: 'row', gap: 6, alignItems: 'center', justifyContent: 'center', minHeight: touch, paddingHorizontal: space.xs, paddingVertical: space.sm, borderRadius: radius.md - 3 },
+  segmented: { flexDirection: 'row', borderRadius: radius.pill, padding: 4, marginHorizontal: space.md },
+  segment: { flex: 1, flexDirection: 'row', gap: 6, alignItems: 'center', justifyContent: 'center', minHeight: touch, paddingHorizontal: space.xs, paddingVertical: space.sm, borderRadius: radius.pill },
   message: { alignItems: 'center', gap: 12, paddingHorizontal: space.md, paddingVertical: space.xl },
 });

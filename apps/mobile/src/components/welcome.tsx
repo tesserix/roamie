@@ -51,7 +51,7 @@ export default function Welcome() {
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}><BrandHeader /><ProfileSettings /></View>
         <TravelHero />
         <View style={{ gap: 8, marginTop: 4 }}>
-          <Text accessibilityRole="header" style={[font.largeTitle, { color: c.text, fontSize: 30 }]}>Make yourself at home.</Text>
+          <Text accessibilityRole="header" style={[font.largeTitle, { color: c.text }]}>Make yourself at home.</Text>
           <Text style={[font.body, { color: c.muted }]}>Start with your language. We’ll help you feel local, wherever you land.</Text>
         </View>
 
@@ -61,7 +61,7 @@ export default function Welcome() {
             accessibilityLabel={`Your language, ${languageName(language)}`}
             accessibilityHint="Choose the language you want everything translated into"
             onPress={() => setPicking(true)}
-            style={({ pressed }) => [styles.field, { backgroundColor: c.background, borderColor: c.border, opacity: pressed ? 0.7 : 1 }]}>
+            style={({ pressed }) => [styles.field, { backgroundColor: c.surface, borderColor: c.borderStrong, opacity: pressed ? 0.7 : 1 }]}>
             <Text style={{ color: c.text, fontSize: 17 }}>{languageName(language)}</Text>
             <Icon name="chevron.right" size={15} color={c.muted} />
           </Pressable>
@@ -81,7 +81,7 @@ export default function Welcome() {
               onChangeText={(t) => setCurrency(t.toUpperCase().slice(0, 3))}
               autoCapitalize="characters"
               autoCorrect={false}
-              style={[styles.field, styles.input, { width: 88, color: c.text, backgroundColor: c.background, borderColor: validCurrency ? c.border : c.danger }]}
+              style={[styles.field, styles.input, { width: 88, color: c.text, backgroundColor: c.surface, borderColor: validCurrency ? c.borderStrong : c.danger }]}
             />
             <TextInput
               accessibilityLabel="Budget amount"
@@ -90,7 +90,7 @@ export default function Welcome() {
               placeholder="e.g. 1500"
               placeholderTextColor={c.faint}
               keyboardType="decimal-pad"
-              style={[styles.field, styles.input, { flex: 1, color: c.text, backgroundColor: c.background, borderColor: budgetMinor === null ? c.danger : c.border }]}
+              style={[styles.field, styles.input, { flex: 1, color: c.text, backgroundColor: c.surface, borderColor: budgetMinor === null ? c.danger : c.borderStrong }]}
             />
           </View>
         </Section>
