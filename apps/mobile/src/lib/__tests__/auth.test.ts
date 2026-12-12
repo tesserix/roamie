@@ -103,3 +103,18 @@ test('accepts the dedicated Cognito configuration and refreshes through its host
   global.fetch = jest.fn<typeof fetch>().mockResolvedValue({ok:true,json:async()=>({...cognito,tokenEndpoint:'https://attacker.example/token'})} as Response);
   await expect(loadAuthConfig()).rejects.toThrow('not configured');
 });
+
+test('accepts Sign in with Apple from the trusted Cognito pool only under its Cognito name', async () => {
+  const hosted = 'https://roamie-development-737498657979.auth.ap-south-1.amazoncognito.com';
+  const cognito = { ...config, provider: 'cognito' as const,
+    issuer: 'https://cognito-idp.ap-south-1.amazonaws.com/ap-south-1_ziaXoE5Ax',
+    organizationId: '', projectId: '', providers: {google:'Google', apple:'SignInWithApple'},
+    authorizationEndpoint: `${hosted}/oauth2/authorize`, tokenEndpoint: `${hosted}/oauth2/token`,
+  };
+  global.fetch = jest.fn<typeof fetch>().mockResolvedValue({ok:true,json:async()=>cognito} as Response);
+  await expect(loadAuthConfig()).resolves.toEqual(cognito);
+  global.fetch = jest.fn<typeof fetch>().mockResolvedValue({ok:true,json:async()=>({...cognito,providers:{google:'Google',apple:'Evil'}})} as Response);
+  await expect(loadAuthConfig()).rejects.toThrow('not configured');
+  global.fetch = jest.fn<typeof fetch>().mockResolvedValue({ok:true,json:async()=>({...cognito,issuer:'https://cognito-idp.ap-south-1.amazonaws.com/ap-south-1_other'})} as Response);
+  await expect(loadAuthConfig()).rejects.toThrow('not configured');
+});

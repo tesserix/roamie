@@ -1,15 +1,29 @@
 locals {
-  origin = "https://dev-roamie-api.tesserix.app"
-  domain = "roamie-development-737498657979"
-  callbacks = {
-    browser = "${local.origin}/docs/oauth2-redirect.html"
-    ios     = "roamie:/auth/callback"
-    android = "roamie:/auth/callback"
+  origin      = var.api_origin
+  development = var.environment == "development"
+  domain      = "roamie-${var.environment}-${var.account_id}"
+  ssm         = "/roamie/${var.environment}/auth"
+  # Swagger sign-in exists only in development; production documentation has no browser client.
+  callbacks = merge(
+    local.development ? { browser = "${local.origin}/docs/oauth2-redirect.html" } : {},
+    { ios = "roamie:/auth/callback", android = "roamie:/auth/callback" },
+  )
+  identity_providers = concat(
+    ["COGNITO"],
+    var.google_enabled ? ["Google"] : [],
+    var.apple_enabled ? ["SignInWithApple"] : [],
+  )
+}
+
+check "production_federation" {
+  assert {
+    condition     = local.development || (var.google_enabled && var.apple_enabled)
+    error_message = "Production must federate both Google and Apple so existing accounts can link."
   }
 }
 
 resource "aws_cognito_user_pool" "users" {
-  name                     = "roamie-development-users"
+  name                     = "roamie-${var.environment}-users"
   user_pool_tier           = "LITE"
   username_attributes      = ["email"]
   auto_verified_attributes = ["email"]
@@ -43,12 +57,12 @@ resource "aws_cognito_user_pool_domain" "login" {
 
 data "aws_ssm_parameter" "google_id" {
   count           = var.google_enabled ? 1 : 0
-  name            = "/roamie/development/auth/google/client-id"
+  name            = "${local.ssm}/google/client-id"
   with_decryption = true
 }
 data "aws_ssm_parameter" "google_secret" {
   count           = var.google_enabled ? 1 : 0
-  name            = "/roamie/development/auth/google/client-secret"
+  name            = "${local.ssm}/google/client-secret"
   with_decryption = true
 }
 resource "aws_cognito_identity_provider" "google" {
@@ -72,9 +86,37 @@ resource "aws_cognito_identity_provider" "google" {
   }
 }
 
+data "aws_ssm_parameter" "apple" {
+  for_each        = var.apple_enabled ? toset(["services-id", "team-id", "key-id", "private-key"]) : toset([])
+  name            = "${local.ssm}/apple/${each.key}"
+  with_decryption = true
+}
+resource "aws_cognito_identity_provider" "apple" {
+  count         = var.apple_enabled ? 1 : 0
+  user_pool_id  = aws_cognito_user_pool.users.id
+  provider_name = "SignInWithApple"
+  provider_type = "SignInWithApple"
+  provider_details = {
+    client_id        = data.aws_ssm_parameter.apple["services-id"].value
+    team_id          = data.aws_ssm_parameter.apple["team-id"].value
+    key_id           = data.aws_ssm_parameter.apple["key-id"].value
+    private_key      = data.aws_ssm_parameter.apple["private-key"].value
+    authorize_scopes = "email name"
+  }
+  attribute_mapping = { email = "email", email_verified = "email_verified", name = "name", username = "sub" }
+  lifecycle {
+    # Cognito fills in Apple's fixed endpoints; they are not credential changes.
+    ignore_changes = [
+      provider_details["attributes_url"], provider_details["attributes_url_add_attributes"],
+      provider_details["authorize_url"], provider_details["oidc_issuer"],
+      provider_details["token_request_method"], provider_details["token_url"],
+    ]
+  }
+}
+
 resource "aws_cognito_user_pool_client" "clients" {
   for_each                             = local.callbacks
-  name                                 = "roamie-development-${each.key}"
+  name                                 = "roamie-${var.environment}-${each.key}"
   user_pool_id                         = aws_cognito_user_pool.users.id
   generate_secret                      = false
   allowed_oauth_flows_user_pool_client = true
@@ -82,13 +124,13 @@ resource "aws_cognito_user_pool_client" "clients" {
   allowed_oauth_scopes                 = ["openid", "email", "profile"]
   callback_urls                        = each.key == "browser" ? [each.value, "${local.origin}/docs/login/callback"] : [each.value]
   logout_urls                          = each.key == "browser" ? ["${local.origin}/"] : [each.value]
-  supported_identity_providers         = var.google_enabled ? ["COGNITO", "Google"] : ["COGNITO"]
+  supported_identity_providers         = local.identity_providers
   explicit_auth_flows                  = ["ALLOW_USER_SRP_AUTH", "ALLOW_REFRESH_TOKEN_AUTH"]
   prevent_user_existence_errors        = "ENABLED"
   enable_token_revocation              = true
   access_token_validity                = 15
   id_token_validity                    = 15
-  refresh_token_validity               = 7
+  refresh_token_validity               = var.refresh_token_days
   token_validity_units {
     access_token  = "minutes"
     id_token      = "minutes"
@@ -96,12 +138,12 @@ resource "aws_cognito_user_pool_client" "clients" {
   }
   read_attributes  = ["email", "email_verified", "identities", "name"]
   write_attributes = ["email", "name"]
-  depends_on       = [aws_cognito_identity_provider.google]
+  depends_on       = [aws_cognito_identity_provider.google, aws_cognito_identity_provider.apple]
   lifecycle { prevent_destroy = true }
 }
 
 locals {
-  login_origin = "https://${local.domain}.auth.ap-south-1.amazoncognito.com"
+  login_origin = "https://${local.domain}.auth.${var.region}.amazoncognito.com"
   metadata = merge({
     user-pool-id      = aws_cognito_user_pool.users.id
     issuer            = "https://${aws_cognito_user_pool.users.endpoint}"
@@ -111,12 +153,13 @@ locals {
     userinfo-url      = "${local.login_origin}/oauth2/userInfo"
     revocation-url    = "${local.login_origin}/oauth2/revoke"
     google-enabled    = tostring(var.google_enabled)
+    apple-enabled     = tostring(var.apple_enabled)
   }, { for name, client in aws_cognito_user_pool_client.clients : "clients/${name}" => client.id })
 }
 
 resource "aws_ssm_parameter" "contract" {
   for_each = local.metadata
-  name     = "/roamie/development/auth/cognito/${each.key}"
+  name     = "${local.ssm}/cognito/${each.key}"
   type     = "String"
   value    = each.value
   lifecycle { prevent_destroy = true }
@@ -124,4 +167,5 @@ resource "aws_ssm_parameter" "contract" {
 
 output "user_pool_id" { value = aws_cognito_user_pool.users.id }
 output "google_redirect_uri" { value = "${local.login_origin}/oauth2/idpresponse" }
+output "apple_return_url" { value = "${local.login_origin}/oauth2/idpresponse" }
 output "clients" { value = { for name, client in aws_cognito_user_pool_client.clients : name => client.id } }

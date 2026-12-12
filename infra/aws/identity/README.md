@@ -32,7 +32,12 @@ Cognito access tokens use `client_id`; do not treat the native app client ID as
 a Zitadel project audience or accept ID tokens as API access tokens. Keep the
 legacy issuer path isolated for production until separately migrated.
 
-Run `terraform init`, `terraform fmt -check`, `terraform validate` and
+The stack is parameterized by `environment`; development values are the defaults.
+Initialise with `terraform init -reconfigure -backend-config=development.s3.tfbackend`
+(or `production.s3.tfbackend`, copied from its example). Production adds Sign in with
+Apple and has no Swagger client; see `docs/cognito-production-cutover.md`.
+
+Run `terraform fmt -check`, `terraform validate` and
 `terraform test`, then review a saved real plan with
 `AWS_PROFILE=tesserix-development`. Apply only reviewed dev changes. The source
 protects users/clients against deletion; destructive identity changes require

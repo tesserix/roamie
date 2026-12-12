@@ -76,6 +76,31 @@ class ZitadelContext:
                 raise ValueError("unknown key")
             return keys[kid]
 
+    def _decode(self, token: str, key: jwt.PyJWK) -> dict[str, Any]:
+        claims: dict[str, Any] = jwt.decode(
+            token,
+            key.key,
+            algorithms=["RS256"],
+            issuer=self._config.issuer,
+            audience=self._config.audience,
+            options={
+                "require": ["iss", "aud", "sub", "iat", "exp"],
+                "verify_exp": False,
+                "verify_iat": False,
+                "verify_nbf": False,
+            },
+        )
+        return claims
+
+    def _authorized(self, claims: dict[str, Any]) -> bool:
+        roles = claims.get(f"urn:zitadel:iam:org:project:{self._config.audience}:roles", {})
+        grants = roles.get("roamie.manager", {}) if isinstance(roles, dict) else {}
+        return (
+            claims["sub"] == self._subject
+            and isinstance(grants, dict)
+            and self._organization in grants
+        )
+
     async def create(
         self, request: HTTPRequestMetadata, *, cancellation: Cancellation
     ) -> CallContext:
@@ -97,19 +122,7 @@ class ZitadelContext:
             if header.get("alg") != "RS256" or not isinstance(kid, str) or not 1 <= len(kid) <= 200:
                 raise ValueError("invalid key identifier")
             key = await self._key(kid)
-            claims: dict[str, Any] = jwt.decode(
-                token,
-                key.key,
-                algorithms=["RS256"],
-                issuer=self._config.issuer,
-                audience=self._config.audience,
-                options={
-                    "require": ["iss", "aud", "sub", "iat", "exp"],
-                    "verify_exp": False,
-                    "verify_iat": False,
-                    "verify_nbf": False,
-                },
-            )
+            claims = self._decode(token, key)
             issued, expires, not_before = (
                 claims["iat"],
                 claims["exp"],
@@ -127,13 +140,7 @@ class ZitadelContext:
                 or not 0 < expires - issued <= 3600
             ):
                 raise ValueError("invalid lifetime")
-            roles = claims.get(f"urn:zitadel:iam:org:project:{self._config.audience}:roles", {})
-            grants = roles.get("roamie.manager", {}) if isinstance(roles, dict) else {}
-            if (
-                claims["sub"] != self._subject
-                or not isinstance(grants, dict)
-                or self._organization not in grants
-            ):
+            if not self._authorized(claims):
                 raise ValueError("wrong workload grant")
             for name, expected in [
                 ("x-jwt-claim-sub", self._subject),
@@ -159,3 +166,55 @@ class ZitadelContext:
             raise
         except Exception:
             raise HTTPRequestAuthenticationError(request_id=request_id) from None
+
+
+class CognitoContext(ZitadelContext):
+    """Verifies a Cognito client-credentials access token for the travel manager workload.
+
+    Cognito access tokens carry no audience; the workload is the app client itself
+    (`sub` and `client_id`), and its grant is the resource-server scope.
+    """
+
+    def __init__(
+        self,
+        config: GatewayIdentityConfig,
+        *,
+        client_id: str,
+        scope: str,
+        fetcher: JWKSFetcher | None = None,
+        clock: Callable[[], float] = time.time,
+    ) -> None:
+        if not client_id or not scope or " " in scope:
+            raise ValueError("client ID and a single scope are required")
+        if not config.issuer.startswith("https://cognito-idp."):
+            raise ValueError("Cognito issuer required")
+        super().__init__(
+            config, manager_subject=client_id, organization=scope, fetcher=fetcher, clock=clock
+        )
+
+    def _decode(self, token: str, key: jwt.PyJWK) -> dict[str, Any]:
+        claims: dict[str, Any] = jwt.decode(
+            token,
+            key.key,
+            algorithms=["RS256"],
+            issuer=self._config.issuer,
+            options={
+                "require": ["iss", "sub", "iat", "exp"],
+                "verify_aud": False,
+                "verify_exp": False,
+                "verify_iat": False,
+                "verify_nbf": False,
+            },
+        )
+        return claims
+
+    def _authorized(self, claims: dict[str, Any]) -> bool:
+        scopes = claims.get("scope")
+        return (
+            "aud" not in claims
+            and claims.get("token_use") == "access"
+            and claims["sub"] == self._subject
+            and claims.get("client_id") == self._subject
+            and isinstance(scopes, str)
+            and self._organization in scopes.split(" ")
+        )

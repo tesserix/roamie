@@ -1,0 +1,8 @@
+# Copy to production.tfvars once the owner confirms the production account and Apple team.
+environment        = "production"
+account_id         = "000000000000" # production AWS account (to confirm)
+region             = "ap-south-1"
+api_origin         = "https://roamie-api.tesserix.app"
+google_enabled     = true
+apple_enabled      = true
+refresh_token_days = 30

@@ -1,0 +1,8 @@
+# Copy to production.s3.tfbackend with the production account's state bucket and KMS key.
+bucket              = "<production-tfstate-bucket>"
+key                 = "products/roamie/production/identity.tfstate"
+region              = "ap-south-1"
+kms_key_id          = "<production-state-kms-key-arn>"
+encrypt             = true
+use_lockfile        = true
+allowed_account_ids = ["<production-account-id>"]
