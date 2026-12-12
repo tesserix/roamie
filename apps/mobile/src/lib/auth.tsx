@@ -2,7 +2,7 @@ import * as AuthSession from 'expo-auth-session';
 import * as WebBrowser from 'expo-web-browser';
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import { Linking, Platform } from 'react-native';
-import { AccountVerificationError, COGNITO_IDENTITY_PROVIDERS, authEndpoints, authScopes, developmentAuthDisabled, authDeadline, fetchCustomer, loadAuthConfig, pendingSignIn, providersFor, session, type AuthConfig, type Customer, type NativePlatform, type Provider } from './auth-client';
+import { AccountVerificationError, AUTH_SCOPES, COGNITO_IDENTITY_PROVIDERS, authEndpoints, developmentAuthDisabled, authDeadline, fetchCustomer, loadAuthConfig, pendingSignIn, providersFor, session, type AuthConfig, type Customer, type NativePlatform, type Provider } from './auth-client';
 
 WebBrowser.maybeCompleteAuthSession();
 type Auth = { customer: Customer | null; ready: boolean; busy: boolean; error: string | null; config: AuthConfig | null; retry: () => Promise<void>; signIn: (provider?: Provider) => Promise<void> };
@@ -67,8 +67,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         clientId: config.clientIds[platform], redirectUri: REDIRECT_URI,
         responseType: AuthSession.ResponseType.Code, usePKCE: true,
         prompt: provider ? undefined : AuthSession.Prompt.Login,
-        scopes: authScopes(config, provider),
-        ...(config.provider === 'cognito' && provider ? {extraParams: {identity_provider: COGNITO_IDENTITY_PROVIDERS[provider]}} : {}),
+        scopes: AUTH_SCOPES,
+        ...(provider ? {extraParams: {identity_provider: COGNITO_IDENTITY_PROVIDERS[provider]}} : {}),
       });
       const url = await request.makeAuthUrlAsync(discovery);
       if (!request.codeVerifier) throw new Error('Sign-in did not finish.');

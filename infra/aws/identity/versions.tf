@@ -63,7 +63,7 @@ variable "google_enabled" {
 variable "apple_enabled" {
   type        = bool
   default     = false
-  description = "Sign in with Apple. Production requires it, using the same Apple team as Zitadel."
+  description = "Sign in with Apple. Production requires it."
 }
 
 variable "refresh_token_days" {

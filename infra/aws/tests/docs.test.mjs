@@ -11,7 +11,7 @@ async function run(ok, provider) {
     document: { getElementById: () => result.status },
     fetch: async () => {
       result.events.push('configuration');
-      return { ok, json: async () => ({ provider, browserClientId: '123', projectId: '456', organizationId: '789', providers: { google: '987' } }) };
+      return { ok, json: async () => ({ provider, browserClientId: '123', providers: { google: 'Google' } }) };
     },
     SwaggerUIBundle: options => {
       result.events.push('specification');
@@ -28,7 +28,6 @@ test('docs load configuration before requesting the spec to respect the small La
   assert.equal(result.options.queryConfigEnabled, false);
   assert.equal(result.oauth.usePkceWithAuthorizationCodeGrant, true);
   assert.equal(result.oauth.clientId, '123');
-  assert(result.oauth.scopes.includes('urn:zitadel:iam:org:idp:id:987'));
 });
 test('docs remain readable when browser sign-in is unavailable', async () => {
   const result = await run(false);
@@ -37,7 +36,7 @@ test('docs remain readable when browser sign-in is unavailable', async () => {
   assert.match(result.status.textContent, /temporarily unavailable/);
 });
 
-test('Cognito browser login uses PKCE and Google without Zitadel scopes', async () => {
+test('Cognito browser login uses PKCE, Google and only standard scopes', async () => {
   const result = await run(true, 'cognito');
   assert.deepEqual(Array.from(result.oauth.scopes), ['openid','email','profile']);
   assert.equal(result.oauth.additionalQueryStringParams.identity_provider,'Google');

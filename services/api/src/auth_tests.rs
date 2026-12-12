@@ -25,7 +25,7 @@ fn key() -> &'static KeyPair {
 }
 
 pub fn token(overrides: Value) -> String {
-    let mut claims = json!({"sub":"customer-a","iss":"https://identity.example","aud":["roamie-project"],"client_id":"roamie-ios","exp":SystemTime::now().duration_since(UNIX_EPOCH).expect("clock").as_secs()+600});
+    let mut claims = json!({"sub":"customer-a","iss":"https://identity.example","token_use":"access","client_id":"roamie-ios","exp":SystemTime::now().duration_since(UNIX_EPOCH).expect("clock").as_secs()+600});
     for (name, value) in overrides.as_object().expect("overrides") {
         if value.is_null() {
             claims.as_object_mut().expect("claims").remove(name);
@@ -45,7 +45,7 @@ pub fn token(overrides: Value) -> String {
 }
 
 pub fn profile() -> Value {
-    json!({"sub":"customer-a","email":"traveller@example.com","email_verified":true,"name":"Traveller","urn:zitadel:iam:user:resourceowner:id":"tesserix-org"})
+    json!({"sub":"customer-a","email":"traveller@example.com","email_verified":true,"name":"Traveller"})
 }
 
 pub fn verifier(profile: Value) -> (Verifier, Arc<AtomicUsize>) {
@@ -68,7 +68,7 @@ pub(crate) fn verifier_for_provider(
     profile: Value,
     keys_status: axum::http::StatusCode,
     userinfo_status: axum::http::StatusCode,
-    cognito: bool,
+    docs: bool,
 ) -> (Verifier, Arc<AtomicUsize>) {
     let public = PublicKeyComponents::from(key().public_key());
     let keys = json!({"keys":[{"kty":"RSA","use":"sig","alg":"RS256","kid":"test-key","n":URL_SAFE_NO_PAD.encode(public.n),"e":URL_SAFE_NO_PAD.encode(public.e)}]});
@@ -107,26 +107,21 @@ pub(crate) fn verifier_for_provider(
     });
     (
         Verifier::new(Config {
-            docs: cognito.then(|| crate::auth::DocsPolicy {
+            docs: docs.then(|| crate::auth::DocsPolicy {
                 client_id: "roamie-docs".into(),
                 allowed_emails: ["owner@example.com".into(), "colleague@example.com".into()].into(),
                 cookie_key: [7; 32],
             }),
-            cognito,
-            public: cognito.then(|| crate::auth::PublicConfig {
+            public: Some(crate::auth::PublicConfig {
                 provider: "cognito".into(),
                 authorization_endpoint: format!("http://{addr}/authorize"),
                 token_endpoint: format!("http://{addr}/token"),
                 issuer: "https://identity.example".into(),
-                organization_id: String::new(),
-                project_id: String::new(),
                 client_ids: json!({"ios":"roamie-ios","android":"roamie-android"}),
                 providers: json!({"google":"Google"}),
                 browser_client_id: Some("roamie-docs".into()),
             }),
             issuer: "https://identity.example".into(),
-            audience: "roamie-project".into(),
-            organization: "tesserix-org".into(),
             clients: [
                 "roamie-ios".to_string(),
                 "roamie-android".to_string(),
@@ -229,7 +224,7 @@ async fn cognito_documentation_is_private_without_affecting_mobile_discovery() {
 }
 
 #[tokio::test]
-async fn only_signed_unexpired_project_tokens_from_allowed_clients_are_accepted() {
+async fn only_signed_unexpired_access_tokens_from_allowed_clients_are_accepted() {
     let (verifier, _) = verifier(profile());
     assert_eq!(
         verifier
@@ -241,7 +236,7 @@ async fn only_signed_unexpired_project_tokens_from_allowed_clients_are_accepted(
     );
     for invalid in [
         json!({"iss":"https://attacker.example"}),
-        json!({"aud":["another-product"]}),
+        json!({"token_use":"id"}),
         json!({"client_id":"another-client"}),
         json!({"exp":1}),
         json!({"sub":""}),
@@ -276,13 +271,9 @@ async fn only_signed_unexpired_project_tokens_from_allowed_clients_are_accepted(
 }
 
 #[tokio::test]
-async fn unverified_email_other_org_and_mismatched_userinfo_subject_are_denied() {
+async fn unverified_email_and_mismatched_userinfo_subject_are_denied() {
     for (field, value) in [
         ("email_verified", json!(false)),
-        (
-            "urn:zitadel:iam:user:resourceowner:id",
-            json!("another-org"),
-        ),
         ("sub", json!("customer-b")),
         ("email", json!("")),
     ] {
@@ -416,7 +407,7 @@ async fn every_customer_route_rejects_missing_invalid_and_workload_credentials()
     ];
     for claims in [
         json!({"iss":"https://attacker.example"}),
-        json!({"aud":["another-product"]}),
+        json!({"token_use":"id"}),
         json!({"client_id":"another-client"}),
         json!({"exp":1}),
         json!({"exp":null}),
@@ -447,10 +438,6 @@ async fn every_customer_route_denies_unverified_and_foreign_accounts() {
     let authorization = format!("Bearer {}", token(json!({})));
     for (field, value) in [
         ("email_verified", json!(false)),
-        (
-            "urn:zitadel:iam:user:resourceowner:id",
-            json!("another-org"),
-        ),
         ("sub", json!("another-user")),
     ] {
         let mut profile = profile();
@@ -561,10 +548,6 @@ async fn missing_verifier_fails_closed_on_every_customer_route() {
 #[tokio::test]
 async fn cognito_requires_a_signed_access_token_for_an_allowed_client_and_verified_user() {
     let mut identity = profile();
-    identity
-        .as_object_mut()
-        .unwrap()
-        .remove("urn:zitadel:iam:user:resourceowner:id");
     identity["email_verified"] = json!("true");
     let (verifier, _) = verifier_for_provider(
         identity,
@@ -603,118 +586,4 @@ async fn cognito_requires_a_signed_access_token_for_an_allowed_client_and_verifi
             Err(AuthError::Forbidden)
         ));
     }
-}
-
-fn federated_customer(sub: &str, identities: Option<Value>) -> crate::auth::Customer {
-    crate::auth::Customer {
-        sub: sub.into(),
-        email: format!("{sub}@example.invalid"),
-        name: "Synthetic traveller".into(),
-        email_verified: true,
-        organization: String::new(),
-        identities,
-        account_issuer: None,
-    }
-}
-
-#[test]
-fn federated_identities_accept_cognito_string_and_array_forms() {
-    let raw = r#"[{"providerName":"Google","userId":"g-1"},{"providerName":"SignInWithApple","userId":"a-1"},{"providerName":"Facebook","userId":"f-1"},{"providerName":"Google","userId":""}]"#;
-    let expected = vec![("google", "g-1".to_string()), ("apple", "a-1".to_string())];
-    assert_eq!(
-        federated_customer("c", Some(json!(raw))).federated(),
-        expected
-    );
-    assert_eq!(
-        federated_customer("c", Some(serde_json::from_str(raw).unwrap())).federated(),
-        expected
-    );
-    assert!(federated_customer("c", None).federated().is_empty());
-    assert!(federated_customer("c", Some(json!("not json")))
-        .federated()
-        .is_empty());
-}
-
-#[tokio::test]
-#[ignore = "requires isolated Postgres and runtime role"]
-async fn cognito_identity_links_to_the_legacy_account_by_provider_id_only() {
-    use sqlx::postgres::PgConnectOptions;
-    use std::str::FromStr;
-    let options =
-        PgConnectOptions::from_str(&std::env::var("ROAMIE_TEST_DATABASE_URL").expect("test DB"))
-            .expect("options");
-    let owner = crate::database::Database::connect(options.clone())
-        .await
-        .expect("owner");
-    owner.migrate().await.expect("migrations");
-    let runtime = crate::database::Database::connect(
-        options
-            .username("roamie_app")
-            .password(&std::env::var("ROAMIE_TEST_RUNTIME_PASSWORD").unwrap_or_default()),
-    )
-    .await
-    .expect("runtime");
-    let run = uuid::Uuid::now_v7().to_string();
-    let (legacy, google, issuer) = (
-        format!("zitadel-{run}"),
-        format!("google-{run}"),
-        "https://cognito.example",
-    );
-    let mut tx = owner.pool.begin().await.expect("tx");
-    sqlx::query("SELECT set_config('roamie.actor',$1,true)")
-        .bind(&legacy)
-        .execute(&mut *tx)
-        .await
-        .expect("actor");
-    sqlx::query("INSERT INTO accounts(subject,issuer,email,display_name) VALUES($1,'https://zitadel.example',$2,'Legacy')")
-        .bind(&legacy)
-        .bind(format!("{legacy}@example.invalid"))
-        .execute(&mut *tx)
-        .await
-        .expect("legacy account");
-    sqlx::query("INSERT INTO legacy_provider_links(provider,provider_subject,subject) VALUES('google',$1,$2)")
-        .bind(&google)
-        .bind(&legacy)
-        .execute(&mut *tx)
-        .await
-        .expect("legacy link");
-    tx.commit().await.expect("commit");
-    let identities = json!([{"providerName":"Google","userId":google}]);
-
-    let first = crate::auth::link_legacy_account(
-        &runtime.pool,
-        issuer,
-        federated_customer(&format!("cognito-{run}"), Some(identities.clone())),
-    )
-    .await
-    .expect("link");
-    assert_eq!(first.sub, legacy);
-    assert_eq!(
-        first.account_issuer.as_deref(),
-        Some("https://zitadel.example")
-    );
-
-    // Later sign-ins resolve from the stored link even without federation data.
-    let again = crate::auth::link_legacy_account(
-        &runtime.pool,
-        issuer,
-        federated_customer(&format!("cognito-{run}"), None),
-    )
-    .await
-    .expect("relink");
-    assert_eq!(again.sub, legacy);
-
-    // An unknown provider ID stays a new account; the same email does not link.
-    let stranger = crate::auth::link_legacy_account(
-        &runtime.pool,
-        issuer,
-        federated_customer(
-            &format!("other-{run}"),
-            Some(json!([{"providerName":"Google","userId":format!("x-{run}")}])),
-        ),
-    )
-    .await
-    .expect("stranger");
-    assert_eq!(stranger.sub, format!("other-{run}"));
-    assert!(stranger.account_issuer.is_none());
 }

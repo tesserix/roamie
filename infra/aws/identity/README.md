@@ -29,8 +29,7 @@ issuer, login/token/UserInfo/revocation endpoints, client IDs and Google status.
 Cognito access-token validation must check the pool issuer, signature, expiry,
 `token_use=access` and allowed client ID, then check UserInfo and verified email.
 Cognito access tokens use `client_id`; do not treat the native app client ID as
-a Zitadel project audience or accept ID tokens as API access tokens. Keep the
-legacy issuer path isolated for production until separately migrated.
+an audience or accept ID tokens as API access tokens.
 
 The stack is parameterized by `environment`; development values are the defaults.
 Initialise with `terraform init -reconfigure -backend-config=development.s3.tfbackend`
@@ -76,7 +75,6 @@ The protected page's Authorize action grants API access to the same approved
 browser identity; documentation cookies never replace mobile/API bearer auth.
 Sign-out clears both documentation cookies and requires a same-origin POST.
 Keep CloudFront caching disabled and cookie/access-token fields out of logs.
-Production continues to use its existing Zitadel configuration.
 
 ## Live acceptance — 2026-12-09
 

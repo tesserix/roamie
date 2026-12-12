@@ -172,7 +172,7 @@ async fn openapi_documents_google_pkce_and_customer_contracts() {
     assert_eq!(
         spec["components"]["securitySchemes"]["google"]["flows"]["authorizationCode"]
             ["authorizationUrl"],
-        "https://auth.tesserix.app/oauth/v2/authorize"
+        "https://roamie-development-737498657979.auth.ap-south-1.amazoncognito.com/oauth2/authorize"
     );
     let reference = spec["paths"]["/v1/groups"]["post"]["requestBody"]["content"]
         ["application/json"]["schema"]["$ref"]

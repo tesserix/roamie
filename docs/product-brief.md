@@ -22,7 +22,7 @@ they can eat, and knowing what to do in an emergency.
 
 Roamie remains free, with no subscriptions, ads or in-app payments. Customers use
 Google on both mobile platforms, or Apple on iOS. There is no Roamie
-username/password signup. Zitadel owns customer identity in the TESSERIX organization.
+username/password signup. Roamie's own Amazon Cognito user pool owns customer identity.
 
 - Local wallet data and conversations remain on the device, separated by account.
   Connected trip preferences, verified accounts, shared trip records and audit history

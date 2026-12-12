@@ -5,7 +5,7 @@ import { session, type AuthConfig } from '../auth-client';
 jest.mock('expo-secure-store', () => ({ getItemAsync: jest.fn(), setItemAsync: jest.fn(), deleteItemAsync: jest.fn() }));
 jest.mock('expo-auth-session', () => ({ ...jest.requireActual<object>('expo-auth-session/build/TokenRequest'), TokenTypeHint: { RefreshToken: 'refresh_token' } }));
 
-const config: AuthConfig = { issuer: 'https://auth.tesserix.app', organizationId: 'org', projectId: 'project', clientIds: { ios: 'ios-client', android: 'android-client' }, providers: { google: 'google' } };
+const config: AuthConfig = { provider: 'cognito', issuer: 'https://cognito-idp.ap-south-1.amazonaws.com/ap-south-1_ziaXoE5Ax', authorizationEndpoint: 'https://roamie-development-737498657979.auth.ap-south-1.amazoncognito.com/oauth2/authorize', tokenEndpoint: 'https://roamie-development-737498657979.auth.ap-south-1.amazoncognito.com/oauth2/token', clientIds: { ios: 'ios-client', android: 'android-client' }, providers:{google:'Google' } };
 const originalFetch = global.fetch;
 beforeEach(async () => {
   jest.clearAllMocks();
@@ -14,7 +14,7 @@ beforeEach(async () => {
 });
 afterEach(() => { global.fetch = originalFetch; jest.useRealTimers(); });
 
-test('Zitadel empty JSON-labelled HTTP 200 confirms logout without parsing a body', async () => {
+test('Cognito empty JSON-labelled HTTP 200 confirms logout without parsing a body', async () => {
   const response = new Response('', { status: 200, headers: { 'content-type': 'application/json' } });
   const json = jest.spyOn(response, 'json');
   global.fetch = jest.fn<typeof global.fetch>().mockResolvedValue(response);
@@ -23,7 +23,7 @@ test('Zitadel empty JSON-labelled HTTP 200 confirms logout without parsing a bod
   expect(session.current()).toBeNull();
   expect(SecureStore.deleteItemAsync).toHaveBeenCalled();
   const [url, init] = jest.mocked(global.fetch).mock.calls[0];
-  expect(url).toBe('https://auth.tesserix.app/oauth/v2/revoke');
+  expect(url).toBe('https://roamie-development-737498657979.auth.ap-south-1.amazoncognito.com/oauth2/revoke');
   expect(init?.method).toBe('POST');
   const form = new URLSearchParams(init?.body as string);
   expect(form.get('client_id')).toBe('android-client');

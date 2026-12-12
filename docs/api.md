@@ -23,23 +23,12 @@ specification so startup respects the dev Lambda concurrency cap of two.
 
 ## Identity configuration
 
-The browser client is `403020050006540578`, application
-`403020049956208930`, in Roamie project `392328861469115174`, organization
-`386377229942128837`. Its sole callback is
-`https://dev-roamie-api.tesserix.app/docs/oauth2-redirect.html`.
-It is a public user-agent client using code-only authorization, JWT access
-tokens and production HTTPS callback validation. Existing mobile clients are
-unchanged. The Rust verifier accepts the browser client only when
-`ROAMIE_STAGE=development` and `ZITADEL_DOCS_CLIENT_ID` is explicitly configured.
-
-`node infra/aws/configure-docs-identity.mjs` verifies AWS account
-`737498657979` and the active GCP account before using the existing onboarding
-machine identity in memory. It creates or validates this exact dev application
-and publishes its public client ID as the nonsecret SSM parameter
-`/roamie/development/auth/docs-client-id`. It refuses a different existing
-parameter value or unexpected client configuration. SST reads that parameter
-only for the application phase. This script neither rotates credentials nor
-changes the native applications.
+Documentation sign-in uses the Cognito browser client `roamie-development-browser`
+from `infra/aws/identity`, with callbacks `/docs/oauth2-redirect.html` and
+`/docs/login/callback` on `https://dev-roamie-api.tesserix.app`. It is a public
+client using authorization code + PKCE and Google federation. The API accepts it
+only when `COGNITO_DOCS_CLIENT_ID`, `SWAGGER_ALLOWED_EMAILS` and
+`SWAGGER_SESSION_KEY` are configured, and only for the approved email addresses.
 
 ## Verification
 
