@@ -18,21 +18,29 @@ from tesserix_mcp_runtime.adapters.streamable_http import (
 )
 
 
-class ZitadelContext:
+class CognitoContext:
+    """Verifies a Cognito client-credentials access token for the travel manager workload.
+
+    Cognito access tokens carry no audience; the workload is the app client itself
+    (`sub` and `client_id`), and its grant is the resource-server scope.
+    """
+
     def __init__(
         self,
         config: GatewayIdentityConfig,
         *,
-        manager_subject: str,
-        organization: str,
+        client_id: str,
+        scope: str,
         fetcher: JWKSFetcher | None = None,
         clock: Callable[[], float] = time.time,
     ) -> None:
-        if not manager_subject or not organization:
-            raise ValueError("manager subject and organization are required")
+        if not client_id or not scope or " " in scope:
+            raise ValueError("client ID and a single scope are required")
+        if not config.issuer.startswith("https://cognito-idp."):
+            raise ValueError("Cognito issuer required")
         self._config = config
-        self._subject = manager_subject
-        self._organization = organization
+        self._subject = client_id
+        self._scope = scope
         self._fetcher = fetcher or HTTPSJWKSFetcher(config)
         self._clock = clock
         self._peers = tuple(ipaddress.ip_network(value) for value in config.trusted_proxy_cidrs)
@@ -82,9 +90,9 @@ class ZitadelContext:
             key.key,
             algorithms=["RS256"],
             issuer=self._config.issuer,
-            audience=self._config.audience,
             options={
-                "require": ["iss", "aud", "sub", "iat", "exp"],
+                "require": ["iss", "sub", "iat", "exp"],
+                "verify_aud": False,
                 "verify_exp": False,
                 "verify_iat": False,
                 "verify_nbf": False,
@@ -93,12 +101,14 @@ class ZitadelContext:
         return claims
 
     def _authorized(self, claims: dict[str, Any]) -> bool:
-        roles = claims.get(f"urn:zitadel:iam:org:project:{self._config.audience}:roles", {})
-        grants = roles.get("roamie.manager", {}) if isinstance(roles, dict) else {}
+        scopes = claims.get("scope")
         return (
-            claims["sub"] == self._subject
-            and isinstance(grants, dict)
-            and self._organization in grants
+            "aud" not in claims
+            and claims.get("token_use") == "access"
+            and claims["sub"] == self._subject
+            and claims.get("client_id") == self._subject
+            and isinstance(scopes, str)
+            and self._scope in scopes.split(" ")
         )
 
     async def create(
@@ -166,55 +176,3 @@ class ZitadelContext:
             raise
         except Exception:
             raise HTTPRequestAuthenticationError(request_id=request_id) from None
-
-
-class CognitoContext(ZitadelContext):
-    """Verifies a Cognito client-credentials access token for the travel manager workload.
-
-    Cognito access tokens carry no audience; the workload is the app client itself
-    (`sub` and `client_id`), and its grant is the resource-server scope.
-    """
-
-    def __init__(
-        self,
-        config: GatewayIdentityConfig,
-        *,
-        client_id: str,
-        scope: str,
-        fetcher: JWKSFetcher | None = None,
-        clock: Callable[[], float] = time.time,
-    ) -> None:
-        if not client_id or not scope or " " in scope:
-            raise ValueError("client ID and a single scope are required")
-        if not config.issuer.startswith("https://cognito-idp."):
-            raise ValueError("Cognito issuer required")
-        super().__init__(
-            config, manager_subject=client_id, organization=scope, fetcher=fetcher, clock=clock
-        )
-
-    def _decode(self, token: str, key: jwt.PyJWK) -> dict[str, Any]:
-        claims: dict[str, Any] = jwt.decode(
-            token,
-            key.key,
-            algorithms=["RS256"],
-            issuer=self._config.issuer,
-            options={
-                "require": ["iss", "sub", "iat", "exp"],
-                "verify_aud": False,
-                "verify_exp": False,
-                "verify_iat": False,
-                "verify_nbf": False,
-            },
-        )
-        return claims
-
-    def _authorized(self, claims: dict[str, Any]) -> bool:
-        scopes = claims.get("scope")
-        return (
-            "aud" not in claims
-            and claims.get("token_use") == "access"
-            and claims["sub"] == self._subject
-            and claims.get("client_id") == self._subject
-            and isinstance(scopes, str)
-            and self._organization in scopes.split(" ")
-        )

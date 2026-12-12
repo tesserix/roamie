@@ -5,12 +5,10 @@ export type Provider = 'google' | 'apple';
 export type NativePlatform = 'ios' | 'android';
 export type Customer = { sub: string; email: string; name: string };
 export type AuthConfig = {
-  provider?: 'zitadel' | 'cognito';
-  authorizationEndpoint?: string;
-  tokenEndpoint?: string;
+  provider: 'cognito';
+  authorizationEndpoint: string;
+  tokenEndpoint: string;
   issuer: string;
-  organizationId: string;
-  projectId: string;
   clientIds: Record<NativePlatform, string>;
   providers: Partial<Record<Provider, string>>;
 };
@@ -104,30 +102,21 @@ export const COGNITO = {
 };
 
 export function authEndpoints(config: AuthConfig) {
-  return config.provider === 'cognito'
-    ? {authorizationEndpoint: config.authorizationEndpoint!, tokenEndpoint: config.tokenEndpoint!}
-    : {authorizationEndpoint: `${config.issuer}/oauth/v2/authorize`, tokenEndpoint: `${config.issuer}/oauth/v2/token`};
+  return {authorizationEndpoint: config.authorizationEndpoint, tokenEndpoint: config.tokenEndpoint};
 }
 
-export function authScopes(config: AuthConfig, provider?: Provider): string[] {
-  if (config.provider === 'cognito') return ['openid', 'email', 'profile'];
-  return ['openid', 'email', 'profile', 'offline_access', 'urn:zitadel:iam:user:resourceowner',
-    `urn:zitadel:iam:org:id:${config.organizationId}`, `urn:zitadel:iam:org:project:id:${config.projectId}:aud`,
-    ...(provider ? [`urn:zitadel:iam:org:idp:id:${config.providers[provider]}`] : [])];
-}
+export const AUTH_SCOPES = ['openid', 'email', 'profile'];
 
 export async function loadAuthConfig(): Promise<AuthConfig> {
   const response = await authFetch('/v1/auth/config');
   if (!response.ok) throw new Error('Sign-in is temporarily unavailable. Please try again.');
   const config = await response.json() as AuthConfig;
   const trusted = config.provider === 'cognito'
-    ? config.issuer === COGNITO.issuer
-      && config.authorizationEndpoint === `${COGNITO.hostedOrigin}/oauth2/authorize` && config.tokenEndpoint === `${COGNITO.hostedOrigin}/oauth2/token`
-      && config.providers?.google === COGNITO_IDENTITY_PROVIDERS.google
-      && (config.providers.apple === undefined || config.providers.apple === COGNITO_IDENTITY_PROVIDERS.apple)
-    : (!config.provider || config.provider === 'zitadel') && config.issuer === 'https://auth.tesserix.app' && !!config.organizationId && !!config.projectId;
-  if (!trusted || !config.clientIds?.ios || !config.clientIds.android ||
-      ![config.providers?.google, config.providers?.apple].some(id => typeof id === 'string' && id.trim().length > 0)) {
+    && config.issuer === COGNITO.issuer
+    && config.authorizationEndpoint === `${COGNITO.hostedOrigin}/oauth2/authorize` && config.tokenEndpoint === `${COGNITO.hostedOrigin}/oauth2/token`
+    && config.providers?.google === COGNITO_IDENTITY_PROVIDERS.google
+    && (config.providers.apple === undefined || config.providers.apple === COGNITO_IDENTITY_PROVIDERS.apple);
+  if (!trusted || !config.clientIds?.ios || !config.clientIds.android) {
     throw new Error('Sign-in is not configured yet. Please try again later.');
   }
   return config;
@@ -200,7 +189,7 @@ export const session = {
     if (!raw || expected !== revision) return;
     let saved: SavedSession;
     try { saved = JSON.parse(raw) as SavedSession; } catch { await session.clear(); return; }
-    if (!saved.refreshToken || !saved.customer?.sub || saved.platform !== platform || saved.config?.issuer !== config.issuer || saved.config?.clientIds?.[platform] !== config.clientIds[platform] || saved.config.organizationId !== config.organizationId || saved.config.projectId !== config.projectId) {
+    if (!saved.refreshToken || !saved.customer?.sub || saved.platform !== platform || saved.config?.issuer !== config.issuer || saved.config?.clientIds?.[platform] !== config.clientIds[platform] || saved.config.tokenEndpoint !== config.tokenEndpoint) {
       await session.clear(); return;
     }
     try {
@@ -229,7 +218,7 @@ export const session = {
     if (!previous) return true;
     const controller = new AbortController();
     try {
-      const response = await authDeadline(fetch(previous.config.provider === 'cognito' ? `${new URL(authEndpoints(previous.config).tokenEndpoint).origin}/oauth2/revoke` : `${previous.config.issuer}/oauth/v2/revoke`, {
+      const response = await authDeadline(fetch(`${new URL(previous.config.tokenEndpoint).origin}/oauth2/revoke`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: new URLSearchParams({ client_id: previous.config.clientIds[previous.platform], token: previous.refreshToken, token_type_hint: 'refresh_token' }).toString(),

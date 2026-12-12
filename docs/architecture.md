@@ -40,7 +40,7 @@ MVP 2: roamie-agents (Python, ADK base image) ──MCP──▶ roamie-api tool
 - **One Rust service** (axum, tokio, sqlx) for MVP 0–1, chosen for low latency on the Talk
   path and a small memory footprint. Modules own their tables. A module is split into a
   separate service only when it has a different scaling or failure profile.
-- **Social customer identity.** Native Zitadel clients use authorization code + PKCE.
+- **Social customer identity.** Native Cognito app clients use authorization code + PKCE.
   The API verifies access tokens and UserInfo; refresh tokens remain in SecureStore.
   Google is offered on both platforms and Apple on iOS. App Attest/Play Integrity and
   customer abuse limits are separate backlog work. Any future bank consent must be

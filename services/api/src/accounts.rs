@@ -24,13 +24,11 @@ pub async fn me(
     State(state): State<Arc<AppState>>,
     Extension(customer): Extension<Customer>,
 ) -> Result<impl axum::response::IntoResponse> {
-    let issuer = customer.account_issuer.as_deref().unwrap_or_else(|| {
-        state
-            .auth
-            .as_ref()
-            .map(|auth| auth.issuer())
-            .unwrap_or("local-development")
-    });
+    let issuer = state
+        .auth
+        .as_ref()
+        .map(|auth| auth.issuer())
+        .unwrap_or("local-development");
     let mut tx = pool(&state)?.begin().await?;
     sqlx::query("SELECT set_config('roamie.actor',$1,true)")
         .bind(&customer.sub)

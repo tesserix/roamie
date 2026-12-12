@@ -19,7 +19,7 @@ function Identity() {
  const auth = useAuth();
  return <Text>{auth.ready ? auth.customer?.sub ?? 'signed-out' : 'loading'}</Text>;
 }
-test('auth=false opens a separate development account without contacting Zitadel or touching saved credentials', async () => {
+test('auth=false opens a separate development account without contacting Cognito or touching saved credentials', async () => {
  process.env.EXPO_PUBLIC_AUTH_ENABLED = 'false';
  global.fetch = jest.fn<typeof fetch>();
  await render(<AuthProvider><Identity /></AuthProvider>);

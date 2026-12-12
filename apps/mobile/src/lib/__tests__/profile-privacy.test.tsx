@@ -12,7 +12,7 @@ jest.mock('expo-secure-store', () => ({getItemAsync:jest.fn(async()=>null),setIt
 jest.mock('react-native-safe-area-context', () => ({useSafeAreaInsets:()=>({top:0,bottom:0,left:0,right:0})}));
 jest.mock('expo-notifications', () => ({cancelAllScheduledNotificationsAsync:jest.fn(async()=>{})}));
 
-const config: AuthConfig = {issuer:'https://auth.tesserix.app',organizationId:'org',projectId:'project',clientIds:{ios:'ios',android:'android'},providers:{google:'g',apple:'a'}};
+const config: AuthConfig = {provider: 'cognito', issuer: 'https://cognito-idp.ap-south-1.amazonaws.com/ap-south-1_ziaXoE5Ax', authorizationEndpoint: 'https://roamie-development-737498657979.auth.ap-south-1.amazoncognito.com/oauth2/authorize', tokenEndpoint: 'https://roamie-development-737498657979.auth.ap-south-1.amazoncognito.com/oauth2/token',clientIds:{ios:'ios',android:'android'},providers:{google:'Google',apple:'SignInWithApple'}};
 const previousAuth = process.env.EXPO_PUBLIC_AUTH_ENABLED;
 const originalFetch = global.fetch;
 
@@ -42,7 +42,7 @@ test.each<typeof Platform.OS>(['ios', 'android'])('%s signs out from the profile
   expect(SecureStore.deleteItemAsync).toHaveBeenCalledWith('roamie.auth.v1');
   expect(SecureStore.deleteItemAsync).toHaveBeenCalledWith('roamie.auth.pending.v1');
   expect(Notifications.cancelAllScheduledNotificationsAsync).toHaveBeenCalledTimes(1);
-  expect(global.fetch).toHaveBeenCalledWith('https://auth.tesserix.app/oauth/v2/revoke', expect.objectContaining({
+  expect(global.fetch).toHaveBeenCalledWith('https://roamie-development-737498657979.auth.ap-south-1.amazoncognito.com/oauth2/revoke', expect.objectContaining({
     method:'POST', body:expect.stringContaining(`client_id=${platform}`),
   }));
   expect(screen.queryByRole('button', {name:'Done'})).toBeNull();

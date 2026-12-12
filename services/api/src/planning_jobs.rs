@@ -342,9 +342,6 @@ mod tests {
             email: "qa@example.test".into(),
             name: "QA".into(),
             email_verified: true,
-            organization: "qa".into(),
-            identities: None,
-            account_issuer: None,
         }
     }
 

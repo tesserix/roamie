@@ -26,11 +26,8 @@ const MAX_RESPONSE: usize = 32 * 1024;
 
 pub struct Config {
     pub docs: Option<DocsPolicy>,
-    pub cognito: bool,
     pub public: Option<PublicConfig>,
     pub issuer: String,
-    pub audience: String,
-    pub organization: String,
     pub clients: HashSet<String>,
     pub jwks_url: String,
     pub userinfo_url: String,
@@ -49,8 +46,6 @@ pub struct PublicConfig {
     pub authorization_endpoint: String,
     pub token_endpoint: String,
     pub issuer: String,
-    pub organization_id: String,
-    pub project_id: String,
     pub client_ids: serde_json::Value,
     pub providers: serde_json::Value,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -63,85 +58,16 @@ impl Config {
     }
 
     fn from_lookup(input: impl Fn(&str) -> Option<String>) -> anyhow::Result<Self> {
-        let required = |key| {
-            input(key)
-                .filter(|v| !v.trim().is_empty())
-                .ok_or_else(|| anyhow::anyhow!("{key} is required"))
-        };
-        let provider = input("AUTH_PROVIDER").unwrap_or_else(|| "zitadel".into());
-        if provider == "cognito" {
-            return Self::cognito(&input);
-        }
-        anyhow::ensure!(provider == "zitadel", "unsupported identity provider");
-        let issuer = required("ZITADEL_ISSUER")?;
-        let url = reqwest::Url::parse(&issuer)?;
         anyhow::ensure!(
-            url.scheme() == "https"
-                && url.host_str().is_some()
-                && url.query().is_none()
-                && url.fragment().is_none(),
-            "ZITADEL_ISSUER must be an HTTPS origin"
+            input("AUTH_PROVIDER").is_none_or(|provider| provider == "cognito"),
+            "unsupported identity provider"
         );
-        anyhow::ensure!(
-            issuer.trim_end_matches('/') == issuer && url.path() == "/",
-            "ZITADEL_ISSUER must not contain a path or trailing slash"
-        );
-        let ios = required("ZITADEL_IOS_CLIENT_ID")?;
-        let android = required("ZITADEL_ANDROID_CLIENT_ID")?;
-        let organization = required("ZITADEL_ORG_ID")?;
-        let audience = required("ZITADEL_PROJECT_ID")?;
-        let browser = input("ZITADEL_DOCS_CLIENT_ID");
-        if let Some(id) = &browser {
-            anyhow::ensure!(
-                input("ROAMIE_STAGE").as_deref() == Some("development")
-                    && !id.is_empty()
-                    && id.bytes().all(|c| c.is_ascii_digit()),
-                "ZITADEL_DOCS_CLIENT_ID requires explicit development and a numeric client ID"
-            );
-        }
-        let mut providers = serde_json::Map::new();
-        for (name, key) in [
-            ("google", "ZITADEL_GOOGLE_IDP_ID"),
-            ("facebook", "ZITADEL_FACEBOOK_IDP_ID"),
-            ("apple", "ZITADEL_APPLE_IDP_ID"),
-        ] {
-            if let Some(id) = input(key).filter(|id| !id.trim().is_empty()) {
-                providers.insert(name.into(), id.into());
-            }
-        }
-        anyhow::ensure!(
-            !providers.is_empty(),
-            "at least one social provider is required"
-        );
-        let public = PublicConfig {
-            provider: "zitadel".into(),
-            authorization_endpoint: format!("{issuer}/oauth/v2/authorize"),
-            token_endpoint: format!("{issuer}/oauth/v2/token"),
-            issuer: issuer.clone(),
-            organization_id: organization.clone(),
-            project_id: audience.clone(),
-            client_ids: serde_json::json!({"ios":ios,"android":android}),
-            providers: providers.into(),
-            browser_client_id: browser.clone(),
-        };
-        let mut clients: HashSet<String> = [ios, android].into();
-        clients.extend(browser);
-        Ok(Self {
-            docs: None,
-            cognito: false,
-            jwks_url: format!("{issuer}/oauth/v2/keys"),
-            userinfo_url: format!("{issuer}/oidc/v1/userinfo"),
-            issuer,
-            clients,
-            audience,
-            organization,
-            public: Some(public),
-        })
+        Self::cognito(&input)
     }
 }
 
 const DEVELOPMENT_POOL: &str = "ap-south-1_ziaXoE5Ax";
-const DEVELOPMENT_HOSTED: &str =
+pub(crate) const DEVELOPMENT_HOSTED: &str =
     "https://roamie-development-737498657979.auth.ap-south-1.amazoncognito.com";
 
 impl Config {
@@ -209,7 +135,7 @@ impl Config {
             google,
             "Google federation must be configured before cutover"
         );
-        // Existing production accounts signed up with Google or Apple; both must reach their links.
+        // Production offers both Google and Apple sign-in, as the store listing promises.
         anyhow::ensure!(
             !production || apple,
             "Sign in with Apple must be configured before production cutover"
@@ -246,8 +172,6 @@ impl Config {
         let public = PublicConfig {
             provider: "cognito".into(),
             issuer: issuer.clone(),
-            organization_id: String::new(),
-            project_id: String::new(),
             authorization_endpoint: format!("{hosted}/oauth2/authorize"),
             token_endpoint: format!("{hosted}/oauth2/token"),
             client_ids: serde_json::json!({"ios":ios,"android":android}),
@@ -258,12 +182,9 @@ impl Config {
         clients.extend(browser);
         Ok(Self {
             docs,
-            cognito: true,
             jwks_url: format!("{issuer}/.well-known/jwks.json"),
             userinfo_url: format!("{hosted}/oauth2/userInfo"),
             issuer,
-            audience: String::new(),
-            organization: String::new(),
             clients,
             public: Some(public),
         })
@@ -319,99 +240,6 @@ pub struct Customer {
     pub name: String,
     #[serde(skip_serializing, default, deserialize_with = "verified_email")]
     pub email_verified: bool,
-    #[serde(
-        rename = "urn:zitadel:iam:user:resourceowner:id",
-        skip_serializing,
-        default
-    )]
-    pub organization: String,
-    /// Cognito's system-managed federated identities; users cannot write it.
-    #[serde(skip_serializing, default)]
-    pub identities: Option<serde_json::Value>,
-    /// Issuer of the stored account when it differs from the verifier (a linked legacy account).
-    #[serde(skip)]
-    pub account_issuer: Option<String>,
-}
-
-impl Customer {
-    /// `(provider, provider account ID)` pairs for Google and Apple federation.
-    pub(crate) fn federated(&self) -> Vec<(&'static str, String)> {
-        let list = match &self.identities {
-            Some(serde_json::Value::String(raw)) => serde_json::from_str(raw).unwrap_or_default(),
-            Some(serde_json::Value::Array(items)) => items.clone(),
-            _ => Vec::new(),
-        };
-        list.iter()
-            .filter_map(|item| {
-                let provider = match item.get("providerName")?.as_str()? {
-                    "Google" => "google",
-                    "SignInWithApple" => "apple",
-                    _ => return None,
-                };
-                let id = item.get("userId")?.as_str()?;
-                (!id.is_empty() && id.len() <= 255).then(|| (provider, id.to_owned()))
-            })
-            .collect()
-    }
-}
-
-/// Maps a Cognito identity onto the existing account behind the same Google or Apple ID.
-/// A Cognito identity that already owns an account is never moved.
-pub(crate) async fn link_legacy_account(
-    pool: &sqlx::PgPool,
-    issuer: &str,
-    mut customer: Customer,
-) -> Result<Customer, AuthError> {
-    let lookup = "SELECT l.subject, a.issuer FROM identity_links l JOIN accounts a USING(subject) WHERE l.issuer=$1 AND l.external_subject=$2";
-    let unavailable = |_| AuthError::Unavailable;
-    let mut linked: Option<(String, String)> = sqlx::query_as(lookup)
-        .bind(issuer)
-        .bind(&customer.sub)
-        .fetch_optional(pool)
-        .await
-        .map_err(unavailable)?;
-    if linked.is_none() {
-        let owns_account: bool =
-            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM accounts WHERE subject=$1)")
-                .bind(&customer.sub)
-                .fetch_one(pool)
-                .await
-                .map_err(unavailable)?;
-        if owns_account {
-            return Ok(customer);
-        }
-        for (provider, id) in customer.federated() {
-            let legacy: Option<String> = sqlx::query_scalar(
-                "SELECT subject FROM legacy_provider_links WHERE provider=$1 AND provider_subject=$2",
-            )
-            .bind(provider)
-            .bind(&id)
-            .fetch_optional(pool)
-            .await
-            .map_err(unavailable)?;
-            if let Some(subject) = legacy {
-                sqlx::query("INSERT INTO identity_links(issuer,external_subject,subject) VALUES($1,$2,$3) ON CONFLICT DO NOTHING")
-                    .bind(issuer)
-                    .bind(&customer.sub)
-                    .bind(subject)
-                    .execute(pool)
-                    .await
-                    .map_err(unavailable)?;
-                linked = sqlx::query_as(lookup)
-                    .bind(issuer)
-                    .bind(&customer.sub)
-                    .fetch_optional(pool)
-                    .await
-                    .map_err(unavailable)?;
-                break;
-            }
-        }
-    }
-    if let Some((subject, account_issuer)) = linked {
-        customer.sub = subject;
-        customer.account_issuer = Some(account_issuer);
-    }
-    Ok(customer)
 }
 
 #[derive(Clone, Deserialize)]
@@ -491,9 +319,6 @@ impl Verifier {
     }
     pub fn issuer(&self) -> &str {
         &self.config.issuer
-    }
-    pub fn is_cognito(&self) -> bool {
-        self.config.cognito
     }
     pub fn new(config: Config) -> anyhow::Result<Self> {
         anyhow::ensure!(
@@ -579,13 +404,9 @@ impl Verifier {
         let key = self.key(&kid).await?;
         let mut validation = Validation::new(Algorithm::RS256);
         validation.set_issuer(&[&self.config.issuer]);
-        if self.config.cognito {
-            validation.validate_aud = false;
-            validation.set_required_spec_claims(&["exp", "iss", "sub"]);
-        } else {
-            validation.set_audience(&[&self.config.audience]);
-            validation.set_required_spec_claims(&["exp", "iss", "aud", "sub"]);
-        }
+        // Cognito access tokens carry `client_id` instead of an audience.
+        validation.validate_aud = false;
+        validation.set_required_spec_claims(&["exp", "iss", "sub"]);
         validation.validate_nbf = true;
         validation.leeway = 15;
         let claims = decode::<Claims>(token, &key, &validation)
@@ -594,7 +415,7 @@ impl Verifier {
         if claims.sub.is_empty()
             || claims.sub.len() > 200
             || !self.config.clients.contains(&claims.client_id)
-            || (self.config.cognito && claims.token_use.as_deref() != Some("access"))
+            || claims.token_use.as_deref() != Some("access")
         {
             return Err(AuthError::Required);
         }
@@ -613,7 +434,6 @@ impl Verifier {
         }
         let customer: Customer = bounded_json(response).await?;
         if customer.sub != claims.sub
-            || (!self.config.cognito && customer.organization != self.config.organization)
             || !customer.email_verified
             || customer.email.len() > 254
             || !customer.email.contains('@')
@@ -657,9 +477,6 @@ pub async fn require_customer(
             email: "developer@roamie.invalid".into(),
             name: "Local traveller".into(),
             email_verified: false,
-            organization: "local-development".into(),
-            identities: None,
-            account_issuer: None,
         });
         return Ok(private_response(next.run(request).await));
     }
@@ -674,12 +491,7 @@ pub async fn require_customer(
         return Err(AuthError::Required);
     }
     let verifier = state.auth.as_ref().ok_or(AuthError::Unavailable)?;
-    let mut customer = verifier.verify(token).await?;
-    if verifier.is_cognito() {
-        if let Some(db) = state.database.as_ref() {
-            customer = link_legacy_account(&db.pool, verifier.issuer(), customer).await?;
-        }
-    }
+    let customer = verifier.verify(token).await?;
     let token = token.to_owned();
     let capability = request
         .uri()
@@ -710,47 +522,6 @@ pub async fn configuration(
         .and_then(|v| v.config.public.clone())
         .ok_or(AuthError::Unavailable)?;
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(config)))
-}
-
-#[cfg(test)]
-mod config_tests {
-    use super::*;
-    #[test]
-    fn browser_client_requires_explicit_development() {
-        for stage in ["production", "dev", "", "development"] {
-            let result = Config::from_lookup(|key| {
-                Some(
-                    match key {
-                        "AUTH_PROVIDER" => return None,
-                        "ZITADEL_ISSUER" => "https://auth.tesserix.app",
-                        "ROAMIE_STAGE" => stage,
-                        "ZITADEL_DOCS_CLIENT_ID" => "999",
-                        _ => "123",
-                    }
-                    .into(),
-                )
-            });
-            if stage == "development" {
-                assert!(result.unwrap().clients.contains("999"));
-            } else {
-                assert!(result.is_err());
-            }
-        }
-    }
-    #[test]
-    fn absent_facebook_does_not_disable_configured_social_providers() {
-        let config = Config::from_lookup(|key| match key {
-            "ZITADEL_ISSUER" => Some("https://auth.tesserix.app".into()),
-            "AUTH_PROVIDER" => None,
-            "ZITADEL_FACEBOOK_IDP_ID" => None,
-            "ZITADEL_DOCS_CLIENT_ID" => None,
-            _ => Some("123".into()),
-        })
-        .expect("valid provider configuration");
-        let public = config.public.expect("public configuration");
-        assert_eq!(public.providers["google"], "123");
-        assert!(public.providers.get("facebook").is_none());
-    }
 }
 
 #[cfg(test)]
@@ -873,6 +644,19 @@ mod cognito_config_tests {
         assert!(Config::from_lookup(|key| match key {
             "SWAGGER_SESSION_KEY" => None,
             _ => docs(key),
+        })
+        .is_err());
+    }
+    #[test]
+    fn cognito_is_the_only_provider() {
+        let absent = Config::from_lookup(|key| match key {
+            "AUTH_PROVIDER" => None,
+            _ => environment(key),
+        });
+        assert!(absent.expect("Cognito by default").public.is_some());
+        assert!(Config::from_lookup(|key| match key {
+            "AUTH_PROVIDER" => Some("zitadel".into()),
+            _ => environment(key),
         })
         .is_err());
     }

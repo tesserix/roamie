@@ -17,7 +17,7 @@ from tesserix_mcp_runtime.adapters.streamable_http import (
     StreamableHTTPTransport,
 )
 
-from roamie_travel_mcp.identity import CognitoContext, ZitadelContext
+from roamie_travel_mcp.identity import CognitoContext
 from roamie_travel_mcp.nearby import NearbyProvider
 from roamie_travel_mcp.server import SafeTelemetry, build_application
 
@@ -43,32 +43,18 @@ class GatewayContext:
 
 async def serve() -> None:
     upstream_key = os.environ["ROAMIE_MCP_KEY"]
-    provider = os.environ.get("ROAMIE_MCP_IDENTITY_PROVIDER", "zitadel")
-    identity = GatewayIdentityConfig(
-        issuer=os.environ["ROAMIE_MCP_ISSUER"],
-        # Cognito access tokens carry no audience; the workload's app client stands in for it.
-        audience=os.environ[
-            "ROAMIE_MCP_MANAGER_CLIENT_ID" if provider == "cognito" else "ROAMIE_MCP_AUDIENCE"
-        ],
-        jwks_url=os.environ["ROAMIE_MCP_JWKS_URL"],
-        jwks_allowed_hosts=tuple(os.environ["ROAMIE_MCP_JWKS_HOSTS"].split(",")),
-        trusted_proxy_cidrs=tuple(os.environ["ROAMIE_MCP_GATEWAY_CIDRS"].split(",")),
+    verifier = CognitoContext(
+        GatewayIdentityConfig(
+            issuer=os.environ["ROAMIE_MCP_ISSUER"],
+            # Cognito access tokens carry no audience; the manager app client stands in for it.
+            audience=os.environ["ROAMIE_MCP_MANAGER_CLIENT_ID"],
+            jwks_url=os.environ["ROAMIE_MCP_JWKS_URL"],
+            jwks_allowed_hosts=tuple(os.environ["ROAMIE_MCP_JWKS_HOSTS"].split(",")),
+            trusted_proxy_cidrs=tuple(os.environ["ROAMIE_MCP_GATEWAY_CIDRS"].split(",")),
+        ),
+        client_id=os.environ["ROAMIE_MCP_MANAGER_CLIENT_ID"],
+        scope=os.environ["ROAMIE_MCP_MANAGER_SCOPE"],
     )
-    verifier: ZitadelContext
-    if provider == "cognito":
-        verifier = CognitoContext(
-            identity,
-            client_id=os.environ["ROAMIE_MCP_MANAGER_CLIENT_ID"],
-            scope=os.environ["ROAMIE_MCP_MANAGER_SCOPE"],
-        )
-    elif provider == "zitadel":
-        verifier = ZitadelContext(
-            identity,
-            manager_subject=os.environ["ROAMIE_MCP_MANAGER_SUBJECT"],
-            organization=os.environ["ROAMIE_MCP_ORGANIZATION"],
-        )
-    else:
-        raise ValueError("ROAMIE_MCP_IDENTITY_PROVIDER must be zitadel or cognito")
     transport = StreamableHTTPTransport(
         config=StreamableHTTPConfig(
             host=os.environ.get("ROAMIE_MCP_LISTEN_HOST", "127.0.0.1"),

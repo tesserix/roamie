@@ -1,6 +1,6 @@
 # Personal trip manager identity
 
-Customer authentication remains owned by the existing Roamie/Zitadel boundary.
+Customer authentication is owned by Roamie's Cognito user pool.
 `PUT /v1/trips/{trip}/profile` saves the authenticated customer's preferences;
 `GET` returns the saved profile and server-generated revision. The PUT body is
 `{"expected_revision": null, "preferences": {"allergies": ["peanuts"]}}` for
@@ -22,11 +22,10 @@ The API and manager require the same `TRIP_MANAGER_IDENTITY_KEY` /
 `["roamie", authenticated subject, trip ID]`. Cross-language golden vectors
 include a non-ASCII trip ID. Never put the key or customer preferences in logs.
 
-The product MCP accepts only the declared manager machine subject, carrying the
-`roamie.manager` role from organization `386377229942128837` in the AgentGateway
-project `387190457387450503`. Generic gateway tokens and spoofed forwarded claims
-are rejected. Its configuration adds `ROAMIE_MCP_MANAGER_SUBJECT` and
-`ROAMIE_MCP_ORGANIZATION`. Existing upstream service-key verification remains.
+The product MCP accepts only a Cognito client-credentials access token from the
+declared manager app client (`sub` and `client_id`) carrying the manager scope.
+Generic gateway tokens, ID tokens and spoofed forwarded claims are rejected. Its
+configuration adds `ROAMIE_MCP_MANAGER_CLIENT_ID` and `ROAMIE_MCP_MANAGER_SCOPE`. Existing upstream service-key verification remains.
 
 ## Migration and rollout
 

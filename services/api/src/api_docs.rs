@@ -31,7 +31,7 @@ fn asset(body: &'static str, mime: &'static str, state: &AppState) -> Response {
         .and_then(|verifier| verifier.public_configuration())
         .and_then(|config| reqwest::Url::parse(&config.token_endpoint).ok())
         .map(|url| url.origin().ascii_serialization())
-        .unwrap_or_else(|| "https://auth.tesserix.app".into());
+        .unwrap_or_else(|| crate::auth::DEVELOPMENT_HOSTED.into());
     let csp = format!("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' {origin}; base-uri 'none'; frame-ancestors 'none'; form-action 'self' {origin}");
     let Ok(csp) = csp.parse() else {
         return axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response();
@@ -342,27 +342,21 @@ fn document(config: Option<&PublicConfig>) -> Value {
     paths["/v1/nearby"]["get"]["parameters"] = json!(object.properties.iter().map(|(name,schema)|json!({"name":name,"in":"query","required":object.required.contains(name),"schema":schema})).collect::<Vec<_>>());
     paths["/v1/fx"]["get"]["parameters"] = json!([{"name":"base","in":"query","required":true,"schema":{"type":"string","pattern":"^[A-Za-z]{3}$"}}]);
     paths["/v1/groups"]["get"]["parameters"] = json!([{"name":"after","in":"query","required":false,"schema":{"type":"string","format":"uuid"}}]);
-    let mut scopes = json!({"openid":"Verify account identity","email":"Verified email","profile":"Account profile"});
-    if let Some(config) = config.filter(|config| config.provider == "zitadel") {
-        scopes[format!("urn:zitadel:iam:org:project:id:{}:aud", config.project_id)] =
-            json!("Roamie API audience");
-        scopes[format!("urn:zitadel:iam:org:id:{}", config.organization_id)] =
-            json!("Tesserix account organization");
-        if let Some(id) = config.providers["google"].as_str() {
-            scopes[format!("urn:zitadel:iam:org:idp:id:{id}")] = json!("Google sign-in or signup");
-        }
-    }
-    let authorization_url = config
-        .map(|c| c.authorization_endpoint.as_str())
-        .unwrap_or("https://auth.tesserix.app/oauth/v2/authorize");
-    let token_url = config
-        .map(|c| c.token_endpoint.as_str())
-        .unwrap_or("https://auth.tesserix.app/oauth/v2/token");
+    let scopes = json!({"openid":"Verify account identity","email":"Verified email","profile":"Account profile"});
+    let hosted = crate::auth::DEVELOPMENT_HOSTED;
+    let authorization_url = config.map_or_else(
+        || format!("{hosted}/oauth2/authorize"),
+        |c| c.authorization_endpoint.clone(),
+    );
+    let token_url = config.map_or_else(
+        || format!("{hosted}/oauth2/token"),
+        |c| c.token_endpoint.clone(),
+    );
     json!({"openapi":"3.1.0","info":{"title":"Roamie API","version":env!("CARGO_PKG_VERSION"),"description":"Sign in with Google using Authorize (authorization code with PKCE). API requests use your verified Roamie account and enforce ownership. AI-dependent flows remain deferred on AWS development. Destructive operations modify development data."},
         "servers":[{"url":"/"}],"security":[{"google":["openid","email","profile"]},{"bearer":[]}],"paths":paths,
         "components":{"schemas":generator.take_definitions(),"securitySchemes":{
             "bearer":{"type":"http","scheme":"bearer","bearerFormat":"JWT"},
-            "google":{"type":"oauth2","description":"Google signup/sign-in through Tesserix; public client using S256 PKCE, no client secret.","flows":{"authorizationCode":{"authorizationUrl":authorization_url,"tokenUrl":token_url,"scopes":scopes}}}}}})
+            "google":{"type":"oauth2","description":"Google sign-in through Roamie's Cognito pool; public client using S256 PKCE, no client secret.","flows":{"authorizationCode":{"authorizationUrl":authorization_url,"tokenUrl":token_url,"scopes":scopes}}}}}})
 }
 
 #[cfg(test)]
@@ -376,8 +370,6 @@ mod cognito_docs_tests {
             issuer: "https://cognito-idp.ap-south-1.amazonaws.com/ap-south-1_ziaXoE5Ax".into(),
             authorization_endpoint: format!("{hosted}/oauth2/authorize"),
             token_endpoint: format!("{hosted}/oauth2/token"),
-            organization_id: String::new(),
-            project_id: String::new(),
             client_ids: json!({"ios":"ios","android":"android"}),
             providers: json!({"google":"Google"}),
             browser_client_id: Some("browser".into()),
