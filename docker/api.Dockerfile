@@ -22,7 +22,7 @@ FROM ${TESSERIX_RUNTIME}
 # Memory videos need ffmpeg and DejaVu Sans; the static ONNX Runtime needs libstdc++.
 USER root
 # Bump to pull new Debian security updates; the build cache otherwise reuses the upgrade layer.
-ARG SECURITY_UPDATES=2026-12-19
+ARG SECURITY_UPDATES=2026-12-21
 RUN echo "security updates ${SECURITY_UPDATES}" && apt-get update \
     && apt-get upgrade -y \
     && apt-get install --no-install-recommends -y ca-certificates tini ffmpeg fonts-dejavu-core libstdc++6 libbrotli1 \
