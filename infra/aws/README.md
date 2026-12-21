@@ -1,6 +1,8 @@
 # AWS development
 
-This stack is development-only. AI is deferred. It references the new foundation
+This stack is development-only. The [AI development plan](../../docs/ai-development.md)
+covers the parked gateway pilot and the Melbourne shutdown workflow.
+Customer AI remains disabled. The stack references the new foundation
 shared VPC/RDS through `/platform/development-next/*`; it never creates or
 replaces a physical RDS instance. The existing Mark8ly environment remains active
 until the parallel environment is verified. All Roamie consumers

@@ -1,0 +1,11 @@
+{
+  "config": { "storage": { "mode": "readOnly" } },
+  "llm": {
+    "models": [{
+      "name": "roamie-fast",
+      "provider": "bedrock",
+      "params": { "awsRegion": "ap-south-1", "model": "apac.amazon.nova-micro-v1:0" },
+      "auth": { "aws": {} }
+    }]
+  }
+}
