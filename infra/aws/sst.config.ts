@@ -294,8 +294,6 @@ export default $config({
         evaluationPeriods: 1, period: 300, statistic: "Sum", treatMissingData: "notBreaching",
       });
     }
-    const { gatewayPilot } = await import("./gateway");
-    const gateway = gatewayPilot(cluster.nodes.cluster.arn, namespace.id, vpcId, privateSubnets);
-    return { ...databaseOutputs, api: router.url, gateway };
+    return { ...databaseOutputs, api: router.url };
   },
 });

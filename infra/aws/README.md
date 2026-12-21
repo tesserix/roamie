@@ -1,7 +1,7 @@
 # AWS development
 
 This stack is development-only. The [AI development plan](../../docs/ai-development.md)
-covers the parked gateway pilot and the Melbourne shutdown workflow.
+describes the shared platform gateway and the Melbourne app shutdown workflow.
 Customer AI remains disabled. The stack references the new foundation
 shared VPC/RDS through `/platform/development-next/*`; it never creates or
 replaces a physical RDS instance. The existing Mark8ly environment remains active
