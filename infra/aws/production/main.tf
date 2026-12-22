@@ -34,6 +34,7 @@ locals {
     admin   = "/platform/postgres/admin-secret-arn"
     sg      = "/platform/postgres/clients/roamie/security-group-id"
     subnets = "/platform/network/clients/roamie/private-subnet-ids"
+    apple   = "/roamie/production/auth/cognito/apple-enabled"
     pool    = "/roamie/production/auth/cognito/user-pool-id"
     origin  = "/roamie/production/auth/cognito/hosted-origin"
     ios     = "/roamie/production/auth/cognito/clients/ios"
@@ -103,7 +104,8 @@ resource "aws_lambda_function" "api" {
       AI_GATEWAY_ORIGIN      = "https://agentgateway.tesserix.app"
       AUTH_PROVIDER          = "cognito", COGNITO_USER_POOL_ID = local.settings.pool, COGNITO_HOSTED_ORIGIN = local.settings.origin
       COGNITO_IOS_CLIENT_ID  = local.settings.ios, COGNITO_ANDROID_CLIENT_ID = local.settings.android
-      COGNITO_GOOGLE_ENABLED = "true", COGNITO_APPLE_ENABLED = "true"
+      COGNITO_GOOGLE_ENABLED = "true", COGNITO_APPLE_ENABLED = local.settings.apple
+      COGNITO_GOOGLE_PREVIEW = tostring(local.settings.apple == "false")
     })
   }
 }

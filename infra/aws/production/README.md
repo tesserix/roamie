@@ -45,7 +45,11 @@ settings can be present in the identity state.
    Run roamie-production-init-db once to establish the isolated database and
    passwords, then roamie-production-migrate. Only initialization has access to
    the shared admin secret. Do not rotate credentials or reset a database on error.
-6. At acceptance_endpoint require 200 for /healthz, /readyz and /v1/auth/config.
+6. At acceptance_endpoint require 404 on /healthz and /readyz, and 401
+   on /v1/auth/config without a token. Check readiness by authenticated
+   Lambda invocation. Preview uses ../identity/google-preview.tfvars.example
+   and the public Google login parameters bundled in apps/mobile/eas.json.
+   Never ship a store build until the full Apple and Google contract is active.
    Check the issuer and Google and Apple metadata against the production pool.
    Verify /v1/auth/me rejects missing and development tokens, /internal paths
    are unrouted and both native login flows return a production access token.

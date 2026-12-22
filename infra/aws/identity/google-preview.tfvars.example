@@ -1,0 +1,8 @@
+environment        = "production"
+account_id         = "838547582458"
+region             = "ap-south-1"
+api_origin         = "https://roamie-api.tesserix.app"
+google_enabled     = true
+google_preview     = true
+apple_enabled      = false
+refresh_token_days = 30

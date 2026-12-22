@@ -9,7 +9,7 @@ locals {
     { ios = "roamie:/auth/callback", android = "roamie:/auth/callback" },
   )
   identity_providers = concat(
-    ["COGNITO"],
+    local.development ? ["COGNITO"] : [],
     var.google_enabled ? ["Google"] : [],
     var.apple_enabled ? ["SignInWithApple"] : [],
   )
@@ -21,7 +21,8 @@ resource "aws_cognito_user_pool" "users" {
   username_attributes      = ["email"]
   auto_verified_attributes = ["email"]
   deletion_protection      = "ACTIVE"
-  mfa_configuration        = "OPTIONAL"
+  admin_create_user_config { allow_admin_create_user_only = !local.development }
+  mfa_configuration = "OPTIONAL"
   username_configuration { case_sensitive = false }
   software_token_mfa_configuration { enabled = true }
   user_attribute_update_settings { attributes_require_verification_before_update = ["email"] }
@@ -118,7 +119,7 @@ resource "aws_cognito_user_pool_client" "clients" {
   callback_urls                        = each.key == "browser" ? [each.value, "${local.origin}/docs/login/callback"] : [each.value]
   logout_urls                          = each.key == "browser" ? ["${local.origin}/"] : [each.value]
   supported_identity_providers         = local.identity_providers
-  explicit_auth_flows                  = ["ALLOW_USER_SRP_AUTH", "ALLOW_REFRESH_TOKEN_AUTH"]
+  explicit_auth_flows                  = local.development ? ["ALLOW_USER_SRP_AUTH", "ALLOW_REFRESH_TOKEN_AUTH"] : ["ALLOW_REFRESH_TOKEN_AUTH"]
   prevent_user_existence_errors        = "ENABLED"
   enable_token_revocation              = true
   access_token_validity                = 15

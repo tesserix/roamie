@@ -23,7 +23,11 @@
       "node": "22.19.0",
       "env": {
         "EXPO_PUBLIC_API_URL": "https://roamie-api.tesserix.app",
-        "EXPO_PUBLIC_AUTH_ENABLED": "true"
+        "EXPO_PUBLIC_AUTH_ENABLED": "true",
+        "EXPO_PUBLIC_COGNITO_ISSUER": "https://cognito-idp.ap-south-1.amazonaws.com/ap-south-1_dJEG6mHhr",
+        "EXPO_PUBLIC_COGNITO_IOS_CLIENT_ID": "4ribd2gbhqbe6sibqb4cn8ov1j",
+        "EXPO_PUBLIC_COGNITO_ANDROID_CLIENT_ID": "1bmfveksmq75th8l0h93dcn5uv",
+        "EXPO_PUBLIC_GOOGLE_PREVIEW": "true"
       },
       "android": {
         "buildType": "apk"
@@ -41,7 +45,10 @@
       "node": "22.19.0",
       "env": {
         "EXPO_PUBLIC_API_URL": "https://roamie-api.tesserix.app",
-        "EXPO_PUBLIC_AUTH_ENABLED": "true"
+        "EXPO_PUBLIC_AUTH_ENABLED": "true",
+        "EXPO_PUBLIC_COGNITO_ISSUER": "https://cognito-idp.ap-south-1.amazonaws.com/ap-south-1_dJEG6mHhr",
+        "EXPO_PUBLIC_COGNITO_IOS_CLIENT_ID": "4ribd2gbhqbe6sibqb4cn8ov1j",
+        "EXPO_PUBLIC_COGNITO_ANDROID_CLIENT_ID": "1bmfveksmq75th8l0h93dcn5uv"
       },
       "autoIncrement": true,
       "android": {

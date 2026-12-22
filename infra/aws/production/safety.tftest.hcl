@@ -9,6 +9,10 @@ run "reject_other_images" {
   expect_failures = [var.image]
 }
 run "private_runtime" {
+  assert {
+    condition     = aws_apigatewayv2_route.api.route_key == "ANY /v1/{proxy+}" && contains(aws_apigatewayv2_route.api.authorization_scopes, "openid")
+    error_message = "No anonymous health or configuration routes."
+  }
   command = plan
   variables { image = "838547582458.dkr.ecr.ap-south-1.amazonaws.com/roamie-production-api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
   assert {

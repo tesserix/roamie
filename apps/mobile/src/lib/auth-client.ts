@@ -1,4 +1,4 @@
-import { trustedProductionLogin } from './production-auth';
+import { productionLogin } from './production-auth';
 import * as AuthSession from 'expo-auth-session';
 import * as SecureStore from 'expo-secure-store';
 
@@ -109,12 +109,11 @@ export function authEndpoints(config: AuthConfig) {
 export const AUTH_SCOPES = ['openid', 'email', 'profile'];
 
 export async function loadAuthConfig(): Promise<AuthConfig> {
+  if (API_BASE === 'https://roamie-api.tesserix.app') return productionLogin();
   const response = await authFetch('/v1/auth/config');
   if (!response.ok) throw new Error('Sign-in is temporarily unavailable. Please try again.');
   const config = await response.json() as AuthConfig;
-  const trusted = API_BASE === 'https://roamie-api.tesserix.app'
-    ? trustedProductionLogin(config, process.env.EXPO_PUBLIC_COGNITO_ISSUER)
-    : config.provider === 'cognito'
+  const trusted = config.provider === 'cognito'
     && config.issuer === COGNITO.issuer
     && config.authorizationEndpoint === `${COGNITO.hostedOrigin}/oauth2/authorize` && config.tokenEndpoint === `${COGNITO.hostedOrigin}/oauth2/token`
     && config.providers?.google === COGNITO_IDENTITY_PROVIDERS.google

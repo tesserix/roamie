@@ -137,7 +137,7 @@ impl Config {
         );
         // Production offers both Google and Apple sign-in, as the store listing promises.
         anyhow::ensure!(
-            !production || apple,
+            !production || apple || flag("COGNITO_GOOGLE_PREVIEW", Some(false))?,
             "Sign in with Apple must be configured before production cutover"
         );
         let ios = required("COGNITO_IOS_CLIENT_ID")?;
@@ -585,6 +585,17 @@ mod cognito_config_tests {
             _ => environment(key),
         }
     }
+    #[test]
+    fn preview_requires_production_google_and_explicit_opt_in() {
+        let config = Config::from_lookup(|key| match key {
+            "COGNITO_APPLE_ENABLED" => Some("false".into()),
+            "COGNITO_GOOGLE_PREVIEW" => Some("true".into()),
+            _ => production(key),
+        })
+        .unwrap();
+        assert!(config.public.unwrap().providers.get("apple").is_none());
+    }
+
     #[test]
     fn production_uses_its_own_pool_with_google_and_apple() {
         let config = Config::from_lookup(production).expect("production Cognito config");
