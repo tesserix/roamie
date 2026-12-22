@@ -1,0 +1,67 @@
+# Roamie production in Mumbai
+
+This root is independent of development SST. Production is 838547582458 in
+ap-south-1. The gateway and its machine identity remain in Platform 916521377677.
+Use an approved production deployment session and an encrypted, access-controlled
+S3 backend. Check the caller account before every operation. Keep state, plans,
+provider keys and user tokens out of source control and CI logs. Cognito provider
+settings can be present in the identity state.
+
+## Delivery order
+
+1. Plan and apply aws-foundation/shared/prod with its state owner. Check for
+   two private Roamie /26 subnets, existing private routes with outbound HTTPS,
+   and a Roamie client group allowed to reach the existing prod-postgres on
+   5432. Stop on any RDS replacement or change to Mark8ly access. Verify the
+   six-connection allowance and recent backups before initialization.
+2. Configure Google and Apple with the return address
+   https://roamie-production-838547582458.auth.ap-south-1.amazoncognito.com/oauth2/idpresponse
+   and native callback `roamie:/auth/callback`. Load the production
+   /roamie/production/auth/google/{client-id,client-secret} and
+   /roamie/production/auth/apple/{services-id,team-id,key-id,private-key}
+   parameters using the approved secret channel. Use SecureString for secrets.
+   Initialize ../identity with its own production backend and production.tfvars
+   copied from the example. Review and apply the saved plan. Confirm the WAF
+   association and both native clients.
+3. In this directory initialize with `terraform init -backend-config=production.s3.tfbackend`
+   using the example and the actual state bucket and key. Only on first deployment,
+   use `terraform plan -target=aws_ecr_repository.api -out=repository.tfplan`
+   and apply the reviewed plan. Build linux/amd64 from docker/api.Dockerfile
+   and then docker/aws.Dockerfile with ROAMIE_API_IMAGE set to the first image,
+   target runtime. Use a single-platform manifest without attestations in
+   the Lambda image. Smoke-test, scan, push with a unique tag and set TF_VAR_image
+   to the immutable repository URI with its sha256 digest.
+4. Review `terraform plan -out=api.tfplan` and apply that saved plan with
+   validated_certificate_arn unset. Keep customer traffic off this endpoint.
+   Lambda is limited to two concurrent requests with two connections per pool.
+   Database roles enforce four runtime and two migration connections. Monitor
+   throttling, cold starts and database errors. HTTP requests have a 29 second
+   function timeout. Access logs retain request IDs, route templates, status
+   and duration for seven days.
+5. Run only the approved database jobs in sequence. Use the exact task revision
+   from the reviewed apply, cluster roamie-production-jobs, launch type FARGATE
+   and network configuration from `terraform output -json job_network`. Check
+   for placement failures and a zero container exit code after each task.
+   Run roamie-production-init-db once to establish the isolated database and
+   passwords, then roamie-production-migrate. Only initialization has access to
+   the shared admin secret. Do not rotate credentials or reset a database on error.
+6. At acceptance_endpoint require 200 for /healthz, /readyz and /v1/auth/config.
+   Check the issuer and Google and Apple metadata against the production pool.
+   Verify /v1/auth/me rejects missing and development tokens, /internal paths
+   are unrouted and both native login flows return a production access token.
+   With a dedicated test account check /v1/auth/me, refresh, revocation and
+   POST /v1/translate/text with synthetic input. Confirm the Platform audit
+   actor is roamie-api-production and no prompt or bearer material was logged.
+7. After acceptance supply the validated regional certificate ARN, review the
+   domain mapping plan and switch DNS to domain_target. The generated endpoint
+   is disabled in this phase. Set EXPO_PUBLIC_COGNITO_ISSUER for preview and
+   production builds from /roamie/production/auth/cognito/issuer. Retest the
+   custom domain and device login before releasing anything.
+
+## Scope
+
+Only structured text requests use the new Platform client. Voice, photos,
+agent decisions, travel MCP and the private trip manager require separate
+services. Background workers remain disabled. Do not release these journeys
+until their authenticated end-to-end checks pass. If acceptance fails, hold
+DNS and retain state and sanitized request IDs for investigation.

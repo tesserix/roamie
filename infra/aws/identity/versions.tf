@@ -15,6 +15,13 @@ provider "aws" {
 
 data "aws_caller_identity" "current" {
   lifecycle {
+    precondition {
+      condition = var.environment != "production" || (
+        var.account_id == "838547582458" && var.region == "ap-south-1" &&
+        var.api_origin == "https://roamie-api.tesserix.app" && var.google_enabled && var.apple_enabled
+      )
+      error_message = "Use the production Mumbai account and API with Google and Apple enabled."
+    }
     postcondition {
       condition     = self.account_id == var.account_id
       error_message = "Roamie identity must be applied only in the account named for this environment."

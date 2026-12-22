@@ -1,4 +1,75 @@
-use std::{future::Future, time::Duration};
+use std::{
+    future::Future,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+use tokio::sync::Mutex;
+
+const PLATFORM: &str = "https://agentgateway.tesserix.app";
+const TOKEN_URL: &str =
+    "https://tesserix-platform-agents.auth.ap-south-1.amazoncognito.com/oauth2/token";
+
+struct Machine {
+    endpoint: String,
+    client: String,
+    secret: String,
+    token: Mutex<Option<(Instant, String)>>,
+}
+
+#[derive(serde::Deserialize)]
+struct Grant {
+    access_token: String,
+    expires_in: u64,
+    token_type: String,
+}
+
+impl Machine {
+    fn new(endpoint: String, client: String, secret: String) -> Self {
+        Self {
+            endpoint,
+            client,
+            secret,
+            token: Mutex::new(None),
+        }
+    }
+
+    async fn access(&self, http: &reqwest::Client) -> Result<String> {
+        let mut cached = self.token.lock().await;
+        let now = Instant::now();
+        if let Some((expires, token)) = cached.as_ref() {
+            if now < *expires {
+                return Ok(token.clone());
+            }
+        }
+        let unavailable = || Error::Unavailable("AI gateway authentication");
+        let grant = http
+            .post(&self.endpoint)
+            .timeout(Duration::from_secs(5))
+            .basic_auth(&self.client, Some(&self.secret))
+            .form(&[
+                ("grant_type", "client_credentials"),
+                ("scope", "agentgateway/invoke"),
+            ])
+            .send()
+            .await
+            .map_err(|_| unavailable())?;
+        if !grant.status().is_success() {
+            return Err(unavailable());
+        }
+        let grant: Grant = grant.json().await.map_err(|_| unavailable())?;
+        if !grant.token_type.eq_ignore_ascii_case("bearer")
+            || grant.access_token.is_empty()
+            || grant.expires_in <= 60
+        {
+            return Err(unavailable());
+        }
+        *cached = Some((
+            now + Duration::from_secs(grant.expires_in.min(1800) - 60),
+            grant.access_token.clone(),
+        ));
+        Ok(grant.access_token)
+    }
+}
 
 use crate::error::{Error, Result};
 
@@ -19,11 +90,39 @@ pub async fn scope<T>(token: String, capability: String, future: impl Future<Out
 pub struct Gateway {
     http: reqwest::Client,
     origin: String,
+    machine: Option<Arc<Machine>>,
 }
 
 impl Gateway {
     pub fn from_env() -> anyhow::Result<Option<Self>> {
-        Self::from_origin(std::env::var("AI_GATEWAY_ORIGIN").ok().as_deref())
+        let origin = std::env::var("AI_GATEWAY_ORIGIN").ok();
+        if origin.as_deref() != Some(PLATFORM) {
+            return Self::from_origin(origin.as_deref());
+        }
+        anyhow::ensure!(
+            std::env::var("ROAMIE_STAGE").as_deref() == Ok("production")
+                && std::env::var("AUTH_ENABLED").as_deref() == Ok("true"),
+            "Platform requires authenticated production"
+        );
+        let client = std::env::var("ROAMIE_GATEWAY_CLIENT_ID")?;
+        let secret = std::env::var("ROAMIE_GATEWAY_CLIENT_SECRET")?;
+        anyhow::ensure!(
+            !client.is_empty() && secret.len() >= 16,
+            "Missing gateway machine identity"
+        );
+        Ok(Some(Self {
+            origin: PLATFORM.into(),
+            machine: Some(Arc::new(Machine::new(TOKEN_URL.into(), client, secret))),
+            http: reqwest::Client::builder()
+                .no_proxy()
+                .https_only(true)
+                .redirect(reqwest::redirect::Policy::none())
+                .build()?,
+        }))
+    }
+
+    pub fn is_platform(&self) -> bool {
+        self.machine.is_some()
     }
 
     fn from_origin(origin: Option<&str>) -> anyhow::Result<Option<Self>> {
@@ -40,6 +139,7 @@ impl Gateway {
                 .redirect(reqwest::redirect::Policy::none())
                 .build()?,
             origin: origin.to_owned(),
+            machine: None,
         }))
     }
 
@@ -49,6 +149,26 @@ impl Gateway {
         body: Vec<u8>,
         deadline: Duration,
     ) -> Result<reqwest::Response> {
+        if let Some(machine) = &self.machine {
+            if path != "/v1/chat/completions"
+                || IDENTITY
+                    .try_with(|identity| identity.token.is_empty())
+                    .unwrap_or(true)
+            {
+                return Err(Error::Unavailable("AI gateway identity or capability"));
+            }
+            let token = machine.access(&self.http).await?;
+            return self
+                .http
+                .post(format!("{}{path}", self.origin))
+                .bearer_auth(token)
+                .header(reqwest::header::CONTENT_TYPE, "application/json")
+                .timeout(deadline)
+                .body(body)
+                .send()
+                .await
+                .map_err(|_| Error::Unavailable("AI gateway"));
+        }
         let (token, capability) = IDENTITY
             .try_with(|identity| (identity.token.clone(), identity.capability.clone()))
             .map_err(|_| Error::Unavailable("AI gateway identity"))?;
@@ -74,6 +194,7 @@ impl Gateway {
                 .build()
                 .unwrap(),
             origin,
+            machine: None,
         }
     }
 }
@@ -116,6 +237,7 @@ mod tests {
         let client = Gateway {
             http: reqwest::Client::new(),
             origin,
+            machine: None,
         };
         assert!(client
             .post("/v1/decisions", b"{}".to_vec(), Duration::from_secs(1))
@@ -141,5 +263,86 @@ mod tests {
             .is_err());
         server.abort();
         let _ = server.await;
+    }
+}
+
+#[cfg(test)]
+mod platform_tests {
+    use super::*;
+    use axum::{http::HeaderMap, routing::post, Json, Router};
+    use serde_json::{json, Value};
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+
+    #[tokio::test]
+    async fn platform_chat_uses_cached_machine_auth_and_text_only() {
+        let requests = Arc::new(AtomicUsize::new(0));
+        let count = requests.clone();
+        let app=Router::new()
+          .route("/oauth2/token",post(move |headers:HeaderMap,body:String|async move{
+            assert!(headers["authorization"].to_str().unwrap().starts_with("Basic "));
+            assert!(body.contains("grant_type=client_credentials") && body.contains("scope=agentgateway%2Finvoke"));
+            count.fetch_add(1,Ordering::SeqCst);
+            Json(json!({"access_token":"fixture-machine","token_type":"Bearer","expires_in":1800}))
+          }))
+          .route("/v1/chat/completions",post(|headers:HeaderMap,Json(body):Json<Value>|async move{
+            assert_eq!(headers["authorization"],"Bearer fixture-machine");
+            assert_eq!(body["model"],"vertex-chat");
+            assert_eq!(body["messages"][1]["content"],"hello");
+            assert_eq!(body["response_format"]["json_schema"]["schema"]["type"],"object");
+            assert_eq!(body["max_tokens"],2048);
+            assert!(body.get("thinking_config").is_none());
+            Json(json!({"choices":[{"message":{"content":"{\"answer\":\"OK\"}"}}]}))
+          }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let mut gateway = Gateway::for_test(origin.clone());
+        gateway.machine = Some(Arc::new(Machine::new(
+            format!("{origin}/oauth2/token"),
+            "fixture".into(),
+            "fixture-secret".into(),
+        )));
+        assert!(gateway
+            .post("/v1/chat/completions", vec![], Duration::from_secs(1))
+            .await
+            .is_err());
+        let model = crate::gemini::Gemini::with_gateway(gateway.clone());
+        for customer in ["customer-a", "customer-b"] {
+            let result: Value = scope(
+                customer.into(),
+                "translate".into(),
+                model.json(
+                    "test",
+                    vec![json!({"text":"hello"})],
+                    json!({"type":"OBJECT"}),
+                ),
+            )
+            .await
+            .unwrap();
+            assert_eq!(result["answer"], "OK");
+        }
+        assert_eq!(requests.load(Ordering::SeqCst), 1);
+        assert!(scope(
+            "customer".into(),
+            "talk".into(),
+            model.json::<Value>(
+                "test",
+                vec![json!({"inlineData":{}})],
+                json!({"type":"OBJECT"})
+            )
+        )
+        .await
+        .is_err());
+        assert!(scope(
+            "customer".into(),
+            "decisions".into(),
+            gateway.post("/v1/decisions", vec![], Duration::from_secs(1))
+        )
+        .await
+        .is_err());
+        server.abort();
     }
 }

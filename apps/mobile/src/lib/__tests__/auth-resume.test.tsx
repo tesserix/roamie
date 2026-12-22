@@ -1,3 +1,4 @@
+import '../../../test/development-auth';
 import { afterEach, beforeEach, expect, jest, test } from '@jest/globals';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import * as AuthSession from 'expo-auth-session';

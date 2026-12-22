@@ -15,13 +15,6 @@ locals {
   )
 }
 
-check "production_federation" {
-  assert {
-    condition     = local.development || (var.google_enabled && var.apple_enabled)
-    error_message = "Production must federate both Google and Apple so existing accounts can link."
-  }
-}
-
 resource "aws_cognito_user_pool" "users" {
   name                     = "roamie-${var.environment}-users"
   user_pool_tier           = "LITE"
@@ -169,3 +162,15 @@ output "user_pool_id" { value = aws_cognito_user_pool.users.id }
 output "google_redirect_uri" { value = "${local.login_origin}/oauth2/idpresponse" }
 output "apple_return_url" { value = "${local.login_origin}/oauth2/idpresponse" }
 output "clients" { value = { for name, client in aws_cognito_user_pool_client.clients : name => client.id } }
+
+data "aws_ssm_parameter" "production_waf" {
+  count           = local.development ? 0 : 1
+  name            = "/platform/waf/cognito-web-acl-arn"
+  with_decryption = false
+}
+
+resource "aws_wafv2_web_acl_association" "mobile" {
+  count        = local.development ? 0 : 1
+  resource_arn = aws_cognito_user_pool.users.arn
+  web_acl_arn  = data.aws_ssm_parameter.production_waf[0].value
+}

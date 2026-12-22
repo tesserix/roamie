@@ -94,3 +94,21 @@ def test_existing_unowned_roles_are_never_adopted_or_modified(database):
         "SELECT shobj_description(oid, 'pg_authid') FROM pg_roles WHERE rolname=%s",
         (names.runtime,),
     ).fetchone() == (None,)
+
+
+def test_production_caps_runtime_and_migration_connections(database):
+    admin, connect, names = database
+    initialize_database(
+        admin,
+        connect,
+        names,
+        "synthetic-owner-only",
+        "synthetic-runtime-only",
+        stage="production",
+    )
+    for role, limit in [(names.runtime, 4), (names.owner, 2)]:
+        row = admin.execute(
+            "SELECT rolconnlimit, shobj_description(oid, 'pg_authid') FROM pg_roles WHERE rolname=%s",
+            (role,),
+        ).fetchone()
+        assert row == (limit, "roamie/production")

@@ -1,3 +1,4 @@
+import '../../../test/development-auth';
 import { beforeEach, expect, jest, test } from '@jest/globals';
 import * as SecureStore from 'expo-secure-store';
 import * as AuthSession from 'expo-auth-session';

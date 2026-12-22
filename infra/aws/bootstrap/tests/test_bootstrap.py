@@ -13,6 +13,9 @@ class Boundary:
         self.kind = kind
         self.reads: list[str] = []
 
+    def gateway_secret(self) -> str:
+        raise AssertionError("unexpected gateway read")
+
     def account_id(self) -> str:
         return self.account
 
@@ -140,3 +143,58 @@ def test_other_shared_secret_access_is_refused(key: str, arn: str) -> None:
     with pytest.raises(ValueError):
         resolve_environment(env, boundary)
     assert boundary.reads == []
+
+
+def test_production_parameters_require_production_account_and_namespace():
+    env = {
+        **config(),
+        "ROAMIE_STAGE": "production",
+        "PGHOST": "prod-postgres.cp20a0gocbpb.ap-south-1.rds.amazonaws.com",
+        "PGDATABASE": "roamie_production",
+        "PGUSER": "roamie_app",
+        "SSM_PARAMETERS": json.dumps(
+            {"PGPASSWORD": "/roamie/production/db/runtime-password"}
+        ),
+    }
+    prod = Boundary("838547582458")
+    assert resolve_environment(env, prod)["PGPASSWORD"] == "synthetic-not-a-real-secret"
+    for changes in (
+        {"PGHOST": "localhost"},
+        {"PGDATABASE": "mark8ly"},
+        {"PGUSER": "postgres"},
+        {"SSM_PARAMETERS": config()["SSM_PARAMETERS"]},
+        {
+            "SSM_PARAMETERS": json.dumps(
+                {"PGPASSWORD": "/roamie/production/db/migration-password"}
+            )
+        },
+    ):
+        with pytest.raises(ValueError):
+            resolve_environment({**env, **changes}, prod)
+    assert len(prod.reads) == 1
+    with pytest.raises(ValueError):
+        resolve_environment(env, Boundary())
+
+
+def test_platform_credentials_only_for_production_runtime() -> None:
+    class Platform(Boundary):
+        def gateway_secret(self) -> str:
+            self.reads.append("gateway")
+            return '{"client_id":"synthetic","client_secret":"fixture"}'
+
+    boundary = Platform("838547582458")
+    env = dict(
+        ROAMIE_STAGE="production",
+        AWS_REGION="ap-south-1",
+        PGHOST="prod-postgres.cp20a0gocbpb.ap-south-1.rds.amazonaws.com",
+        PGDATABASE="roamie_production",
+        PGUSER="roamie_migration",
+        AI_ENABLED="true",
+    )
+    resolve_environment(env, boundary)
+    assert not boundary.reads
+    env["PGUSER"] = "roamie_app"
+    resolved = resolve_environment(env, boundary)
+    assert resolved["ROAMIE_GATEWAY_CLIENT_ID"] == "synthetic"
+    assert resolved["ROAMIE_GATEWAY_CLIENT_SECRET"] == "fixture"
+    assert boundary.reads == ["gateway"]

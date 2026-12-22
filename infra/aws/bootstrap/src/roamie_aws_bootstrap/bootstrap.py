@@ -7,6 +7,8 @@ from typing import Protocol
 
 
 class Boundary(Protocol):
+    def gateway_secret(self) -> str: ...
+
     def account_id(self) -> str: ...
 
     def parameter(self, name: str) -> tuple[str, str]: ...
@@ -14,6 +16,8 @@ class Boundary(Protocol):
     def secret(self, arn: str) -> str: ...
 
 
+PRODUCTION_HOST = "prod-postgres.cp20a0gocbpb.ap-south-1.rds.amazonaws.com"
+ACCOUNTS = {"production": "838547582458", "development": "737498657979"}
 SECRET_ENV = frozenset(
     {
         "PGPASSWORD",
@@ -28,13 +32,17 @@ SECRET_ENV = frozenset(
 
 
 def resolve_environment(env: Mapping[str, str], boundary: Boundary) -> dict[str, str]:
-    if (
-        env.get("ROAMIE_STAGE") != "development"
-        or env.get("AWS_REGION") != "ap-south-1"
+    stage = env.get("ROAMIE_STAGE", "")
+    if stage not in ACCOUNTS or env.get("AWS_REGION") != "ap-south-1":
+        raise ValueError("a supported stage in Mumbai is required")
+    if boundary.account_id() != ACCOUNTS[stage]:
+        raise ValueError("stage and account must match")
+    if stage == "production" and (
+        env.get("PGHOST") != PRODUCTION_HOST
+        or env.get("PGDATABASE") != "roamie_production"
+        or env.get("PGUSER") not in {"roamie_app", "roamie_migration"}
     ):
-        raise ValueError("development in ap-south-1 is required")
-    if boundary.account_id() != "737498657979":
-        raise ValueError("development account is required")
+        raise ValueError("production requires the isolated Roamie database and role")
     raw: object = json.loads(env.get("SSM_PARAMETERS", "{}"))
     if not isinstance(raw, dict):
         raise ValueError("parameter map must be an object")
@@ -42,6 +50,19 @@ def resolve_environment(env: Mapping[str, str], boundary: Boundary) -> dict[str,
     for key, name in raw.items():
         if key not in SECRET_ENV or not isinstance(name, str):
             raise ValueError("unsupported secret environment name")
+        if stage == "production":
+            expected = {
+                "PGPASSWORD": "db/migration-password"
+                if env["PGUSER"] == "roamie_migration"
+                else "db/runtime-password",
+                "PLACES_API_KEY": "places/api-key",
+                "RESEND_API_KEY": "resend/api-key",
+                "EMAIL_RECIPIENT_ALLOWLIST": "mail/recipient-allowlist",
+            }
+            if key not in expected or name != "/roamie/production/" + expected[key]:
+                raise ValueError("unexpected production parameter")
+            parameters[key] = name
+            continue
         shared_resend = key == "RESEND_API_KEY" and re.fullmatch(
             r"arn:aws:secretsmanager:ap-south-1:737498657979:secret:/shared/development/resend/api-key-[A-Za-z0-9]{6}",
             name,
@@ -61,6 +82,19 @@ def resolve_environment(env: Mapping[str, str], boundary: Boundary) -> dict[str,
         if kind != "SecureString" or not value:
             raise ValueError("a nonempty SecureString parameter is required")
         resolved[key] = value
+    if (
+        stage == "production"
+        and env["PGUSER"] == "roamie_app"
+        and env.get("AI_ENABLED") == "true"
+    ):
+        credential = json.loads(boundary.gateway_secret())
+        for field in ("client_id", "client_secret"):
+            field_value = (
+                credential.get(field) if isinstance(credential, dict) else None
+            )
+            if not isinstance(field_value, str) or not field_value.strip():
+                raise ValueError("invalid Platform machine credential")
+            resolved["ROAMIE_GATEWAY_" + field.upper()] = field_value
     return resolved
 
 
@@ -76,6 +110,28 @@ class AwsBoundary:
         self.ssm = boto3.client("ssm", region_name="ap-south-1", config=config)
         self.secrets = boto3.client(
             "secretsmanager", region_name="ap-south-1", config=config
+        )
+
+    def gateway_secret(self) -> str:
+        import boto3
+
+        session = self.sts.assume_role(
+            RoleArn="arn:aws:iam::916521377677:role/roamie-production-gateway-reader",
+            RoleSessionName="roamie-api",
+            DurationSeconds=900,
+        )["Credentials"]
+        reader = boto3.client(
+            "secretsmanager",
+            region_name="ap-south-1",
+            config=self.secrets.meta.config,
+            aws_access_key_id=session["AccessKeyId"],
+            aws_secret_access_key=session["SecretAccessKey"],
+            aws_session_token=session["SessionToken"],
+        )
+        return str(
+            reader.get_secret_value(
+                SecretId="platform/agents/production/roamie-api-production"
+            )["SecretString"]
         )
 
     def account_id(self) -> str:
