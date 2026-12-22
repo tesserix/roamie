@@ -2,7 +2,7 @@ locals {
   permissions = {
     api = [
       { Action = ["sts:AssumeRole"], Resource = ["arn:aws:iam::916521377677:role/roamie-production-gateway-reader"] },
-      { Action = ["ssm:GetParameter"], Resource = ["${local.param}/runtime-password"] },
+      { Action = ["ssm:GetParameter"], Resource = ["${local.param}/runtime-password", "arn:aws:ssm:ap-south-1:838547582458:parameter/roamie/production/places/api-key"] },
       { Action = ["ec2:CreateNetworkInterface", "ec2:DescribeNetworkInterfaces", "ec2:DescribeSubnets", "ec2:DeleteNetworkInterface", "ec2:AssignPrivateIpAddresses", "ec2:UnassignPrivateIpAddresses"], Resource = ["*"] },
       { Action = ["logs:CreateLogStream", "logs:PutLogEvents"], Resource = ["${aws_cloudwatch_log_group.logs["api"].arn}:*"] }
     ]

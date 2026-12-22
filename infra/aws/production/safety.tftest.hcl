@@ -10,6 +10,10 @@ run "reject_other_images" {
 }
 run "private_runtime" {
   assert {
+    condition     = try(jsondecode(aws_lambda_function.api.environment[0].variables["SSM_PARAMETERS"]).PLACES_API_KEY, "") == "/roamie/production/places/api-key" && !contains(keys(aws_lambda_function.api.environment[0].variables), "PLACES_API_KEY") && contains(flatten([for grant in local.permissions.api : grant.Resource]), "arn:aws:ssm:ap-south-1:838547582458:parameter/roamie/production/places/api-key")
+    error_message = "Only the production API should read its Places key at runtime."
+  }
+  assert {
     condition     = aws_apigatewayv2_route.api.route_key == "ANY /v1/{proxy+}" && contains(aws_apigatewayv2_route.api.authorization_scopes, "openid")
     error_message = "No anonymous health or configuration routes."
   }
