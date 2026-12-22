@@ -29,7 +29,8 @@ jobs:
 
   submit:
     needs: verify
-    runs-on: ubuntu-24.04
+    if: github.ref == 'refs/heads/main' && github.repository == 'tesserix/roamie'
+    runs-on: macos-26
     timeout-minutes: 120
     environment: testflight
     defaults:
@@ -53,9 +54,17 @@ jobs:
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
         run: |
+          set -euo pipefail
           test -n "$EXPO_TOKEN"
-          build_result="$RUNNER_TEMP/roamie-ios-build.json"
-          npx --yes eas-cli@22.2.0 build --platform ios --profile testflight --non-interactive --wait --json > "$build_result"
-          build_id=$(node ../../scripts/ci/testflight.mjs build-id "$build_result")
-          printf 'EAS build: https://expo.dev/accounts/tesserix-org/projects/roamie/builds/%s\n' "$build_id" >> "$GITHUB_STEP_SUMMARY"
-          npx --yes eas-cli@22.2.0 submit --platform ios --profile production --id "$build_id" --non-interactive --wait
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          ipa="$RUNNER_TEMP/roamie-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.ipa"
+          trap 'rm -f "$ipa"' EXIT
+          npx --yes eas-cli@28.5.0 build --platform ios --profile testflight --local --non-interactive --output "$ipa"
+          test -s "$ipa"
+          unzip -p "$ipa" 'Payload/Roamie.app/Info.plist' > "$RUNNER_TEMP/app.plist"
+          test "$(plutil -extract CFBundleIdentifier raw "$RUNNER_TEMP/app.plist")" = app.tesserix.roamie
+          version=$(plutil -extract CFBundleShortVersionString raw "$RUNNER_TEMP/app.plist")
+          build=$(plutil -extract CFBundleVersion raw "$RUNNER_TEMP/app.plist")
+          printf 'TestFlight version %s (%s)\n' "$version" "$build" >> "$GITHUB_STEP_SUMMARY"
+          npx --yes eas-cli@28.5.0 submit --platform ios --profile production --path "$ipa" --non-interactive --wait

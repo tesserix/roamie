@@ -25,3 +25,13 @@ test('TestFlight uses Google preview with store signing and leaves release uncha
   });
   assert.equal(result.build.production.env.EXPO_PUBLIC_GOOGLE_PREVIEW, undefined);
 });
+
+test('local TestFlight archives stay on the main-only ephemeral macOS runner', async () => {
+  const { readFileSync } = await import('node:fs');
+  const workflow = readFileSync(new URL('../../.github/workflows/testflight.yml', import.meta.url), 'utf8');
+  assert.match(workflow, /github.ref == 'refs\/heads\/main' && github.repository == 'tesserix\/roamie'/);
+  assert.match(workflow, /runs-on: macos-26/);
+  assert.match(workflow, /build --platform ios --profile testflight --local --non-interactive --output "\$ipa"/);
+  assert.match(workflow, /submit --platform ios --profile production --path "\$ipa" --non-interactive --wait/);
+  assert.doesNotMatch(workflow, /upload-artifact|--latest|--auto-submit|--submit-for-review/);
+});
