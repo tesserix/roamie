@@ -78,7 +78,7 @@ run "production_federates_google_and_apple_without_swagger" {
   }
   assert {
     condition = alltrue([for c in aws_cognito_user_pool_client.clients :
-      toset(c.supported_identity_providers) == toset(["COGNITO", "Google", "SignInWithApple"])
+      toset(c.supported_identity_providers) == toset(["Google", "SignInWithApple"])
       && contains(c.read_attributes, "identities") && c.refresh_token_validity == 30
     ])
     error_message = "Production clients must offer Google and Apple and read identities for legacy linking."
@@ -131,5 +131,27 @@ run "production_mobile_contract_and_waf" {
   assert {
     condition     = length(aws_wafv2_web_acl_association.mobile) == 1 && alltrue([for c in aws_cognito_user_pool_client.clients : !c.generate_secret && toset(c.allowed_oauth_flows) == toset(["code"]) && toset(c.callback_urls) == toset(["roamie:/auth/callback"])])
     error_message = "Production requires the regional WAF and code-only native clients."
+  }
+}
+run "production_google_preview" {
+  command = plan
+  override_data {
+    target = data.aws_ssm_parameter.production_waf[0]
+    values = { type = "String", value = "arn:aws:wafv2:ap-south-1:838547582458:regional/webacl/prod-cognito/00000000-0000-0000-0000-000000000001" }
+  }
+  variables {
+    environment    = "production"
+    api_origin     = "https://roamie-api.tesserix.app"
+    account_id     = "838547582458"
+    apple_enabled  = false
+    google_preview = true
+  }
+  override_data {
+    target = data.aws_caller_identity.current
+    values = { account_id = "838547582458" }
+  }
+  assert {
+    condition     = alltrue([for c in aws_cognito_user_pool_client.clients : toset(c.supported_identity_providers) == toset(["Google"]) && !contains(c.explicit_auth_flows, "ALLOW_USER_SRP_AUTH")]) && aws_cognito_user_pool.users.admin_create_user_config[0].allow_admin_create_user_only
+    error_message = "Preview must allow only Google federation and disable local sign-up."
   }
 }

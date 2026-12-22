@@ -25,18 +25,25 @@ test('production sign-in binds both native clients and providers to the pinned M
   ]) expect(trustedProductionLogin(invalid, invalid.issuer)).toBe(false);
 });
 
-test('production API accepts its pinned provider contract and fails closed without a pin', async () => {
+test('production sign-in uses bundled public settings before authentication', async () => {
   const original = global.fetch;
-  const originalIssuer = process.env.EXPO_PUBLIC_COGNITO_ISSUER;
+  const names = ['EXPO_PUBLIC_COGNITO_ISSUER', 'EXPO_PUBLIC_COGNITO_IOS_CLIENT_ID', 'EXPO_PUBLIC_COGNITO_ANDROID_CLIENT_ID', 'EXPO_PUBLIC_GOOGLE_PREVIEW'];
+  const originalValues = names.map(name => process.env[name]);
   try {
-    global.fetch = async () => ({ ok: true, json: async () => config }) as Response;
-    process.env.EXPO_PUBLIC_COGNITO_ISSUER = issuer;
+    global.fetch = async () => { throw new Error('No anonymous API requests'); };
+    Object.assign(process.env, { EXPO_PUBLIC_COGNITO_ISSUER: issuer,
+      EXPO_PUBLIC_COGNITO_IOS_CLIENT_ID: 'ios', EXPO_PUBLIC_COGNITO_ANDROID_CLIENT_ID: 'android',
+      EXPO_PUBLIC_GOOGLE_PREVIEW: 'true' });
+    await expect(loadAuthConfig()).resolves.toEqual({ ...config, providers: { google: 'Google' } });
+    delete process.env.EXPO_PUBLIC_GOOGLE_PREVIEW;
     await expect(loadAuthConfig()).resolves.toEqual(config);
     delete process.env.EXPO_PUBLIC_COGNITO_ISSUER;
     await expect(loadAuthConfig()).rejects.toThrow('Sign-in is not configured');
   } finally {
     global.fetch = original;
-    if (originalIssuer === undefined) delete process.env.EXPO_PUBLIC_COGNITO_ISSUER;
-    else process.env.EXPO_PUBLIC_COGNITO_ISSUER = originalIssuer;
+    names.forEach((name, i) => {
+      if (originalValues[i] === undefined) delete process.env[name];
+      else process.env[name] = originalValues[i];
+    });
   }
 });

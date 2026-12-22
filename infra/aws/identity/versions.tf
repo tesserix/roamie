@@ -18,9 +18,9 @@ data "aws_caller_identity" "current" {
     precondition {
       condition = var.environment != "production" || (
         var.account_id == "838547582458" && var.region == "ap-south-1" &&
-        var.api_origin == "https://roamie-api.tesserix.app" && var.google_enabled && var.apple_enabled
+        var.api_origin == "https://roamie-api.tesserix.app" && var.google_enabled && (var.apple_enabled || var.google_preview)
       )
-      error_message = "Use the production Mumbai account and API with Google and Apple enabled."
+      error_message = "Use the production Mumbai account and API with Google and Apple or explicit Google preview."
     }
     postcondition {
       condition     = self.account_id == var.account_id
@@ -65,6 +65,12 @@ variable "api_origin" {
 variable "google_enabled" {
   type    = bool
   default = true
+}
+
+variable "google_preview" {
+  type        = bool
+  default     = false
+  description = "Permit Google-only production preview before Apple enrollment."
 }
 
 variable "apple_enabled" {

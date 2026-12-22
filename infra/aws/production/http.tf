@@ -43,12 +43,6 @@ resource "aws_apigatewayv2_route" "api" {
   authorization_scopes = ["openid"]
   target               = "integrations/${aws_apigatewayv2_integration.api.id}"
 }
-resource "aws_apigatewayv2_route" "public" {
-  for_each  = toset(["GET /healthz", "GET /readyz", "GET /v1/auth/config"])
-  api_id    = aws_apigatewayv2_api.api.id
-  route_key = each.key
-  target    = "integrations/${aws_apigatewayv2_integration.api.id}"
-}
 resource "aws_apigatewayv2_stage" "api" {
   api_id      = aws_apigatewayv2_api.api.id
   name        = "$default"
@@ -79,3 +73,9 @@ resource "aws_apigatewayv2_api_mapping" "api" {
 }
 output "acceptance_endpoint" { value = aws_apigatewayv2_api.api.api_endpoint }
 output "domain_target" { value = one(aws_apigatewayv2_domain_name.api[*].domain_name_configuration[0].target_domain_name) }
+
+resource "aws_acm_certificate" "api" {
+  domain_name       = "roamie-api.tesserix.app"
+  validation_method = "DNS"
+  lifecycle { create_before_destroy = true }
+}
