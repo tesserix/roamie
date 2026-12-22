@@ -40,3 +40,14 @@ run "reject_missing_runtime_digest" {
   command         = plan
   expect_failures = [aws_lambda_function.api, aws_ecs_task_definition.job]
 }
+
+run "api_release_does_not_revise_bootstrap_jobs" {
+  command = plan
+  variables {
+    image = "838547582458.dkr.ecr.ap-south-1.amazonaws.com/roamie-production-api@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  }
+  assert {
+    condition     = aws_lambda_function.api.image_uri == var.image && alltrue([for job in aws_ecs_task_definition.job : jsondecode(job.container_definitions)[0].image == "838547582458.dkr.ecr.ap-south-1.amazonaws.com/roamie-production-api@sha256:0c8f5c11fd38a887cb941c9fe4c714304b6cdc8ae3282be1a5bd133e2e4fbc3b"])
+    error_message = "Keep both one-off tasks on the reviewed database digest across API releases."
+  }
+}

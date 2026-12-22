@@ -49,6 +49,9 @@ locals {
   }
   db_path = "/roamie/production/db"
   param   = "arn:aws:ssm:ap-south-1:838547582458:parameter${local.db_path}"
+  # One-off jobs are released separately. Changing this digest registers new
+  # task revisions and requires explicit migration review.
+  database_job_image = "838547582458.dkr.ecr.ap-south-1.amazonaws.com/roamie-production-api@sha256:0c8f5c11fd38a887cb941c9fe4c714304b6cdc8ae3282be1a5bd133e2e4fbc3b"
   jobs = {
     init-db = { SHARED_DB_ADMIN_SECRET_ARN = local.settings.admin }
     migrate = { SSM_PARAMETERS = jsonencode({ PGPASSWORD = "${local.db_path}/migration-password" }) }
@@ -126,7 +129,7 @@ resource "aws_ecs_task_definition" "job" {
   execution_role_arn       = aws_iam_role.role["execution"].arn
   task_role_arn            = aws_iam_role.role[each.key].arn
   container_definitions = jsonencode([{
-    name        = each.key, image = var.image, command = [each.key], essential = true,
+    name        = each.key, image = local.database_job_image, command = [each.key], essential = true,
     environment = [for k, v in merge(local.base, { PGUSER = "roamie_migration", AWS_REGION = "ap-south-1" }, each.value) : { name = k, value = v }],
     logConfiguration = { logDriver = "awslogs", options = {
       awslogs-group = aws_cloudwatch_log_group.logs[each.key].name, awslogs-region = "ap-south-1", awslogs-stream-prefix = "task"
