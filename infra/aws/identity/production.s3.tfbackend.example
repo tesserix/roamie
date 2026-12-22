@@ -5,4 +5,4 @@ region              = "ap-south-1"
 kms_key_id          = "<production-state-kms-key-arn>"
 encrypt             = true
 use_lockfile        = true
-allowed_account_ids = ["<production-account-id>"]
+allowed_account_ids = ["838547582458"]

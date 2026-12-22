@@ -7,7 +7,7 @@ from dataclasses import dataclass
 import psycopg
 from psycopg import sql
 
-from .bootstrap import AwsBoundary, resolve_environment
+from .bootstrap import ACCOUNTS, PRODUCTION_HOST, AwsBoundary, resolve_environment
 
 
 @dataclass(frozen=True)
@@ -18,7 +18,6 @@ class DatabaseNames:
 
 
 Connector = Callable[[str, str, str], psycopg.Connection[tuple[object, ...]]]
-MARKER = "roamie/development"
 
 
 def initialize_database(
@@ -27,8 +26,13 @@ def initialize_database(
     names: DatabaseNames,
     owner_password: str,
     runtime_password: str,
+    *,
+    stage: str = "development",
 ) -> None:
-    admin.execute("SELECT pg_advisory_lock(hashtext('roamie/development/bootstrap'))")
+    if stage not in ACCOUNTS:
+        raise ValueError("unsupported database stage")
+    marker = "roamie/" + stage
+    admin.execute("SELECT pg_advisory_lock(hashtext(%s))", (marker + "/bootstrap",))
     try:
         roles = [(names.owner, owner_password), (names.runtime, runtime_password)]
         for role, _ in roles:
@@ -37,7 +41,7 @@ def initialize_database(
                 "rolcreaterole, rolreplication, rolbypassrls FROM pg_roles WHERE rolname=%s",
                 (role,),
             ).fetchone()
-            if row is not None and row != (MARKER, False, False, False, False, False):
+            if row is not None and row != (marker, False, False, False, False, False):
                 raise ValueError(
                     "existing role belongs to another owner or has unsafe privileges"
                 )
@@ -60,12 +64,19 @@ def initialize_database(
                 )
                 admin.execute(
                     sql.SQL("COMMENT ON ROLE {} IS {}").format(
-                        sql.Identifier(role), sql.Literal(MARKER)
+                        sql.Identifier(role), sql.Literal(marker)
                     )
                 )
             else:
                 with connect(role, password, "postgres") as verification:
                     verification.execute("SELECT 1")
+            if stage == "production":
+                limit = 4 if role == names.runtime else 2
+                admin.execute(
+                    sql.SQL("ALTER ROLE {} CONNECTION LIMIT {}").format(
+                        sql.Identifier(role), sql.Literal(limit)
+                    )
+                )
         current = admin.execute("SELECT current_user").fetchone()
         if current is None or not isinstance(current[0], str):
             raise ValueError("database administrator identity is required")
@@ -95,7 +106,7 @@ def initialize_database(
             owner.execute("REVOKE CREATE ON SCHEMA public FROM PUBLIC")
     finally:
         admin.execute(
-            "SELECT pg_advisory_unlock(hashtext('roamie/development/bootstrap'))"
+            "SELECT pg_advisory_unlock(hashtext(%s))", (marker + "/bootstrap",)
         )
 
 
@@ -105,15 +116,19 @@ def main() -> None:
 
     env = resolve_environment(os.environ, AwsBoundary())
     host = env.get("PGHOST", "")
-    if host not in {
-        "development-shared-postgres.cjyq4ycy6k97.ap-south-1.rds.amazonaws.com",
-    }:
-        raise ValueError("a known shared development database is required")
+    stage = env["ROAMIE_STAGE"]
+    expected_host = (
+        PRODUCTION_HOST
+        if stage == "production"
+        else "development-shared-postgres.cjyq4ycy6k97.ap-south-1.rds.amazonaws.com"
+    )
+    if host != expected_host:
+        raise ValueError(f"a known shared {stage} database is required")
     secret_arn = env.get("SHARED_DB_ADMIN_SECRET_ARN", "")
     if not secret_arn.startswith(
-        "arn:aws:secretsmanager:ap-south-1:737498657979:secret:"
+        f"arn:aws:secretsmanager:ap-south-1:{ACCOUNTS[stage]}:secret:"
     ):
-        raise ValueError("a development administrator secret is required")
+        raise ValueError(f"a {stage} administrator secret is required")
     config = Config(
         connect_timeout=3, read_timeout=5, retries={"total_max_attempts": 2}
     )
@@ -129,7 +144,7 @@ def main() -> None:
         raise ValueError("invalid database administrator secret")
     passwords: dict[str, str] = {}
     for name in ["migration-password", "runtime-password"]:
-        path = "/roamie/development/db/" + name
+        path = f"/roamie/{stage}/db/" + name
         try:
             parameter = store.get_parameter(Name=path, WithDecryption=True)["Parameter"]
         except store.exceptions.ParameterNotFound:
@@ -167,10 +182,9 @@ def main() -> None:
         initialize_database(
             admin,
             connect,
-            DatabaseNames(),
+            DatabaseNames(database="roamie_" + stage),
             passwords["migration-password"],
             passwords["runtime-password"],
+            stage=stage,
         )
-    print(
-        "Roamie development database and scoped roles initialized; no existing password rotated"
-    )
+    print("Roamie database and scoped roles initialized; no existing password rotated")

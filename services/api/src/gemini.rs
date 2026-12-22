@@ -209,7 +209,18 @@ async fn gateway_json<T: DeserializeOwned>(
     mut schema: Value,
 ) -> Result<T> {
     json_schema(&mut schema);
-    let content: Vec<Value> = parts.into_iter().map(|part| {
+    let body = if gateway.is_platform() {
+        let text = parts
+            .iter()
+            .map(|part| part.get("text").and_then(Value::as_str))
+            .collect::<Option<Vec<_>>>()
+            .ok_or(Error::Unavailable("Gateway supports text only"))?
+            .join("\n");
+        json!({"model":"vertex-chat","max_tokens":2048,"temperature":0.2,
+          "messages":[{"role":"system","content":system},{"role":"user","content":text}],
+          "response_format":{"type":"json_schema","json_schema":{"name":"roamie_response","schema":schema}}})
+    } else {
+        let content: Vec<Value> = parts.into_iter().map(|part| {
         if let Some(text) = part.get("text") {
             json!({"type":"text", "text":text})
         } else {
@@ -217,8 +228,9 @@ async fn gateway_json<T: DeserializeOwned>(
             json!({"type":"image_url", "image_url":{"url":format!("data:{};base64,{}", media["mimeType"].as_str().unwrap_or_default(), media["data"].as_str().unwrap_or_default())}})
         }
     }).collect();
-    // agentgateway forwards only this camelCase form; reasoning_effort "none" still lets Gemini 2.5 think.
-    let body = json!({"model":GATEWAY_MODEL, "messages":[{"role":"system","content":system},{"role":"user","content":content}], "temperature":0.2, "thinking_config":{"thinkingBudget":0}, "response_format":{"type":"json_schema", "json_schema":{"name":"roamie_response", "schema":schema}}});
+        // agentgateway forwards only this camelCase form; reasoning_effort "none" still lets Gemini 2.5 think.
+        json!({"model":GATEWAY_MODEL, "messages":[{"role":"system","content":system},{"role":"user","content":content}], "temperature":0.2, "thinking_config":{"thinkingBudget":0}, "response_format":{"type":"json_schema", "json_schema":{"name":"roamie_response", "schema":schema}}})
+    };
     let mut response = gateway
         .post(
             "/v1/chat/completions",
@@ -342,4 +354,46 @@ mod tests {
         server.abort();
         let _ = server.await;
     }
+}
+
+/// Opt in from a trusted runner with the production machine credential.
+/// Never include prompts, tokens or model content in test output.
+#[cfg(test)]
+#[tokio::test]
+#[ignore = "requires a live Platform machine identity"]
+async fn platform_travel_smoke() {
+    if std::env::var("ROAMIE_LIVE_PLATFORM").as_deref() != Ok("1") {
+        return;
+    }
+    let gateway = crate::gateway::Gateway::from_env().unwrap().unwrap();
+    assert!(gateway.is_platform());
+    let ai = Gemini::with_gateway(gateway);
+    let result: Result<Value> = crate::gateway::scope(
+        "synthetic".into(),
+        "travel".into(),
+        ai.json(
+            "Return structured travel information.",
+            vec![Gemini::text(
+                "Which city is the destination of a flight from Delhi to Mumbai?",
+            )],
+            json!({"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}),
+        ),
+    )
+    .await;
+    assert!(result.is_ok_and(|answer| answer["city"] == "Mumbai"));
+    let request = crate::translate::TextRequest {
+        text: "Where is the train station?".into(),
+        from: crate::lang::Lang::parse("en"),
+        to: crate::lang::Lang::parse("hi").unwrap(),
+    };
+    let translation = crate::gateway::scope(
+        "synthetic".into(),
+        "translate/text".into(),
+        crate::translate::text(&ai, None, &request),
+    )
+    .await;
+    assert!(translation.is_ok_and(|answer| answer
+        .translation
+        .chars()
+        .any(|c| ('\u{0900}'..='\u{097f}').contains(&c))));
 }

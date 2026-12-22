@@ -1,6 +1,6 @@
-# Copy to production.tfvars once the owner confirms the production account and Apple team.
+# Copy to production.tfvars after provisioning the production provider parameters.
 environment        = "production"
-account_id         = "838547582458" # Mark8ly production account (to confirm)
+account_id         = "838547582458"
 region             = "ap-south-1"
 api_origin         = "https://roamie-api.tesserix.app"
 google_enabled     = true

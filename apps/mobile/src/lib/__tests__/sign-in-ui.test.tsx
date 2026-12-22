@@ -1,3 +1,4 @@
+import '../../../test/development-auth';
 import { afterEach, expect, jest, test } from '@jest/globals';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react-native';
 import { Platform } from 'react-native';

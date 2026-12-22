@@ -53,16 +53,20 @@ run "development_names_are_unchanged" {
 
 run "production_federates_google_and_apple_without_swagger" {
   command = plan
+  override_data {
+    target = data.aws_ssm_parameter.production_waf[0]
+    values = { type = "String", value = "arn:aws:wafv2:ap-south-1:838547582458:regional/webacl/prod-cognito/00000000-0000-0000-0000-000000000001" }
+  }
   variables {
     environment        = "production"
-    account_id         = "111122223333"
+    account_id         = "838547582458"
     api_origin         = "https://roamie-api.tesserix.app"
     apple_enabled      = true
     refresh_token_days = 30
   }
   override_data {
     target = data.aws_caller_identity.current
-    values = { account_id = "111122223333" }
+    values = { account_id = "838547582458" }
   }
   assert {
     condition     = aws_cognito_user_pool.users.name == "roamie-production-users" && aws_cognito_user_pool.users.deletion_protection == "ACTIVE"
@@ -91,14 +95,41 @@ run "production_federates_google_and_apple_without_swagger" {
 
 run "production_requires_apple" {
   command = plan
+  override_data {
+    target = data.aws_ssm_parameter.production_waf[0]
+    values = { type = "String", value = "arn:aws:wafv2:ap-south-1:838547582458:regional/webacl/prod-cognito/00000000-0000-0000-0000-000000000001" }
+  }
   variables {
     environment   = "production"
-    account_id    = "111122223333"
+    api_origin    = "https://roamie-api.tesserix.app"
+    account_id    = "838547582458"
     apple_enabled = false
   }
   override_data {
     target = data.aws_caller_identity.current
-    values = { account_id = "111122223333" }
+    values = { account_id = "838547582458" }
   }
-  expect_failures = [check.production_federation]
+  expect_failures = [data.aws_caller_identity.current]
+}
+
+run "production_mobile_contract_and_waf" {
+  command = plan
+  override_data {
+    target = data.aws_ssm_parameter.production_waf[0]
+    values = { type = "String", value = "arn:aws:wafv2:ap-south-1:838547582458:regional/webacl/prod-cognito/00000000-0000-0000-0000-000000000001" }
+  }
+  variables {
+    environment   = "production"
+    account_id    = "838547582458"
+    api_origin    = "https://roamie-api.tesserix.app"
+    apple_enabled = true
+  }
+  override_data {
+    target = data.aws_caller_identity.current
+    values = { account_id = "838547582458" }
+  }
+  assert {
+    condition     = length(aws_wafv2_web_acl_association.mobile) == 1 && alltrue([for c in aws_cognito_user_pool_client.clients : !c.generate_secret && toset(c.allowed_oauth_flows) == toset(["code"]) && toset(c.callback_urls) == toset(["roamie:/auth/callback"])])
+    error_message = "Production requires the regional WAF and code-only native clients."
+  }
 }

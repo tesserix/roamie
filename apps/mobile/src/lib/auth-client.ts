@@ -1,3 +1,4 @@
+import { trustedProductionLogin } from './production-auth';
 import * as AuthSession from 'expo-auth-session';
 import * as SecureStore from 'expo-secure-store';
 
@@ -95,7 +96,7 @@ export async function authFetch(path: string, init?: RequestInit): Promise<Respo
 export const COGNITO_IDENTITY_PROVIDERS: Record<Provider, string> = { google: 'Google', apple: 'SignInWithApple' };
 
 // The pool each build trusts is fixed at build time, so the API cannot redirect sign-in elsewhere.
-// Builds without these variables trust only Roamie's development pool.
+// Production requires an explicit issuer. The development defaults are for local builds.
 export const COGNITO = {
   issuer: process.env.EXPO_PUBLIC_COGNITO_ISSUER ?? 'https://cognito-idp.ap-south-1.amazonaws.com/ap-south-1_ziaXoE5Ax',
   hostedOrigin: process.env.EXPO_PUBLIC_COGNITO_HOSTED_ORIGIN ?? 'https://roamie-development-737498657979.auth.ap-south-1.amazoncognito.com',
@@ -111,7 +112,9 @@ export async function loadAuthConfig(): Promise<AuthConfig> {
   const response = await authFetch('/v1/auth/config');
   if (!response.ok) throw new Error('Sign-in is temporarily unavailable. Please try again.');
   const config = await response.json() as AuthConfig;
-  const trusted = config.provider === 'cognito'
+  const trusted = API_BASE === 'https://roamie-api.tesserix.app'
+    ? trustedProductionLogin(config, process.env.EXPO_PUBLIC_COGNITO_ISSUER)
+    : config.provider === 'cognito'
     && config.issuer === COGNITO.issuer
     && config.authorizationEndpoint === `${COGNITO.hostedOrigin}/oauth2/authorize` && config.tokenEndpoint === `${COGNITO.hostedOrigin}/oauth2/token`
     && config.providers?.google === COGNITO_IDENTITY_PROVIDERS.google
