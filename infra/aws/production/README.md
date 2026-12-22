@@ -65,3 +65,14 @@ agent decisions, travel MCP and the private trip manager require separate
 services. Background workers remain disabled. Do not release these journeys
 until their authenticated end-to-end checks pass. If acceptance fails, hold
 DNS and retain state and sanitized request IDs for investigation.
+
+## GitHub Actions releases
+
+Use **Roamie production API** from main. A different production reviewer
+approves each run. The default verify operation exchanges an OIDC token
+and checks the account and session ARN without publishing or deploying.
+The publish operation requires the immutable ECR repository from step 3.
+Use its reported digest as TF_VAR_image for the initial operator deployment.
+For an existing API, deploy publishes and updates only Lambda code after
+the container smoke test. Record the digest for future Terraform plans.
+Keep identity, database jobs, network and DNS under separate operator control.
