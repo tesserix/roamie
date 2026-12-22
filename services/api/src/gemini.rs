@@ -63,6 +63,10 @@ struct Part {
 }
 
 impl Gemini {
+    pub fn is_platform(&self) -> bool {
+        matches!(&self.transport, Transport::Gateway(gateway) if gateway.is_platform())
+    }
+
     pub async fn new(
         http: reqwest::Client,
         project: &str,
