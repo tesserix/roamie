@@ -55,7 +55,7 @@ jobs:
         run: |
           test -n "$EXPO_TOKEN"
           build_result="$RUNNER_TEMP/roamie-ios-build.json"
-          npx --yes eas-cli@22.2.0 build --platform ios --profile production --non-interactive --wait --json > "$build_result"
+          npx --yes eas-cli@22.2.0 build --platform ios --profile testflight --non-interactive --wait --json > "$build_result"
           build_id=$(node ../../scripts/ci/testflight.mjs build-id "$build_result")
           printf 'EAS build: https://expo.dev/accounts/tesserix-org/projects/roamie/builds/%s\n' "$build_id" >> "$GITHUB_STEP_SUMMARY"
           npx --yes eas-cli@22.2.0 submit --platform ios --profile production --id "$build_id" --non-interactive --wait

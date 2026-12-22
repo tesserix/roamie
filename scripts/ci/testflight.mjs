@@ -7,7 +7,14 @@ export function submissionConfig(config, appId, ref) {
   if (config.build?.production?.distribution !== 'store' || config.build.production.autoIncrement !== true) {
     throw new Error('TestFlight requires a store build with automatic version increments.');
   }
-  return { ...config, submit: { ...config.submit, production: { ...config.submit?.production, ios: { ascAppId: appId } } } };
+  return {
+    ...config,
+    build: {
+      ...config.build,
+      testflight: { extends: 'production', env: { EXPO_PUBLIC_GOOGLE_PREVIEW: 'true' } },
+    },
+    submit: { ...config.submit, production: { ...config.submit?.production, ios: { ascAppId: appId } } },
+  };
 }
 
 export function finishedIosBuild(builds) {
