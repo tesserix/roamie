@@ -118,3 +118,9 @@ The Platform gateway and registry must stay running. Verify
 `platform-agents-nightly` is disabled in Platform Mumbai. Keep the
 development account sleep workflow separate. An API readiness response
 only checks storage. It cannot detect a sleeping gateway or missing workers.
+
+Database jobs use the immutable digest in `local.database_job_image`.
+Keep it in ECR. A routine API release updates `TF_VAR_image` only.
+To ship migrations, test the new migration image separately, review the
+task revisions and obtain explicit migration approval before running them.
+Never rerun database initialization as part of a code-only release.
