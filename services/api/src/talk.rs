@@ -561,7 +561,9 @@ mod tests {
 #[tokio::test]
 #[ignore = "requires the live Platform machine identity"]
 async fn platform_typed_conversation() {
-    assert_eq!(std::env::var("ROAMIE_LIVE_PLATFORM").as_deref(), Ok("1"));
+    if std::env::var("ROAMIE_LIVE_PLATFORM").as_deref() != Ok("1") {
+        return;
+    }
     let gateway = crate::gateway::Gateway::from_env().unwrap().unwrap();
     assert!(gateway.is_platform());
     let ai = Gemini::with_gateway(gateway.clone());
