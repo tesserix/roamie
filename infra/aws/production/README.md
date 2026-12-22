@@ -86,3 +86,35 @@ Use its reported digest as TF_VAR_image for the initial operator deployment.
 For an existing API, deploy publishes and updates only Lambda code after
 the container smoke test. Record the digest for future Terraform plans.
 Keep identity, database jobs, network and DNS under separate operator control.
+
+## Mumbai preview verification
+
+Run `node --test scripts/ci/production-readiness.test.mjs` from the repository
+root. For a live canary, pipe a short-lived Google/Cognito **access token**
+from a dedicated consenting test account into
+`node scripts/ci/production-readiness.mjs` over standard input. Do not put a
+token in a command argument, workflow log or environment file. This targets
+the production hostname only. A first profile fetch creates a real account
+and triggers the signup notice. The probe sends synthetic text and a Mumbai
+search, which may incur Places and regional Vertex charges. It prints route,
+authentication mode, status and result only. Revoke the test session after use.
+
+The preview has limited scope. Track the following independently before any
+customer release. Passing the canary alone does not establish full readiness.
+
+| Journey | Required evidence |
+| --- | --- |
+| Google login | Both native clients on physical devices, PKCE, refresh, revocation and rejection of ID tokens |
+| Account and groups | Cross-account isolation, stale writes, consent and deletion with disposable fixtures |
+| Text and itinerary | Regional model, source language, translation, conversation review and verified Places IDs |
+| Private trip manager | Manager-only specialist access, signed profile revision, live MCP evidence and both reviews |
+| Voice | Microphone capture, codec validation, transcription and speech synthesis where no device voice exists |
+| Signs and finances | Tenant-scoped Document Intelligence, parser isolation, redaction and typed evidence review |
+| Video | Dedicated rendering capacity, bounded inputs and output delivery within client deadlines |
+| Privacy | Reachable privacy and account deletion information without opening unauthenticated API methods |
+| Store release | Apple provider, store policy checks and explicit release approval |
+
+The Platform gateway and registry must stay running. Verify
+`platform-agents-nightly` is disabled in Platform Mumbai. Keep the
+development account sleep workflow separate. An API readiness response
+only checks storage. It cannot detect a sleeping gateway or missing workers.
