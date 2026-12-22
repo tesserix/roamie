@@ -1,0 +1,83 @@
+name: Roamie production API
+run-name: Production API ${{ inputs.operation }} by ${{ github.actor }}
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Verify OIDC, publish the first image, or update the existing API
+        type: choice
+        options: [verify, publish, deploy]
+        required: true
+        default: verify
+permissions: {}
+concurrency:
+  group: roamie-production-api
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main' && github.repository == 'tesserix/roamie'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AWS_REGION: ap-south-1
+      AWS_ACCOUNT_ID: '838547582458'
+      API: roamie-production-api
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        if: inputs.operation != 'verify'
+        with:
+          persist-credentials: false
+      - name: Build and smoke-test the Lambda image
+        if: inputs.operation != 'verify'
+        run: |
+          set -euo pipefail
+          docker build --platform linux/amd64 -f docker/api.Dockerfile -t roamie:base .
+          for target in smoke runtime; do
+            docker build --platform linux/amd64 --provenance=false --sbom=false \
+              --build-arg ROAMIE_API_IMAGE=roamie:base --target "$target" \
+              -f docker/aws.Dockerfile -t "roamie:$target" .
+          done
+          API_IMAGE=roamie:smoke bash scripts/ci/smoke-api.sh
+      - uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708
+        with:
+          aws-region: ap-south-1
+          role-to-assume: arn:aws:iam::838547582458:role/roamie-production-deploy
+          allowed-account-ids: '838547582458'
+          role-session-name: roamie-${{ github.run_id }}-${{ github.run_attempt }}
+          role-duration-seconds: 900
+      - name: Verify production identity
+        run: |
+          set -euo pipefail
+          arn=$(aws sts get-caller-identity --query Arn --output text)
+          [[ "$arn" == "arn:aws:sts::$AWS_ACCOUNT_ID:assumed-role/roamie-production-deploy/roamie-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" ]]
+          echo "Verified Roamie production OIDC in $AWS_REGION" >> "$GITHUB_STEP_SUMMARY"
+      - name: Publish immutable image
+        if: inputs.operation != 'verify'
+        run: |
+          set -euo pipefail
+          registry="$AWS_ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com"
+          repository="$registry/$API"
+          tag="$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test "$(aws ecr describe-repositories --repository-names "$API" --query 'repositories[0].imageTagMutability' --output text)" = IMMUTABLE
+          aws ecr get-login-password | docker login "$registry" -u AWS --password-stdin
+          trap 'docker logout "$registry" >/dev/null' EXIT
+          docker tag roamie:runtime "$repository:$tag"
+          docker push "$repository:$tag"
+          digest=$(aws ecr describe-images --repository-name "$API" --image-ids "imageTag=$tag" --query 'imageDetails[0].imageDigest' --output text)
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          echo "digest=$digest" >> "$GITHUB_ENV"
+          echo "Published $repository@$digest" >> "$GITHUB_STEP_SUMMARY"
+      - name: Update only the existing Lambda code
+        if: inputs.operation == 'deploy'
+        run: |
+          set -euo pipefail
+          repository="$AWS_ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com/$API"
+          revision=$(aws lambda get-function-configuration --function-name "$API" --query RevisionId --output text)
+          aws lambda update-function-code --function-name "$API" --revision-id "$revision" \
+            --image-uri "$repository@$digest" --query FunctionArn --output text
+          aws lambda wait function-updated --function-name "$API"
+          test "$(aws lambda get-function-configuration --function-name "$API" --query LastUpdateStatus --output text)" = Successful
