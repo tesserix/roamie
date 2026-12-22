@@ -36,12 +36,12 @@ jobs:
         run: |
           set -euo pipefail
           docker build --platform linux/amd64 -f docker/api.Dockerfile -t roamie:base .
-          for target in smoke runtime; do
+          for target in production-smoke production; do
             docker build --platform linux/amd64 --provenance=false --sbom=false \
               --build-arg ROAMIE_API_IMAGE=roamie:base --target "$target" \
               -f docker/aws.Dockerfile -t "roamie:$target" .
           done
-          API_IMAGE=roamie:smoke bash scripts/ci/smoke-api.sh
+          API_IMAGE=roamie:production-smoke bash scripts/ci/smoke-api.sh
       - uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708
         with:
           aws-region: ap-south-1
@@ -65,7 +65,7 @@ jobs:
           test "$(aws ecr describe-repositories --repository-names "$API" --query 'repositories[0].imageTagMutability' --output text)" = IMMUTABLE
           aws ecr get-login-password | docker login "$registry" -u AWS --password-stdin
           trap 'docker logout "$registry" >/dev/null' EXIT
-          docker tag roamie:runtime "$repository:$tag"
+          docker tag roamie:production "$repository:$tag"
           docker push "$repository:$tag"
           digest=$(aws ecr describe-images --repository-name "$API" --image-ids "imageTag=$tag" --query 'imageDetails[0].imageDigest' --output text)
           [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
