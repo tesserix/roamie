@@ -68,8 +68,14 @@ DNS and retain state and sanitized request IDs for investigation.
 
 ## GitHub Actions releases
 
-Use **Roamie production API** from main. A different production reviewer
-approves each run. The default verify operation exchanges an OIDC token
+Run **Roamie production API** from main. The production environment requires
+one approval. Sam123ben or mahesh-sangawar can approve their own run using
+**Review deployments** in GitHub. The GitHub app sends manual workflow
+notifications to the private Slack channel #deploys. Check the subscription
+with `/github subscribe list features` in that channel. The filter is
+`workflows:{name:"Roamie production API" event:"workflow_dispatch"}`.
+
+The default verify operation exchanges an OIDC token
 and checks the account and session ARN without publishing or deploying.
 The publish operation requires the immutable ECR repository from step 3.
 Use its reported digest as TF_VAR_image for the initial operator deployment.
