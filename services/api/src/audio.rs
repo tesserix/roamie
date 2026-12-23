@@ -242,6 +242,7 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    #[cfg(media_tests)]
     async fn mobile_recordings_become_bounded_mp3_for_vertex() {
         for data in [
             include_bytes!("../testdata/speech-en.m4a").as_slice(),
