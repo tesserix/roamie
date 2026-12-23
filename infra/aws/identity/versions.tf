@@ -75,7 +75,7 @@ variable "google_preview" {
 
 variable "apple_enabled" {
   type        = bool
-  default     = false
+  default     = true
   description = "Sign in with Apple. Production requires it."
 }
 

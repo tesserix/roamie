@@ -118,7 +118,7 @@ resource "aws_cognito_user_pool_client" "clients" {
   allowed_oauth_scopes                 = ["openid", "email", "profile"]
   callback_urls                        = each.key == "browser" ? [each.value, "${local.origin}/docs/login/callback"] : [each.value]
   logout_urls                          = each.key == "browser" ? ["${local.origin}/"] : [each.value]
-  supported_identity_providers         = local.identity_providers
+  supported_identity_providers         = local.development && each.key != "ios" ? [for idp in local.identity_providers : idp if idp != "SignInWithApple"] : local.identity_providers
   explicit_auth_flows                  = local.development ? ["ALLOW_USER_SRP_AUTH", "ALLOW_REFRESH_TOKEN_AUTH"] : ["ALLOW_REFRESH_TOKEN_AUTH"]
   prevent_user_existence_errors        = "ENABLED"
   enable_token_revocation              = true

@@ -37,6 +37,7 @@ run "refuse_another_account" {
 }
 
 run "development_names_are_unchanged" {
+  variables { apple_enabled = false }
   command = plan
   assert {
     condition = (
@@ -157,5 +158,13 @@ run "production_google_preview" {
   assert {
     condition     = lookup(aws_cognito_identity_provider.google[0].attribute_mapping, "picture", "") == "picture" && alltrue([for c in aws_cognito_user_pool_client.clients : contains(c.read_attributes, "picture") && contains(c.write_attributes, "picture")])
     error_message = "Google profile pictures must pass through Cognito to mobile clients."
+  }
+}
+
+run "development_ios_apple_login" {
+  command = plan
+  assert {
+    condition     = length(aws_cognito_identity_provider.apple) == 1 && contains(aws_cognito_user_pool_client.clients["ios"].supported_identity_providers, "SignInWithApple") && aws_ssm_parameter.contract["apple-enabled"].value == "true"
+    error_message = "Roamie development must publish Apple login and enable it for iOS."
   }
 }

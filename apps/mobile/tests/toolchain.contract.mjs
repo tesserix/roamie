@@ -16,3 +16,14 @@ test('Jest DOM adapter parses HTML with its installed parser', () => {
   assert.equal(dom.window.document.querySelector('button').textContent, 'Sign in');
   dom.window.close();
 });
+
+test('Roamie iOS builds retain the Sign in with Apple capability', () => {
+  const { expo } = require('../app.json');
+  assert.deepEqual(expo.ios.entitlements?.['com.apple.developer.applesignin'], ['Default']);
+});
+
+test('production-backed preview builds include Apple login', () => {
+  const { build } = require('../eas.json');
+  assert.equal(build.preview.env.EXPO_PUBLIC_GOOGLE_PREVIEW, 'false');
+  assert.notEqual(build.production.env.EXPO_PUBLIC_GOOGLE_PREVIEW, 'true');
+});

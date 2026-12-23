@@ -11,7 +11,7 @@ export function submissionConfig(config, appId, ref) {
     ...config,
     build: {
       ...config.build,
-      testflight: { extends: 'production', env: { EXPO_PUBLIC_GOOGLE_PREVIEW: 'true' } },
+      testflight: { extends: 'production', env: { EXPO_PUBLIC_GOOGLE_PREVIEW: 'false' } },
     },
     submit: { ...config.submit, production: { ...config.submit?.production, ios: { ascAppId: appId } } },
   };

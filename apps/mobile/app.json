@@ -9,6 +9,7 @@
     "userInterfaceStyle": "automatic",
     "ios": {
       "bundleIdentifier": "app.tesserix.roamie",
+      "entitlements": { "com.apple.developer.applesignin": ["Default"] },
       "icon": "./assets/brand/roamie-icon.png",
       "supportsTablet": false,
       "infoPlist": {

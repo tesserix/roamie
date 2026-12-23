@@ -17,11 +17,11 @@ test('submission uses only the exact completed iOS build from this run', () => {
   }
 });
 
-test('TestFlight uses Google preview with store signing and leaves release unchanged', () => {
+test('TestFlight uses Apple and Google with store signing and leaves release unchanged', () => {
   const production = { distribution: 'store', autoIncrement: true, env: { EXPO_PUBLIC_AUTH_ENABLED: 'true' } };
   const result = submissionConfig({ build: { production } }, '1234567890', 'refs/heads/main');
   assert.deepEqual(result.build.testflight, {
-    extends: 'production', env: { EXPO_PUBLIC_GOOGLE_PREVIEW: 'true' },
+    extends: 'production', env: { EXPO_PUBLIC_GOOGLE_PREVIEW: 'false' },
   });
   assert.equal(result.build.production.env.EXPO_PUBLIC_GOOGLE_PREVIEW, undefined);
 });

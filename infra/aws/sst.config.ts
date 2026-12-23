@@ -80,7 +80,7 @@ export default $config({
       return sharedDb.address;
     });
     const identity = Object.fromEntries(await Promise.all([
-      "user-pool-id", "hosted-origin", "clients/ios", "clients/android", "clients/browser", "google-enabled",
+      "user-pool-id", "hosted-origin", "clients/ios", "clients/android", "clients/browser", "google-enabled", "apple-enabled",
     ].map(async path => [path, (await aws.ssm.getParameter({
       name: `/roamie/development/auth/cognito/${path}`, withDecryption: false,
     })).value])));
@@ -107,6 +107,7 @@ export default $config({
       COGNITO_ANDROID_CLIENT_ID: identity["clients/android"],
       COGNITO_DOCS_CLIENT_ID: identity["clients/browser"],
       COGNITO_GOOGLE_ENABLED: identity["google-enabled"],
+      COGNITO_APPLE_ENABLED: identity["apple-enabled"],
       RUST_LOG: "info",
     };
     const ssmKey = aws.kms.getAliasOutput({ name: "alias/aws/ssm" });
