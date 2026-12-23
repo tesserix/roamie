@@ -70,3 +70,40 @@ test('a rejected identity stops the canary before any provider requests', async 
   assert.deepEqual(results.filter(r => r.authenticated).map(r => r.path), ['/v1/auth/me']);
   assert.equal(results.at(-1).pass, false);
 });
+
+test('extended checks catch unavailable media and require reviewed, correctly priced documents', async () => {
+  const source = { ocrJobId: 'job', decisionModel: 'reviewer' };
+  const purchase = { currency: 'INR', amountMinor: 10000, source };
+  const audio = Buffer.alloc(48);
+  audio.write('RIFF');
+  audio.write('WAVE', 8);
+  const checks = {
+    '/v1/auth/audit': { items: [] },
+    '/v1/nearby?lat=19.076&lng=72.8777&kind=food&diet=vegetarian': { places: [{ id: 'place', name: 'Cafe' }] },
+    '/v1/talk/speech': { mimeType: 'audio/wav', data: audio.toString('base64') },
+    '/v1/trips/plan': { days: [{ stops: [{ place: { id: 'place' } }] }] },
+    '/v1/signs/translate': { lines: [{ translation: 'स्टेशन' }], ocrJobId: 'job', review: { model: 'reviewer' } },
+    '/v1/receipts/extract': purchase,
+    '/v1/statements/extract': { transactions: [purchase], source },
+    '/v1/memories/capabilities': { editorVersion: 1, maxAudioBytes: 3000000 },
+  };
+  const run = async overrides => verify('synthetic', async (url, options) => {
+    if (url.endsWith('/talk/turn') && JSON.parse(options.body).audio) {
+      return Response.json({ ...responses['/v1/talk/turn'], detected: 'en', transcript: 'How do I get to the station?' });
+    }
+    if (url.endsWith('/trip-manager')) return Response.json({ error: 'invalid' }, { status: 400 });
+    return fixture({ ...checks, ...overrides })(url, options);
+  }, { extended: true });
+  const good = await run({});
+  assert.ok(good.every(r => r.pass));
+  for (const path of [...Object.keys(checks), '/v1/trip-manager']) assert.ok(good.some(r => r.path === path), path);
+  assert.equal(good.filter(r => r.path === '/v1/talk/turn').length, 2);
+  const bad = await run({
+    '/v1/talk/speech': { mimeType: 'audio/wav', data: 'broken' },
+    '/v1/receipts/extract': { ...purchase, amountMinor: 10 },
+    '/v1/statements/extract': { transactions: [purchase] },
+    '/v1/memories/capabilities': { editorVersion: 0, maxAudioBytes: 0 },
+  });
+  assert.equal(bad.filter(r => !r.pass).length, 4);
+  assert.ok(!JSON.stringify(bad).includes('synthetic'));
+});

@@ -9,6 +9,22 @@ in Budget → Add expense, scan a receipt or review a card statement. Previously
 expenses remain in Budget. Pending Shortcuts entries are no longer imported. Check
 Recent before entering a purchase again.
 
+## Connected API checks on 23 December
+
+Production Cognito sign-in, refresh, profile photo retrieval, account audit, groups,
+currency rates, destination search, nearby food, translation and a Mumbai day plan
+worked. The API denied missing credentials and an ID token. English, Japanese and
+Thai audio translated successfully. Hindi returned 400 once before three successful
+repeats. Treat that as intermittent. The operator revoked the session after testing.
+
+Speech synthesis, signs, receipts, statements and the trip manager returned 503.
+The production machine client accepts chat completions only. It cannot use the
+legacy speech and decision routes. Tenant-scoped OCR and the private manager are
+unconfigured. Keep document review and regional restrictions in place. A synthetic
+60-second video reached the 29-second Lambda timeout. See the
+[extended checks](../infra/aws/production/README.md#extended-feature-checks).
+These observations precede the video availability guard.
+
 ## Local results on 23 December
 
 | Check | Result |
@@ -18,7 +34,7 @@ Recent before entering a purchase again.
 | Services | 25 travel, 48 Expedia, 50 weather and 7 Seamless tests passed |
 | Release checks | 23 Node tests passed, including simulated production responses |
 | Build checks | Lint, TypeScript, Expo Doctor 21/21, iOS prebuild and iOS, Android and web exports passed. Mobile npm audit reported zero known vulnerabilities. |
-| Live anonymous probes | Profile returned 401. Public health and internal nearby paths returned 404. Authenticated calls were not run. |
+| Live anonymous probes | Profile returned 401. Public health and internal nearby paths returned 404. The connected pass above followed this initial check. |
 
 The Jest environment reports Expo Go remote notification limitations. Seamless
 reports two dependency deprecations. The Rust TypeScript generator warns about

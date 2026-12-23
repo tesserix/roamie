@@ -12,3 +12,9 @@ These AAC recordings contain synthetic travel phrases generated with macOS voice
 Tests exercise real decoding and speech detection. Translation-provider responses are controlled test doubles; these tests do not measure translation accuracy.
 
 `short-en.m4a`, `short-ja.m4a`, `short-hi.m4a`, and `short-th.m4a` use the same voices and contain “Yes,” “はい,” “हाँ,” and “ค่ะ,” respectively. They protect short replies from overly strict speech-duration filtering.
+
+## Synthetic document fixtures
+
+The extended operator check uses three monochrome PNGs containing invented text.
+The station sign should yield Hindi lines. Both the cafe receipt and the statement
+contain one INR 100.00 purchase (10,000 minor units). Use synthetic fixtures only.
