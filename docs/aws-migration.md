@@ -283,8 +283,7 @@ not appear as plaintext IaC/Lambda environment values or stack outputs.
 ## 8. Inbound webhooks
 
 No implemented payment, bank, booking or Resend webhook was established in the
-current Rust route inventory. Apple Pay capture is a mobile workflow, not an
-AWS merchant webhook. Recheck provider dashboards before declaring none at
+current Rust route inventory. Card purchases are entered manually in Budget. Recheck provider dashboards before declaring none at
 cutover. No provider endpoint registrations have been changed.
 
 ## 9. Domains and edge

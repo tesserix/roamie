@@ -1,4 +1,87 @@
-# Production readiness — 12 October 2026
+# Roamie production readiness
+
+**Release status on 23 December 2026 — hold for connected and physical-device testing.**
+
+The local candidate is based on `64bc96a`. A new binary is required to remove the iOS
+transaction shortcut. Existing installations keep their current behaviour until updated.
+Users can disable an old Roamie automation in Shortcuts → Automation. Enter purchases
+in Budget → Add expense, scan a receipt or review a card statement. Previously saved
+expenses remain in Budget. Pending Shortcuts entries are no longer imported. Check
+Recent before entering a purchase again.
+
+## Local results on 23 December
+
+| Check | Result |
+| --- | --- |
+| Mobile | 1,695 Jest cases across 73 suites, 7 contract tests, no skips |
+| API | 189 default cases and 31 isolated PostgreSQL 17.12 cases passed |
+| Services | 25 travel, 48 Expedia, 50 weather and 7 Seamless tests passed |
+| Release checks | 23 Node tests passed, including simulated production responses |
+| Build checks | Lint, TypeScript, Expo Doctor 21/21, iOS prebuild and iOS, Android and web exports passed. Mobile npm audit reported zero known vulnerabilities. |
+| Live anonymous probes | Profile returned 401. Public health and internal nearby paths returned 404. Authenticated calls were not run. |
+
+The Jest environment reports Expo Go remote notification limitations. Seamless
+reports two dependency deprecations. The Rust TypeScript generator warns about
+`deny_unknown_fields`. Check notification delivery on a native build and retain
+server validation. These results do not establish live provider availability.
+
+## Repeatable checks
+
+Run with Node 22 from a clean checkout. The TestFlight workflow calls
+`mobile-verify.yml` before building. Its `npm test` step now prints pass counts for
+each of the 11 areas below. Each required suite must run at least one case and every
+case must pass. Register new suites in `apps/mobile/tests/readiness.mjs`. The detailed
+Jest report stays in the ignored `.expo` directory. Keep test fixtures synthetic.
+
+```sh
+(cd apps/mobile && npm ci && npm test && npm run lint && npx --no-install tsc --noEmit)
+(cd apps/mobile && npx --yes expo-doctor@1.20.4)
+(cd apps/mobile && EXPO_PUBLIC_API_URL=https://roamie-api.tesserix.app EXPO_PUBLIC_AUTH_ENABLED=true npx --no-install expo export --platform all --output-dir dist)
+node --test scripts/ci/*.test.mjs
+cargo test --locked -p roamie-api
+for service in travel-mcp open-meteo-mcp expedia-mcp seamless; do
+  (cd "services/$service" && uv run --frozen pytest -q) || exit 1
+done
+```
+
+Also run the PostgreSQL job in [CI](../.github/workflows/ci.yml). Its 31 tests need
+a disposable database and separate runtime and migration roles. The regular Cargo
+command omits these tests. Never use a shared or production database for this suite.
+
+## Evidence still required
+
+Use the same release candidate on physical iOS and Android devices. Record the build,
+OS, date, actual result and a redacted evidence link per row. Each row remains open
+until those results are recorded. A passing suite can include simulated providers.
+
+| Area | Device or connected check |
+| --- | --- |
+| Login and privacy | Sign in with Google through Cognito, verify the photo and fallback, refresh, revoke, sign out and switch accounts. Check consent and deletion with disposable accounts. |
+| App and accessibility | Navigate all tabs with large text and a screen reader. Check contrast, feedback and recovery after network loss. |
+| Talk and recording | Check mic denial and retry, device audio, tap and hands-free turns in both directions, uncertain turns, restart and stop playback. |
+| Translation and camera | Translate text and signs. Check cancellation, poor lighting, review prompts and large-text display. |
+| Offline and SOS | Download and remove a language pack. In airplane mode check speech, translation, emergency cards and access before login. |
+| Nearby and location | Test denial, stale location, food filters, empty results and verified place details. |
+| Trip planning | Create, edit, reopen and cancel plans. Verify dates, stops, readiness, retry and account isolation. |
+| Trip manager and sharing | Check manager permissions, regional agent evidence, exports, media permissions, rendering and failed delivery. |
+| Budget and statements | Upgrade with saved purchases. Confirm the shortcut is absent. Save offline, restart, check currency conversion, scan failures, OCR corrections and duplicate statement rows. |
+| Group expenses | Use two test accounts. Verify invitation, split, settlement, stale writes and denial for a third account. |
+| Reminders | Grant and deny notifications, verify time zones, open a reminder, edit the trip and sign out. Confirm old reminders stop. |
+
+Follow the [operator canary instructions](../infra/aws/production/README.md) with a
+short-lived test account. The three anonymous checks validate access boundaries only.
+Authenticated probes validate the traveller, trip styles, group lists, AUD to INR rate,
+Mumbai search, Hindi translation and conversation. Confirm the Platform gateway,
+registry and required workers are running and check telemetry without customer content.
+Do not mark the candidate ready with missing evidence, failed checks or unresolved
+security or data-loss defects.
+
+---
+
+## Historical report — 12 October 2026
+
+The following notes describe an earlier candidate and its infrastructure.
+
 
 **Status: validated implementation candidate; not approved or deployed to production.**
 Roamie is installed on isolated iOS and Android simulators. Docker/CI/mobile release
