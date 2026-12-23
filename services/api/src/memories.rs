@@ -152,7 +152,10 @@ fn decode_audio(encoded: &str) -> Result<Vec<u8>> {
     }
     Ok(bytes)
 }
-pub async fn capabilities() -> Json<serde_json::Value> {
+pub async fn capabilities(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
+    if state.memories.is_none() {
+        return Json(serde_json::json!({"editorVersion":0,"maxAudioBytes":0}));
+    }
     Json(serde_json::json!({"editorVersion":1,"maxAudioBytes":3000000}))
 }
 fn io_error(_: impl std::fmt::Display) -> Error {
@@ -462,8 +465,12 @@ pub async fn render(
     Extension(customer): Extension<Customer>,
     Json(req): Json<MemoryRequest>,
 ) -> Result<impl IntoResponse> {
+    let renderer = state
+        .memories
+        .as_ref()
+        .ok_or(Error::Unavailable("Video rendering"))?;
     validate(&req)?;
-    let _permit = state.memories.acquire(&customer.sub)?;
+    let _permit = renderer.acquire(&customer.sub)?;
     let bytes = tokio::time::timeout(Duration::from_secs(85), video(req))
         .await
         .map_err(|_| Error::Unavailable("Memory render timed out"))??;

@@ -117,7 +117,7 @@ pub(crate) fn state(gemini_url: &str, fx_url: &str, places: Option<&str>) -> Arc
         }),
         ocr: None,
         jev: None,
-        memories: crate::memories::Renderer::new(),
+        memories: Some(crate::memories::Renderer::new()),
         audio: crate::audio::Gate::new(),
         talk_turns: crate::cache::Recent::default(),
         text_translations: crate::cache::Recent::default(),
@@ -3205,4 +3205,28 @@ async fn sign_numbers_and_same_language_text_do_not_need_retranslation() {
         assert_eq!(body["reviewRequired"], false, "{body}");
         assert_eq!(attempts.load(Ordering::SeqCst), 1);
     }
+}
+
+#[tokio::test]
+async fn unprovisioned_video_is_unavailable_before_processing_any_photos() {
+    let mut s = state("http://unused", "http://unused", None);
+    Arc::get_mut(&mut s).unwrap().memories = None;
+    let (status, body) = call(
+        s.clone(),
+        "POST",
+        "/v1/memories/capabilities",
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, json!({"editorVersion":0,"maxAudioBytes":0}));
+    let (status, body) = call(
+        s,
+        "POST",
+        "/v1/memories/render",
+        Some(json!({"title":"Test","durationSeconds":60,"images":["not-an-image"]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(body["error"], "unavailable");
 }

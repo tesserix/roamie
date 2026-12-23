@@ -124,3 +124,20 @@ Keep it in ECR. A routine API release updates `TF_VAR_image` only.
 To ship migrations, test the new migration image separately, review the
 task revisions and obtain explicit migration approval before running them.
 Never rerun database initialization as part of a code-only release.
+
+## Extended feature checks
+
+Use the same dedicated test account and stdin procedure with
+`node scripts/ci/production-readiness.mjs --extended`. This also exercises audit
+access, nearby food search, an English recording, Hindi voice generation, a one-day
+itinerary and three synthetic OCR jobs. Provider calls can incur charges. The two
+talk rows are typed input followed by recorded audio. The manager probe expects
+400 for a missing trip identity. This only verifies the validation boundary.
+Testing specialist advice requires a saved, consented test trip and separate checks.
+
+The video probe checks editor availability only. Lambda reports editor version zero
+and refuses direct rendering because even a single synthetic photo exceeded the
+29-second deadline and a valid MP4 can exceed the synchronous response limit.
+An extended check intentionally fails while these features are unavailable.
+Keep the editor unavailable until a suitably provisioned renderer passes real
+duration, output size, isolation and cleanup checks.

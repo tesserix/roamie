@@ -1,6 +1,7 @@
 pub struct Runtime {
     pub ai: bool,
     pub workers: bool,
+    pub inline_video: bool,
 }
 
 impl Runtime {
@@ -23,6 +24,8 @@ impl Runtime {
         Ok(Self {
             ai,
             workers: flag("RUN_WORKERS")?,
+            // The synchronous Lambda path has a 29s deadline and a 6 MiB response limit.
+            inline_video: input("AWS_LAMBDA_FUNCTION_NAME").is_none(),
         })
     }
 }
@@ -45,6 +48,13 @@ mod tests {
         let runtime = config(&[]).unwrap();
         assert!(runtime.ai);
         assert!(runtime.workers);
+        assert!(runtime.inline_video);
+    }
+
+    #[test]
+    fn lambda_cannot_offer_inline_video_even_with_ffmpeg_installed() {
+        let runtime = config(&[("AWS_LAMBDA_FUNCTION_NAME", "roamie-production-api")]).unwrap();
+        assert!(!runtime.inline_video);
     }
 
     #[test]
