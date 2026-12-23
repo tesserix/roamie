@@ -76,3 +76,20 @@ test('failed native startup reaches the caller and can still be stopped',async()
  await recorder.stop();
  expect(mockNative.stopCapture).toHaveBeenCalledTimes(1);
 });
+
+test('keeps a short word and its trailing silence even when native frames arrive between polls', async () => {
+  const recorder = new SpeechRecorder(legacy);
+  await recorder.prepareToRecordAsync({} as never);
+  await recorder.record();
+  const id = mockNative.startCapture.mock.calls[0][0];
+  const emit = (speech: boolean) => frame({ id, speech, metering: -49 });
+  emit(true);
+  for (let i = 0; i < 8; i++) emit(false);
+  expect(recorder.getStatus().turn).toEqual({ heard: false, silenceMs: 800 });
+  emit(true); emit(false); emit(true);
+  for (let i = 0; i < 8; i++) emit(false);
+  expect(recorder.getStatus().turn).toEqual({ heard: true, silenceMs: 800 });
+  await recorder.stop();
+  await recorder.prepareToRecordAsync({} as never);
+  expect(recorder.getStatus().turn).toEqual({ heard: false, silenceMs: 0 });
+});

@@ -1,12 +1,12 @@
 import { afterEach, expect, jest, test } from '@jest/globals';
 import * as Speech from 'expo-speech';
 import { synthesizeSpeech } from '../api';
-import { createAudioPlayer } from 'expo-audio';
+import { createAudioPlayer, setAudioModeAsync, setIsAudioActiveAsync } from 'expo-audio';
 import { speak, stopSpeaking } from '../voice';
 
 jest.mock('expo-speech', () => ({ stop: jest.fn(async () => {}), speak: jest.fn(), getAvailableVoicesAsync: jest.fn(async () => [{ identifier: 'english', language: 'en-US' }]) }));
 jest.mock('../api', () => ({ synthesizeSpeech: jest.fn() }));
-jest.mock('expo-audio', () => ({ createAudioPlayer: jest.fn(), setAudioModeAsync: jest.fn(async () => {}) }));
+jest.mock('expo-audio', () => ({ createAudioPlayer: jest.fn(), setIsAudioActiveAsync: jest.fn(async () => {}), setAudioModeAsync: jest.fn(async () => {}) }));
 jest.mock('expo-file-system', () => ({ Paths: { cache: 'file:///cache/' }, File: class { uri = 'file:///cache/speech.wav'; exists = true; write() {} delete() {} } }));
 afterEach(() => { stopSpeaking(); jest.clearAllMocks(); });
 
@@ -81,4 +81,66 @@ test('stopping a generated voice cancels synthesis and never plays its late resp
   finish({ data: 'UklGRg==', mimeType: 'audio/wav' });
   for (let i = 0; i < 10; i++) await Promise.resolve();
   expect(createAudioPlayer).not.toHaveBeenCalled();
+});
+
+test('native speech uses the active playback session even after hands-free recording', async () => {
+  const playback = speak('Hello', 'en');
+  for (let i = 0; i < 20; i++) await Promise.resolve();
+  expect(setAudioModeAsync).toHaveBeenCalledWith(expect.objectContaining({ allowsRecording: false, playsInSilentMode: true }));
+  expect(setIsAudioActiveAsync).toHaveBeenCalledWith(true);
+  expect(Speech.speak).toHaveBeenCalledWith('Hello', expect.objectContaining({ useApplicationAudioSession: true }));
+  jest.mocked(Speech.speak).mock.calls[0][1]?.onDone?.();
+  expect(await playback).toBe(true);
+});
+
+test('a voice that never starts falls back once and late callbacks cannot finish the next audio', async () => {
+  jest.useFakeTimers();
+  try {
+    jest.mocked(synthesizeSpeech).mockResolvedValue({ data: 'UklGRg==', mimeType: 'audio/wav' });
+    let finish!: (status: { didJustFinish: boolean }) => void;
+    const player = { addListener: jest.fn((_event: string, callback: typeof finish) => { finish = callback; return { remove: jest.fn() }; }), play: jest.fn(), pause: jest.fn(), remove: jest.fn() };
+    jest.mocked(createAudioPlayer).mockReturnValue(player as never);
+    const playback = speak('Hello', 'en');
+    await jest.advanceTimersByTimeAsync(5000);
+    expect(player.play).toHaveBeenCalledTimes(1);
+    jest.mocked(Speech.speak).mock.calls[0][1]?.onDone?.();
+    expect(player.remove).not.toHaveBeenCalled();
+    finish({ didJustFinish: true });
+    expect(await playback).toBe(true);
+  } finally { jest.useRealTimers(); }
+});
+
+test('Odia player failure releases hands-free immediately instead of blocking for two minutes', async () => {
+  jest.mocked(synthesizeSpeech).mockResolvedValue({ data: 'UklGRg==', mimeType: 'audio/wav' });
+  let fail!: (status: { error: string }) => void;
+  const player = { addListener: jest.fn((_event: string, callback: typeof fail) => { fail = callback; return { remove: jest.fn() }; }), play: jest.fn(), pause: jest.fn(), remove: jest.fn() };
+  jest.mocked(createAudioPlayer).mockReturnValue(player as never);
+  const playback = speak('ଧନ୍ୟବାଦ', 'or');
+  for (let i = 0; i < 20; i++) await Promise.resolve();
+  fail({ error: 'Cannot decode audio' });
+  expect(player.remove).toHaveBeenCalledTimes(1);
+  expect(await playback).toBe(false);
+});
+
+test('a translation with studio support uses the chosen studio voice before an installed voice', async () => {
+  jest.mocked(synthesizeSpeech).mockResolvedValueOnce({ data: 'UklGRg==', mimeType: 'audio/wav' });
+  let finish!: (status: { didJustFinish: boolean }) => void;
+  const player = { addListener: jest.fn((_event: string, callback: typeof finish) => { finish = callback; return { remove: jest.fn() }; }), play: jest.fn(), pause: jest.fn(), remove: jest.fn() };
+  jest.mocked(createAudioPlayer).mockReturnValue(player as never);
+  const playback = speak('Hello', 'en', 'translation', 'male', true);
+  for (let i = 0; i < 20; i++) await Promise.resolve();
+  expect(synthesizeSpeech).toHaveBeenCalledWith('Hello', 'en', 'male', expect.any(AbortSignal));
+  expect(Speech.speak).not.toHaveBeenCalled();
+  finish({ didJustFinish: true });
+  expect(await playback).toBe(true);
+});
+
+test('an unavailable studio voice falls back once to matching device speech', async () => {
+  jest.mocked(synthesizeSpeech).mockRejectedValueOnce(new Error('service unavailable'));
+  const playback = speak('Hello', 'en', 'translation', 'female', true);
+  for (let i = 0; i < 20; i++) await Promise.resolve();
+  expect(synthesizeSpeech).toHaveBeenCalledTimes(1);
+  expect(Speech.speak).toHaveBeenCalledTimes(1);
+  jest.mocked(Speech.speak).mock.calls[0][1]?.onDone?.();
+  expect(await playback).toBe(true);
 });

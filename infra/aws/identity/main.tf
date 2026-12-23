@@ -137,7 +137,7 @@ resource "aws_cognito_user_pool_client" "clients" {
 }
 
 locals {
-  login_origin = "https://${local.domain}.auth.${var.region}.amazoncognito.com"
+  login_origin = var.publish_login_domain ? "https://${local.login_domain}" : "https://${local.domain}.auth.${var.region}.amazoncognito.com"
   metadata = merge({
     user-pool-id      = aws_cognito_user_pool.users.id
     issuer            = "https://${aws_cognito_user_pool.users.endpoint}"
@@ -152,10 +152,11 @@ locals {
 }
 
 resource "aws_ssm_parameter" "contract" {
-  for_each = local.metadata
-  name     = "${local.ssm}/cognito/${each.key}"
-  type     = "String"
-  value    = each.value
+  depends_on = [aws_cognito_user_pool_domain.custom]
+  for_each   = local.metadata
+  name       = "${local.ssm}/cognito/${each.key}"
+  type       = "String"
+  value      = each.value
   lifecycle { prevent_destroy = true }
 }
 

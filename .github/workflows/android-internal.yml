@@ -1,0 +1,52 @@
+name: Android internal testing
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-release
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    uses: ./.github/workflows/mobile-verify.yml
+
+  submit:
+    needs: verify
+    if: github.ref == 'refs/heads/main' && github.repository == 'tesserix/roamie'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    environment: release
+    defaults:
+      run:
+        working-directory: apps/mobile
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: 22.19.0
+          cache: npm
+          cache-dependency-path: apps/mobile/package-lock.json
+      - run: npm ci
+      - name: Build and submit to Google Play internal testing
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          GRADLE_OPTS: -Dorg.gradle.workers.max=2 -Dorg.gradle.parallel=false
+        run: |
+          set -euo pipefail
+          test -n "$EXPO_TOKEN"
+          node -e "require('node:assert/strict').equal(require('./eas.json').submit.production.android.track, 'internal')"
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          aab="$RUNNER_TEMP/roamie-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.aab"
+          trap 'rm -f "$aab"' EXIT
+          # Run Gradle on this GitHub-hosted runner using the existing signing profile.
+          npx --yes eas-cli@28.5.0 build --platform android --profile production --local --non-interactive --output "$aab"
+          test -s "$aab"
+          jarsigner -verify "$aab" | grep -F 'jar verified.'
+          npx --yes eas-cli@28.5.0 submit --platform android --profile production --path "$aab" --non-interactive --wait

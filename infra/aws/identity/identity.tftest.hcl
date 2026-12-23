@@ -168,3 +168,71 @@ run "development_ios_apple_login" {
     error_message = "Roamie development must publish Apple login and enable it for iOS."
   }
 }
+run "production_login_domain" {
+  command = plan
+  override_data {
+    target = data.aws_ssm_parameter.production_waf[0]
+    values = { type = "String", value = "arn:aws:wafv2:ap-south-1:838547582458:regional/webacl/prod-cognito/00000000-0000-0000-0000-000000000001" }
+  }
+  variables {
+    login_certificate_arn = "arn:aws:acm:us-east-1:838547582458:certificate/00000000-0000-0000-0000-000000000001"
+    environment           = "production"
+    account_id            = "838547582458"
+    api_origin            = "https://roamie-api.tesserix.app"
+    apple_enabled         = true
+  }
+  override_data {
+    target = data.aws_caller_identity.current
+    values = { account_id = "838547582458" }
+  }
+  assert {
+    condition = (
+      aws_cognito_user_pool_domain.custom[0].domain == "login-roamie.tesserix.app"
+      && aws_cognito_user_pool_domain.login.domain == "roamie-production-838547582458"
+      && aws_ssm_parameter.contract["hosted-origin"].value == "https://roamie-production-838547582458.auth.ap-south-1.amazoncognito.com"
+    )
+    error_message = "Provisioning DNS must leave the current endpoints available."
+  }
+}
+
+run "publish_production_login_domain" {
+  command = plan
+  override_data {
+    target = data.aws_ssm_parameter.production_waf[0]
+    values = { type = "String", value = "arn:aws:wafv2:ap-south-1:838547582458:regional/webacl/prod-cognito/00000000-0000-0000-0000-000000000001" }
+  }
+  variables {
+    publish_login_domain  = true
+    login_certificate_arn = "arn:aws:acm:us-east-1:838547582458:certificate/00000000-0000-0000-0000-000000000001"
+    environment           = "production"
+    account_id            = "838547582458"
+    api_origin            = "https://roamie-api.tesserix.app"
+    apple_enabled         = true
+  }
+  override_data {
+    target = data.aws_caller_identity.current
+    values = { account_id = "838547582458" }
+  }
+  assert {
+    condition = (
+      output.google_redirect_uri == "https://login-roamie.tesserix.app/oauth2/idpresponse"
+      && output.apple_return_url == output.google_redirect_uri
+      && aws_ssm_parameter.contract["hosted-origin"].value == "https://login-roamie.tesserix.app"
+    )
+    error_message = "Both providers and the API must use the branded login domain."
+  }
+}
+
+run "reject_custom_domain_in_development" {
+  command = plan
+  variables {
+    login_certificate_arn = "arn:aws:acm:us-east-1:838547582458:certificate/00000000-0000-0000-0000-000000000001"
+  }
+  expect_failures = [var.login_certificate_arn]
+}
+
+run "reject_publication_without_certificate" {
+  command = plan
+  variables { publish_login_domain = true }
+  expect_failures = [var.publish_login_domain]
+}

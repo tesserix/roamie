@@ -150,11 +150,12 @@ impl Gateway {
         deadline: Duration,
     ) -> Result<reqwest::Response> {
         if let Some(machine) = &self.machine {
-            if path != "/v1/chat/completions"
-                || IDENTITY
-                    .try_with(|identity| identity.token.is_empty())
-                    .unwrap_or(true)
-            {
+            let allowed = IDENTITY.try_with(|identity| {
+                !identity.token.is_empty()
+                    && (path == "/v1/chat/completions"
+                        || (path == "/v1/speech" && identity.capability == "talk/speech"))
+            });
+            if !allowed.unwrap_or(false) {
                 return Err(Error::Unavailable("AI gateway identity or capability"));
             }
             let token = machine.access(&self.http).await?;
@@ -287,6 +288,11 @@ mod platform_tests {
             count.fetch_add(1,Ordering::SeqCst);
             Json(json!({"access_token":"fixture-machine","token_type":"Bearer","expires_in":1800}))
           }))
+          .route("/v1/speech",post(|headers:HeaderMap,Json(body):Json<Value>|async move{
+            assert_eq!(headers["authorization"],"Bearer fixture-machine");
+            assert_eq!(body,json!({"text":"ଧନ୍ୟବାଦ","voice":"Sulafat"}));
+            Json(json!({"candidates":[]}))
+          }))
           .route("/v1/chat/completions",post(|headers:HeaderMap,Json(body):Json<Value>|async move{
             assert_eq!(headers["authorization"],"Bearer fixture-machine");
             assert_eq!(body["model"],"vertex-chat");
@@ -316,6 +322,16 @@ mod platform_tests {
             .await
             .is_err());
         let model = crate::gemini::Gemini::with_gateway(gateway.clone());
+        let odia = crate::lang::Lang::parse("or").unwrap();
+        for (capability, allowed) in [("translate", false), ("talk/speech", true)] {
+            let response = scope(
+                "customer".into(),
+                capability.into(),
+                model.speech("ଧନ୍ୟବାଦ", &odia, crate::speech::Voice::Female),
+            )
+            .await;
+            assert_eq!(response.is_ok(), allowed);
+        }
         for customer in ["customer-a", "customer-b"] {
             let result: Value = scope(
                 customer.into(),

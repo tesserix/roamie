@@ -112,6 +112,16 @@ impl Gemini {
         // Gemini 3.8 TTS reads the text verbatim, including any embedded instructions.
         let body = json!({"contents":[{"role":"user","parts":[{"text":text}]}],"generationConfig":{"responseModalities":["AUDIO"],"speechConfig":{"voiceConfig":{"prebuiltVoiceConfig":{"voiceName":voice.studio_name()}}}}});
         let mut response = match &self.transport {
+            Transport::Gateway(gateway) if gateway.is_platform() => {
+                let input = json!({"text": text, "voice": voice.studio_name()});
+                gateway
+                    .post(
+                        "/v1/speech",
+                        serde_json::to_vec(&input).map_err(|_| unavailable())?,
+                        std::time::Duration::from_secs(23),
+                    )
+                    .await?
+            }
             Transport::Gateway(gateway) => {
                 gateway
                     .post(

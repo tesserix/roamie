@@ -3,7 +3,7 @@ import { expect, test } from '@jest/globals';
 import { trustedProductionLogin } from '../production-auth';
 
 const issuer = 'https://cognito-idp.ap-south-1.amazonaws.com/ap-south-1_Example01';
-const hostedOrigin = 'https://roamie-production-838547582458.auth.ap-south-1.amazoncognito.com';
+const hostedOrigin = 'https://login-roamie.tesserix.app';
 const config = {
   issuer,
   provider: 'cognito' as const,

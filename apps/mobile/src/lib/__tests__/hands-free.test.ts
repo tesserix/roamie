@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, jest, test } from '@jest/globals';
 import { getRecordingPermissionsAsync, requestRecordingPermissionsAsync } from 'expo-audio';
 import { HandsFreeConversation } from '../hands-free';
 
-jest.mock('expo-audio', () => ({ RecordingPresets: { HIGH_QUALITY: { extension: '.m4a' } }, getRecordingPermissionsAsync: jest.fn(async () => ({ granted: true })), requestRecordingPermissionsAsync: jest.fn(async () => ({ granted: true })), setAudioModeAsync: jest.fn(async () => {}) }));
+jest.mock('expo-audio', () => ({ RecordingPresets: { HIGH_QUALITY: { extension: '.m4a' } }, getRecordingPermissionsAsync: jest.fn(async () => ({ granted: true })), requestRecordingPermissionsAsync: jest.fn(async () => ({ granted: true })), setIsAudioActiveAsync: jest.fn(async () => {}), setAudioModeAsync: jest.fn(async () => {}) }));
 jest.mock('expo-speech', () => ({ stop: jest.fn(async () => {}) }));
 jest.mock('expo-file-system', () => ({ File: class { exists = true; delete() {} } }));
 beforeEach(() => {
@@ -329,4 +329,39 @@ test('native detector does not submit steady loud noise as speech', async () => 
   expect(t.onTurn).not.toHaveBeenCalled();
   t.loop.stop();
   await done;
+});
+
+test('a single brief gap in a spoken word does not discard the start of a hands-free turn', async () => {
+  const t = setup();
+  const status = t.recorder.getStatus;
+  let speech = true;
+  jest.spyOn(t.recorder, 'getStatus').mockImplementation(() => ({ ...status(), speech }));
+  const done = t.loop.start();
+  await jest.advanceTimersByTimeAsync(210);
+  speech = false;
+  await jest.advanceTimersByTimeAsync(100);
+  speech = true;
+  await jest.advanceTimersByTimeAsync(200);
+  speech = false;
+  await jest.advanceTimersByTimeAsync(900);
+  t.loop.stop();
+  await done;
+  expect(t.onTurn).toHaveBeenCalledTimes(1);
+});
+
+test('uses accumulated speech frames when the last microphone event is already silence', async () => {
+  const t = setup();
+  const status = t.recorder.getStatus;
+  let silenceMs = 600;
+  jest.spyOn(t.recorder, 'getStatus').mockImplementation(() => ({
+    ...status(), speech: false, turn: { heard: true, silenceMs },
+  }));
+  const done = t.loop.start();
+  await jest.advanceTimersByTimeAsync(300);
+  expect(t.onTurn).not.toHaveBeenCalled();
+  silenceMs = 800;
+  await jest.advanceTimersByTimeAsync(120);
+  t.loop.stop();
+  await done;
+  expect(t.onTurn).toHaveBeenCalledTimes(1);
 });

@@ -30,6 +30,7 @@ async function call<T>(path: string, payload?: unknown, signal?: AbortSignal, mi
 }
 
 export type TurnResponse = {
+  studioVoice?: boolean;
   offline?: boolean;
   mine?: string;
   fromMe?: boolean;
@@ -94,6 +95,7 @@ export const synthesizeSpeech = (text: string, language: string, voice: VoiceGen
   call<{ data: string; mimeType: 'audio/wav' }>('/v1/talk/speech', { text, language, voice }, signal);
 
 export type TextTranslation = {
+  studioVoice?: boolean;
   offline?: boolean;
   detected: string;
   translation: string;

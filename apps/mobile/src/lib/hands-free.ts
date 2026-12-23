@@ -2,6 +2,7 @@ import { getRecordingPermissionsAsync, requestRecordingPermissionsAsync, setAudi
 import { File } from 'expo-file-system';
 import { stopSpeaking } from './voice';
 import { waitForMicrophoneForeground } from './microphone';
+import type { SpeechTurn } from './speech-recorder';
 import { SPEECH_RECORDING } from './recording';
 
 type Recorder = {
@@ -9,7 +10,7 @@ type Recorder = {
   prepareToRecordAsync: (options: RecordingOptions) => Promise<void>;
   record: () => void | Promise<void>;
   stop: () => Promise<void>;
-  getStatus: () => { isRecording: boolean; durationMillis: number; metering?: number; speech?: boolean; mediaServicesDidReset: boolean };
+  getStatus: () => { isRecording: boolean; durationMillis: number; metering?: number; speech?: boolean; turn?: SpeechTurn; mediaServicesDidReset: boolean };
 };
 type Callbacks = {
   onTurn: (uri: string, active: () => boolean) => Promise<void>;
@@ -97,11 +98,16 @@ export class HandsFreeConversation {
           if (!status.isRecording || status.mediaServicesDidReset) { interrupted = true; break; }
           if (status.metering == null || !Number.isFinite(status.metering)) throw new Error('Hands-free is unavailable on this device. Use tap to talk instead.');
           const elapsed = Date.now() - started;
+          if (status.turn) {
+            heardSpeech = status.turn.heard;
+            if ((heardSpeech && status.turn.silenceMs >= 800) || elapsed >= 30000) break;
+            continue;
+          }
           if (status.speech ?? status.metering > -42) {
             voicedMs += Math.min(200, elapsed - previous);
             lastVoice = elapsed;
             if (voicedMs >= 300) heardSpeech = true;
-          } else if (!heardSpeech) voicedMs = 0;
+          } else if (!heardSpeech && (status.speech === undefined || elapsed - lastVoice >= 200)) voicedMs = 0;
           previous = elapsed;
           if (heardSpeech && (elapsed - lastVoice >= (status.speech === undefined ? 1200 : 800) || elapsed >= 30000)) break;
           if (elapsed >= 30000) break;
