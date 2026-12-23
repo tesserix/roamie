@@ -10,7 +10,7 @@ import sys
 import tempfile
 import time
 
-DEADLINE = time.monotonic() + 12
+DEADLINE = time.monotonic() + 16
 
 
 def execute(args, data, limit, *, extra_env=None):
@@ -107,7 +107,8 @@ def scan(image):
                 level="line",
                 text=" ".join(text),
                 reading_order=i,
-                confidence=min(confidence) / 100,
+                # Floor to whole percentages so uncertain text stays below review thresholds.
+                confidence=int(min(confidence)) / 100,
                 polygon=dict(points=points),
             )
         )
@@ -131,7 +132,7 @@ def ocr(data, mime):
                             "pdftoppm",
                             "-singlefile",
                             "-scale-to",
-                            "1800",
+                            "1200",
                             "-f",
                             str(i),
                             "-l",
