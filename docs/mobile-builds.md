@@ -3,8 +3,7 @@
 Project: https://expo.dev/accounts/tesserix-org/projects/roamie
 
 All cloud profiles use the authenticated HTTPS API. Native configuration and SDK
-changes require a new binary. Expo Go cannot test the complete app or its native
-card-payment integration.
+changes require a new binary. Use a development build to test native modules. In Budget, enter card purchases manually with Add expense, scan a receipt or review an imported statement.
 
 | Profile | iOS | Android | Metro |
 | --- | --- | --- | --- |

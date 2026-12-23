@@ -2,7 +2,7 @@
 
 Expo SDK 57 with Expo Router, React Native 0.86 and TypeScript. Screens live in
 `src/app`; shared components and behavior live in `src/components` and `src/lib`.
-The app includes native modules and the iOS card-payment shortcut, so use a
+The app includes native modules, so use a
 Roamie development build for complete device testing.
 
 Use the Node 22 version in `.nvmrc`, then `npm ci` and `npm start`.

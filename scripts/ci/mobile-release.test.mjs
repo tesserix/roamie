@@ -48,3 +48,9 @@ test('Android store builds shrink resources and obfuscate release code', () => {
   assert.equal(properties?.android?.enableMinifyInReleaseBuilds, true);
   assert.equal(properties?.android?.enableShrinkResourcesInReleaseBuilds, true);
 });
+
+test('iOS builds exclude the transaction shortcut while manual expenses are in use', () => {
+  const { expo } = read('apps/mobile/app.json');
+  const plugins = expo.plugins.map(plugin => Array.isArray(plugin) ? plugin[0] : plugin);
+  assert.ok(!plugins.includes('./plugins/card-payments'));
+});

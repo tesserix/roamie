@@ -32,3 +32,41 @@ test('anonymous access and network failures fail closed before credentials are s
     assert.ok(!JSON.stringify(results).includes('sensitive'));
   }
 });
+
+const responses = {
+  '/v1/auth/me': { sub: 'test-traveller' },
+  '/v1/reference/trip-styles': [{ code: 'food', label: 'Food' }],
+  '/v1/groups': { groups: [], invitations: [] },
+  '/v1/fx?base=AUD': { base: 'AUD', rates: { INR: 55 } },
+  '/v1/destinations/search': [{ placeId: 'test-place', name: 'Mumbai', countryCode: 'IN' }],
+  '/v1/translate/text': { translation: 'नमस्ते' },
+  '/v1/talk/turn': { translation: 'नमस्ते', target: 'hi', decisionModel: 'vertex-chat' },
+};
+
+function fixture(overrides = {}) {
+  return async (url, options) => {
+    const path = url.slice(new URL(url).origin.length);
+    if (!options.headers.Authorization) return new Response(null, { status: path.startsWith('/v1/') ? 401 : 404 });
+    return Response.json(overrides[path] ?? responses[path] ?? {});
+  };
+}
+
+test('the signed canary exercises every expected feature and rejects unusable HTTP 200 responses', async () => {
+  const results = await verify('synthetic', fixture());
+  assert.deepEqual(results.filter(r => r.authenticated && r.pass).map(r => r.path), Object.keys(responses));
+  for (const [path, invalid] of Object.entries({
+    '/v1/reference/trip-styles': [],
+    '/v1/groups': { groups: [] },
+    '/v1/fx?base=AUD': { base: 'AUD', rates: { INR: -1 } },
+    '/v1/destinations/search': [{ name: 'Mumbai' }],
+  })) {
+    const probes = await verify('synthetic', fixture({ [path]: invalid }));
+    assert.equal(probes.find(r => r.path === path && r.authenticated)?.pass, false, path);
+  }
+});
+
+test('a rejected identity stops the canary before any provider requests', async () => {
+  const results = await verify('synthetic', fixture({ '/v1/auth/me': { sub: '' } }));
+  assert.deepEqual(results.filter(r => r.authenticated).map(r => r.path), ['/v1/auth/me']);
+  assert.equal(results.at(-1).pass, false);
+});

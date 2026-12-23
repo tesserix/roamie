@@ -10,7 +10,6 @@ import { Text, TextInput } from '@/components/typography';
 import { Badge, Button, Icon, IconButton, Message, Screen, SectionLabel, TAB_CLEARANCE } from '@/components/ui';
 import { font, lift, radius, space, useColors } from '@/constants/theme';
 import { StatementReview } from '@/components/statement-review';
-import { ApplePaySetup } from '@/components/apple-pay-setup';
 import { GroupBudget } from '@/components/group-budget';
 import { ApiError, fxRates, readReceipt, readStatement } from '@/lib/api';
 import { nudge } from '@/lib/budget-nudge';
@@ -41,6 +40,7 @@ const MAX_STATEMENT_BYTES = 8_000_000;
 const day = (date: string) => new Date(`${date}T12:00:00Z`).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
 
 export default function Wallet() {
+  const colors = useColors();
   const { profile, expenses, addExpense, removeExpense, clearAll } = useStore();
   const home = profile!.homeCurrency;
   const budget = profile!.budgetMinor;
@@ -53,7 +53,6 @@ export default function Wallet() {
   const [importing, setImporting] = useState(false);
   const [review, setReview] = useState<Review | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [applePaySetup, setApplePaySetup] = useState(false);
   const [groupBudget, setGroupBudget] = useState(false);
   const {reminderGroup} = useLocalSearchParams<{reminderGroup?:string}>();
   const reminderRouter = useRouter();
@@ -91,15 +90,17 @@ export default function Wallet() {
   }
 
   async function scan() {
-    const camera = await ImagePicker.requestCameraPermissionsAsync();
     const options: ImagePicker.ImagePickerOptions = { mediaTypes: ['images'] };
     let picked: ImagePicker.ImagePickerResult;
     try {
+      const camera = await ImagePicker.requestCameraPermissionsAsync();
       picked = camera.granted
-        ? await ImagePicker.launchCameraAsync(options)
+        ? await ImagePicker.launchCameraAsync(options).catch(() => ImagePicker.launchImageLibraryAsync(options))
         : await ImagePicker.launchImageLibraryAsync(options);
     } catch {
-      picked = await ImagePicker.launchImageLibraryAsync(options);
+      open();
+      setError("Couldn't open your receipt. Enter the expense manually.");
+      return;
     }
     const asset = picked.canceled ? null : picked.assets[0];
     if (!asset) return;
@@ -167,10 +168,6 @@ export default function Wallet() {
     if (hit) await nudge(hit, total, budget, home);
   }
 
-  function setUpApplePay() {
-    setApplePaySetup(true);
-  }
-
   function menu() {
     Alert.alert('Your account', session.current()?.email, [
       { text: 'Cancel', style: 'cancel' },
@@ -185,13 +182,13 @@ export default function Wallet() {
   const header = (
     <View style={{ gap: space.md, paddingBottom: space.sm }}>
       <BudgetCard spent={spent} budget={budget} pct={pct} home={home} />
+      <Text style={[font.caption, { color: colors.muted }]}>Add card purchases manually with Add expense, or scan a receipt.</Text>
       <Button label="Split with a group" icon="wallet.pass.fill" kind="secondary" onPress={() => setGroupBudget(true)} />
       <View style={{ flexDirection: 'row', gap: space.sm }}>
         <Button label="Add expense" icon="plus" onPress={() => open()} style={{ flex: 1 }} />
         <Button label="Scan" icon="doc.text.viewfinder" kind="secondary" busy={scanning} onPress={scan} style={{ flex: 0.7 }} />
       </View>
       <Button label="Import card statement" icon="creditcard" kind="secondary" busy={importing} onPress={importStatement} />
-      {Platform.OS === 'ios' ? <Button label="Track Apple Pay" icon="wave.3.right" kind="secondary" onPress={setUpApplePay} /> : null}
       {expenses.length ? <SectionLabel>Recent</SectionLabel> : null}
     </View>
   );
@@ -227,7 +224,6 @@ export default function Wallet() {
         {review ? <StatementReview rows={review.rows} home={home} range={review.range} notice={review.notice} onAdd={(rows) => { void addStatement(rows); }} onClose={() => setReview(null)} /> : null}
       </Modal>
       <AddSheet draft={draft} error={error} onChange={setDraft} onSave={save} onClose={() => setDraft(null)} />
-      {applePaySetup ? <ApplePaySetup home={home} tripCount={trips.length} onClose={() => setApplePaySetup(false)} /> : null}
     </Screen>
   );
 }

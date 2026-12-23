@@ -3,7 +3,7 @@
 ## Delivery priority and implementation status
 
 The [historical delivery plan](archive/2026-09-25/delivery-plan.md) records the 25 September priorities.
-Trip planning, receipts, statement import and Apple Pay capture now have implementations;
+Trip planning, receipts, statement import and manual expense entry now have implementations;
 that does not establish release readiness or change the independently gated rollout.
 V1 prioritises one-to-one translation, preference-aware nearby places, offline SOS,
 and a simple manual budget with local alerts. Read-only bank connections and receipt

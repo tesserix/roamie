@@ -26,11 +26,17 @@ export async function verify(token, request = fetch) {
   await probe('/healthz', 404);
   await probe('/internal/v1/travel/nearby', 404);
   if (!token || results.some(r => !r.pass)) return results;
-  await probe('/v1/auth/me', 200, true, undefined, value => Boolean(value.sub));
-  await probe('/v1/reference/trip-styles', 200, true);
-  await probe('/v1/groups', 200, true);
-  await probe('/v1/fx?base=AUD', 200, true);
-  await probe('/v1/destinations/search', 200, true, { query: 'Mumbai' });
+  const text = value => typeof value === 'string' && value.trim().length > 0;
+  await probe('/v1/auth/me', 200, true, undefined, value => text(value.sub));
+  if (!results.at(-1).pass) return results;
+  await probe('/v1/reference/trip-styles', 200, true, undefined,
+    styles => Array.isArray(styles) && styles.length > 0 && styles.every(style => text(style.code) && text(style.label)));
+  await probe('/v1/groups', 200, true, undefined,
+    value => Array.isArray(value.groups) && Array.isArray(value.invitations));
+  await probe('/v1/fx?base=AUD', 200, true, undefined,
+    value => value.base === 'AUD' && Number.isFinite(value.rates.INR) && value.rates.INR > 0);
+  await probe('/v1/destinations/search', 200, true, { query: 'Mumbai' },
+    places => Array.isArray(places) && places.some(place => text(place.placeId) && text(place.name) && place.countryCode === 'IN'));
   const hindi = value => /[\u0900-\u097f]/u.test(value.translation);
   await probe('/v1/translate/text', 200, true, { from: 'en', to: 'hi', text: 'Where is the train station?' }, hindi);
   await probe('/v1/talk/turn', 200, true, { mine: 'en', partner: 'hi', text: 'How much is a train ticket?' },

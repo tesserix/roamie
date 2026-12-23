@@ -98,7 +98,6 @@
           "isAccessMediaLocationEnabled": false
         }
       ],
-      "./plugins/card-payments",
       [
         "expo-build-properties",
         {

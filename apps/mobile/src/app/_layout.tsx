@@ -10,7 +10,6 @@ import { TravelLoading } from '@/components/travel-brand';
 import Welcome from '@/components/welcome';
 import SignIn from '@/components/sign-in';
 import { AuthProvider, useAuth } from '@/lib/auth';
-import { useCardPaymentCapture } from '@/lib/card-payment-capture';
 import { StoreProvider, useStore } from '@/lib/store';
 import { RemindersProvider } from '@/lib/reminder-provider';
 import { TripsProvider } from '@/lib/trip-store';
@@ -26,7 +25,6 @@ function Root() {
   const { ready, profile, error, retry } = useStore();
   const [emergency, setEmergency] = useState(false);
   const colors = useColors();
-  useCardPaymentCapture();
   useEffect(() => {
     if (ready || error) SplashScreen.hideAsync();
   }, [ready, error]);
