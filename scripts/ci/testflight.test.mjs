@@ -26,11 +26,17 @@ test('TestFlight uses Apple and Google with store signing and leaves release unc
   assert.equal(result.build.production.env.EXPO_PUBLIC_GOOGLE_PREVIEW, undefined);
 });
 
-test('local TestFlight archives stay on the main-only ephemeral macOS runner', async () => {
+test('TestFlight uses the GitHub Xcode 27 runner and checks the signed IPA before submission', async () => {
   const { readFileSync } = await import('node:fs');
   const workflow = readFileSync(new URL('../../.github/workflows/testflight.yml', import.meta.url), 'utf8');
   assert.match(workflow, /github.ref == 'refs\/heads\/main' && github.repository == 'tesserix\/roamie'/);
-  assert.match(workflow, /runs-on: macos-26/);
+  assert.match(workflow, /runs-on: xcode-27/);
+  const [beforeBuild, afterBuild] = workflow.split('npx --yes eas-cli@28.5.0 build');
+  assert.match(beforeBuild, /xcrun --sdk iphoneos --show-sdk-version/);
+  assert.match(beforeBuild, /\$sdk == 27\.\*/);
+  const verification = afterBuild.split('npx --yes eas-cli@28.5.0 submit')[0];
+  assert.match(verification, /plutil -extract DTSDKName raw/);
+  assert.match(verification, /\$archive_sdk == "iphoneos\$sdk"/);
   assert.match(workflow, /build --platform ios --profile testflight --local --non-interactive --output "\$ipa"/);
   assert.match(workflow, /submit --platform ios --profile production --path "\$ipa" --non-interactive --wait/);
   assert.doesNotMatch(workflow, /upload-artifact|--latest|--auto-submit|--submit-for-review/);
