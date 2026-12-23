@@ -12,7 +12,7 @@ use crate::error::{Error, Result};
 
 const MAX_ENCODED_BYTES: usize = 2 * 1024 * 1024;
 const MAX_PCM_BYTES: usize = 60 * 16000 * 2;
-const DECODE_TIMEOUT: Duration = Duration::from_secs(10);
+const DECODE_TIMEOUT: Duration = Duration::from_secs(16);
 
 pub struct Gate {
     slots: Arc<Semaphore>,
@@ -53,7 +53,7 @@ impl Gate {
             // Encode only the validated mono samples, never the original file or metadata.
             let pcm = samples.into_iter().flat_map(i16::to_le_bytes).collect();
             let mp3 = tokio::time::timeout(
-                DECODE_TIMEOUT,
+                Duration::from_secs(10),
                 transcode(
                     pcm,
                     &[
@@ -261,7 +261,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn slow_decoder_finishes_instead_of_interrupting_a_conversation() {
         let samples = decode_with_timeout(async {
-            tokio::time::sleep(Duration::from_secs(4)).await;
+            tokio::time::sleep(Duration::from_secs(13)).await;
             Ok(vec![120, -120])
         })
         .await
@@ -270,14 +270,14 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn stalled_decoder_is_cancelled_after_ten_seconds() {
+    async fn stalled_decoder_is_cancelled_after_sixteen_seconds() {
         let started = tokio::time::Instant::now();
         let result = decode_with_timeout(std::future::pending()).await;
         assert!(matches!(
             result,
             Err(Error::Unavailable("Speech detection"))
         ));
-        assert_eq!(started.elapsed(), Duration::from_secs(10));
+        assert_eq!(started.elapsed(), Duration::from_secs(16));
     }
 
     #[tokio::test]

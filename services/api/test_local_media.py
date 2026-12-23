@@ -14,7 +14,7 @@ def run(*args, data):
         [sys.executable, "-I", ROOT / "local_media.py", *args],
         input=data,
         capture_output=True,
-        timeout=16,
+        timeout=20,
     )
 
 
@@ -44,6 +44,7 @@ class MediaTests(unittest.TestCase):
             lines = json.loads(result.stdout)["pages"][0]["observations"]
             self.assertIn(expected, " ".join(line["text"] for line in lines))
             for i, line in enumerate(lines):
+                self.assertEqual(line["confidence"], round(line["confidence"], 2))
                 self.assertEqual(line["reading_order"], i)
                 for point in line["polygon"]["points"]:
                     self.assertTrue(0 <= point["x"] <= 1 and 0 <= point["y"] <= 1)

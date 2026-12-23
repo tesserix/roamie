@@ -34,7 +34,7 @@ pub async fn run(args: &[&str], input: &[u8]) -> Result<Vec<u8>> {
         }
         Ok(out.stdout)
     };
-    tokio::time::timeout(Duration::from_secs(14), task)
+    tokio::time::timeout(Duration::from_secs(18), task)
         .await
         .map_err(|_| Error::Unavailable("Media processing deadline"))?
 }
