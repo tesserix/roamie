@@ -96,9 +96,9 @@ pub async fn read(ocr: &Ocr, jev: &Jev, data: &str, purpose: &str, pdf: bool) ->
     let minimum_confidence = extraction.minimum_confidence();
     let text = redact(&text(extraction.document)?);
     let review = jev
-        .review(json!({"text":text,"status":extraction.status,"purpose":purpose,"minimum_confidence":minimum_confidence,"review_required":source_review}))
+        .document_review(json!({"text":text,"status":extraction.status,"purpose":purpose,"minimum_confidence":minimum_confidence,"review_required":source_review}))
         .await?;
-    let choice = review.answers.readability.choice;
+    let choice = review.choice();
     if choice == Decision::Retake {
         return Err(Error::Unreadable);
     }
@@ -108,7 +108,7 @@ pub async fn read(ocr: &Ocr, jev: &Jev, data: &str, purpose: &str, pdf: bool) ->
             ocr_job_id: extraction.job_id,
             status: extraction.status,
             review_required: source_review || choice == Decision::Review,
-            decision_model: review.model,
+            decision_model: review.model().into(),
         },
     })
 }

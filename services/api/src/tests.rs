@@ -1580,7 +1580,7 @@ fn with_ocr(state: Arc<AppState>, base: &str) -> Arc<AppState> {
     s.jev = Some(crate::decisions::Jev::for_test(format!(
         "{base}/v1/systemone"
     )));
-    s.ocr = Some(crate::ocr::Ocr {
+    s.ocr = Some(crate::ocr::Ocr::Shared(Box::new(crate::ocr::Shared {
         http: s.http.clone(),
         upload_base: base.into(),
         job_base: base.into(),
@@ -1589,7 +1589,7 @@ fn with_ocr(state: Arc<AppState>, base: &str) -> Arc<AppState> {
         tenant: "ten_roamie_public".into(),
         deadline: std::time::Duration::from_secs(5),
         owner: None,
-    });
+    })));
     Arc::new(s)
 }
 
@@ -3229,4 +3229,51 @@ async fn unprovisioned_video_is_unavailable_before_processing_any_photos() {
     .await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(body["error"], "unavailable");
+}
+
+#[tokio::test]
+async fn regional_advice_requires_two_reviews_and_keeps_private_fields_off_the_wire() {
+    use crate::{regional_manager, trip_manager::Request as AdviceRequest};
+    let mut places = Vec::new();
+    for i in 0..3 {
+        places.push(json!({"id":format!("id{i}"),"displayName":{"text":format!("Museum {i}")},"formattedAddress":"Mumbai","location":{"latitude":19.0,"longitude":72.0},"googleMapsUri":"https://maps.google.com/?q=Mumbai"}));
+    }
+    let (places_url, _) = upstream(StatusCode::OK, json!({"places":places})).await;
+    for allowed in [true, false] {
+        let seen = Arc::new(AtomicUsize::new(0));
+        let calls = seen.clone();
+        let app = axum::Router::new().fallback(move |axum::Json(body): axum::Json<Value>| {
+            let calls = calls.clone();
+            async move {
+                assert!(!body.to_string().contains("sensitive-photo-id"));
+                let text = match calls.fetch_add(1, Ordering::SeqCst) {
+                    0 => json!({"order":[1,2,0]}),
+                    1 => json!({"approved":allowed}),
+                    _ => panic!("unexpected call"),
+                };
+                axum::Json(
+                    json!({"candidates":[{"content":{"parts":[{"text":text.to_string()}]}}]}),
+                )
+            }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let s = state(&url, "http://unused", Some(&places_url));
+        let req:AdviceRequest=serde_json::from_value(json!({"profile":{"revision":"r1","selected_photo_ids":["sensitive-photo-id"],"start_date":"2027-01-20","end_date":"2027-01-20","budget_minor":10000},"specialist":"trip-planner","request":{"destination":"Mumbai","prompt":"Visit a museum"}})).unwrap();
+        let result = regional_manager::advise(&s, req).await;
+        assert_eq!(seen.load(Ordering::SeqCst), 2);
+        if allowed {
+            let answer = result.unwrap();
+            assert_eq!(answer["response"]["recommendations"][0]["id"], "id1");
+            assert_eq!(
+                answer["response"]["trip_options"][0]["days"][0]["stops"][0]["evidence_id"],
+                "id1"
+            );
+            assert_ne!(answer["review_run_ids"][0], answer["review_run_ids"][1]);
+        } else {
+            assert!(matches!(result, Err(crate::Error::Invalid(_))));
+        }
+        server.abort();
+    }
 }

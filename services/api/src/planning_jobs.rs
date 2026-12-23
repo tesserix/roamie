@@ -54,6 +54,9 @@ async fn enqueue(
         .bind(subject)
         .fetch_one(&mut *tx)
         .await?;
+    // Lambda has no background sweeper. Expire abandoned work before applying the account quota.
+    sqlx::query("UPDATE trip_planning_jobs SET status='failed',error_code='expired',lease_token=NULL,lease_until=NULL WHERE subject=$1 AND expires_at<=now() AND status IN ('queued','running')")
+        .bind(subject).execute(&mut *tx).await?;
     let matching: Option<Uuid> = sqlx::query_scalar("SELECT id FROM trip_planning_jobs WHERE subject=$1 AND trip_id=$2 AND profile_revision=$3 AND request_hash=$4")
         .bind(subject).bind(trip).bind(revision).bind(&hash).fetch_optional(&mut *tx).await?;
     if let Some(id) = matching {
@@ -87,12 +90,21 @@ async fn claim(pool: &PgPool) -> Result<Option<Claimed>> {
         .bind(Uuid::now_v7()).fetch_optional(pool).await?)
 }
 
+#[cfg(test)]
 async fn finish(pool: &PgPool, job: &Claimed, result: Result<Value>) -> Result<bool> {
+    finish_attempt(pool, job, result, true).await
+}
+async fn finish_attempt(
+    pool: &PgPool,
+    job: &Claimed,
+    result: Result<Value>,
+    retry: bool,
+) -> Result<bool> {
     let (status, value, error) = match result {
         Ok(value) => ("completed", Some(value), None),
         Err(Error::ProfileChanged) => ("failed", None, Some("profile_changed")),
         Err(Error::Invalid(_)) => ("failed", None, Some("invalid")),
-        Err(_) if job.attempts < 3 => ("queued", None, Some("unavailable")),
+        Err(_) if retry && job.attempts < 3 => ("queued", None, Some("unavailable")),
         Err(_) => ("failed", None, Some("unavailable")),
     };
     let changed=sqlx::query("UPDATE trip_planning_jobs SET status=$3,result=$4,error_code=$5,lease_token=NULL,lease_until=NULL,available_at=now()+interval '5 seconds',updated_at=now() WHERE id=$1 AND lease_token=$2 AND status='running'")
@@ -118,13 +130,7 @@ pub async fn start(
     headers: HeaderMap,
     Json(mut input): Json<trip_manager::Request>,
 ) -> Result<impl axum::response::IntoResponse> {
-    let manager = state
-        .trip_manager
-        .as_ref()
-        .ok_or(Error::Unavailable("Trip manager"))?;
-    if !manager.can_serve_customer(&headers) {
-        return Err(Error::Unavailable("Trip manager"));
-    }
+    trip_manager::authorize(&state, &headers)?;
     if input.specialist != "trip-planner"
         || input.request.get("plan_options").and_then(Value::as_bool) != Some(true)
         || input.profile.get("trip_id").and_then(Value::as_str) != Some(trip.as_str())
@@ -143,7 +149,19 @@ pub async fn start(
     input.profile = saved.snapshot()?;
     let input = serde_json::to_value(input)
         .map_err(|_| Error::Invalid("Invalid planning request.".into()))?;
-    let job = enqueue(pool(&state)?, &customer.sub, &trip, saved.revision, &input).await?;
+    let mut job = enqueue(pool(&state)?, &customer.sub, &trip, saved.revision, &input).await?;
+    if crate::regional_manager::active(&state) && job.status == "queued" {
+        let db = pool(&state)?;
+        let claimed=sqlx::query_as::<_,Claimed>("UPDATE trip_planning_jobs SET status='running',attempts=attempts+1,lease_token=$1,lease_until=now()+interval '30 seconds',updated_at=now() WHERE id=$2 AND subject=$3 AND trip_id=$4 AND status='queued' AND attempts<3 AND expires_at>now() RETURNING id,subject,trip_id,profile_revision,attempts,lease_token,input")
+          .bind(Uuid::now_v7()).bind(job.id).bind(&customer.sub).bind(&trip).fetch_optional(db).await?;
+        if let Some(claimed) = claimed {
+            execute(&state, &claimed).await?;
+        }
+        job = load(db, &customer.sub, &trip)
+            .await?
+            .filter(|current| current.id == job.id)
+            .ok_or(Error::ProfileChanged)?;
+    }
     Ok((
         StatusCode::ACCEPTED,
         [(header::CACHE_CONTROL, "no-store")],
@@ -191,6 +209,12 @@ async fn process(state: &AppState) -> Result<bool> {
     let Some(job) = claim(pool).await? else {
         return Ok(false);
     };
+    execute(state, &job).await?;
+    Ok(true)
+}
+
+async fn execute(state: &AppState, job: &Claimed) -> Result<()> {
+    let pool = pool(state)?;
     let result = async {
         let saved = crate::travel_profiles::load(pool, &job.subject, &job.trip_id).await?;
         if saved.revision != job.profile_revision {
@@ -199,12 +223,7 @@ async fn process(state: &AppState) -> Result<bool> {
         let mut input: trip_manager::Request = serde_json::from_value(job.input.clone())
             .map_err(|_| Error::Invalid("Invalid planning request.".into()))?;
         input.profile = saved.snapshot()?;
-        let result = state
-            .trip_manager
-            .as_ref()
-            .ok_or(Error::Unavailable("Trip manager"))?
-            .recommend(input, &job.subject)
-            .await?;
+        let result = trip_manager::dispatch(state, input, &job.subject).await?;
         if crate::travel_profiles::load(pool, &job.subject, &job.trip_id)
             .await?
             .revision
@@ -215,8 +234,8 @@ async fn process(state: &AppState) -> Result<bool> {
         Ok(result)
     }
     .await;
-    finish(pool, &job, result).await?;
-    Ok(true)
+    finish_attempt(pool, job, result, !crate::regional_manager::active(state)).await?;
+    Ok(())
 }
 
 pub async fn run(state: Arc<AppState>, shutdown: watch::Receiver<bool>) {

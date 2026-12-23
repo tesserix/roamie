@@ -57,6 +57,22 @@ pub async fn synthesize(
         .ai
         .as_ref()
         .ok_or(Error::Unavailable("Speech playback"))?;
+    if ai.is_platform() {
+        let gender = if request.voice == Voice::Male {
+            "male"
+        } else {
+            "female"
+        };
+        let bytes = crate::local_media::run(
+            &["speech", request.language.as_str(), gender],
+            request.text.as_bytes(),
+        )
+        .await?;
+        return Ok(Json(Audio {
+            data: base64::engine::general_purpose::STANDARD.encode(bytes),
+            mime_type: "audio/wav",
+        }));
+    }
     let response = ai
         .speech(&request.text, &request.language, request.voice)
         .await?;

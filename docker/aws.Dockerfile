@@ -26,9 +26,11 @@ ENTRYPOINT ["/app/roamie-api"]
 # Talk turns require ffmpeg for bounded decoding and MP3 normalization.
 FROM python:3.13-slim-trixie@sha256:608ead88b4be5e5f73e861b3fc7cc07076c9565a907051140a252e4d7be36534 AS production
 RUN apt-get update && apt-get upgrade -y \
-    && apt-get install --no-install-recommends -y libstdc++6 libbrotli1 ffmpeg \
+    && apt-get install --no-install-recommends -y libstdc++6 libbrotli1 ffmpeg espeak-ng poppler-utils tesseract-ocr tesseract-ocr-hin tesseract-ocr-jpn tesseract-ocr-tha \
     && rm -rf /var/lib/apt/lists/*
 RUN ffmpeg -version >/dev/null && ffmpeg -loglevel error -f lavfi -i anullsrc=r=16000:cl=mono -t 0.1 -c:a libmp3lame -f mp3 - >/dev/null
+COPY --chmod=644 services/api/local_media.py /app/local_media.py
+RUN printf 'hello' | python -I /app/local_media.py speech hi female >/dev/null && tesseract --version && pdfinfo -v
 COPY infra/aws/bootstrap/requirements.txt /tmp/requirements.txt
 RUN python -m pip install --no-cache-dir --require-hashes -r /tmp/requirements.txt \
     && python -m pip uninstall -y pip && rm /tmp/requirements.txt

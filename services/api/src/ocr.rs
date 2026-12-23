@@ -14,7 +14,13 @@ const MAX_LINES: usize = 80;
 
 /// Client for the shared Document Intelligence OCR service, signed as the Roamie product.
 #[derive(Clone)]
-pub struct Ocr {
+pub enum Ocr {
+    Shared(Box<Shared>),
+    Local { scoped: bool },
+}
+
+#[derive(Clone)]
+pub struct Shared {
     pub http: reqwest::Client,
     pub upload_base: String,
     pub job_base: String,
@@ -25,7 +31,7 @@ pub struct Ocr {
     pub owner: Option<(sqlx::PgPool, String)>,
 }
 
-impl std::fmt::Debug for Ocr {
+impl std::fmt::Debug for Shared {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Ocr")
             .field("upload_base", &self.upload_base)
@@ -217,19 +223,40 @@ pub fn sign(
 
 impl Ocr {
     pub fn for_customer(&self, pool: sqlx::PgPool, subject: &str) -> Self {
-        Self {
-            owner: Some((pool, subject.into())),
-            ..self.clone()
+        match self {
+            Self::Shared(client) => {
+                let mut client = client.clone();
+                client.owner = Some((pool, subject.into()));
+                Self::Shared(client)
+            }
+            Self::Local { .. } => Self::Local {
+                scoped: !subject.is_empty(),
+            },
         }
     }
 
     /// Runs one photo through upload, inspection and extraction, bounded by `deadline`.
     pub async fn read(&self, bytes: Vec<u8>, mime: &str) -> Result<Extraction> {
-        tokio::time::timeout(self.deadline, self.extract(bytes, mime))
-            .await
-            .map_err(|_| Error::Unavailable("Photo reading timed out"))?
+        match self {
+            Self::Shared(client) => {
+                tokio::time::timeout(client.deadline, client.extract(bytes, mime))
+                    .await
+                    .map_err(|_| Error::Unavailable("Photo reading timed out"))?
+            }
+            Self::Local { scoped: false } => Err(Error::Unavailable("Document owner")),
+            Self::Local { scoped: true } => {
+                let raw = crate::local_media::run(&["ocr", mime], &bytes).await?;
+                Ok(Extraction {
+                    job_id: uuid::Uuid::now_v7().to_string(),
+                    status: "completed".into(),
+                    document: serde_json::from_slice(&raw).map_err(|_| Error::Unreadable)?,
+                })
+            }
+        }
     }
+}
 
+impl Shared {
     async fn extract(&self, bytes: Vec<u8>, mime: &str) -> Result<Extraction> {
         let until = Instant::now() + self.deadline;
         let digest = hex::encode(Sha256::digest(&bytes));
@@ -556,5 +583,18 @@ mod tests {
         };
         assert_eq!(lines(result)[0].text, "禁止停车");
         assert!(lines(DocResult { pages: vec![] }).is_empty(), "no pages");
+    }
+}
+
+#[cfg(test)]
+mod local_scope_tests {
+    use super::*;
+    #[tokio::test]
+    async fn local_media_requires_a_verified_owner_before_parsing() {
+        let local = Ocr::Local { scoped: false };
+        assert!(matches!(
+            local.read(vec![1], "image/png").await,
+            Err(Error::Unavailable("Document owner"))
+        ));
     }
 }

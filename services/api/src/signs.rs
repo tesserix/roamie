@@ -28,7 +28,7 @@ pub struct SignResponse {
     pub lines: Vec<SignLine>,
     pub review_required: bool,
     pub ocr_job_id: String,
-    pub review: crate::decisions::Judgment,
+    pub review: crate::decisions::DocumentReview,
 }
 
 #[derive(Debug, Serialize)]
@@ -101,9 +101,9 @@ pub async fn translate(
         .collect::<Vec<_>>()
         .join("\n");
     let review = jev
-        .review(json!({"purpose":"sign translation", "text":numbered, "status":extraction.status,"minimum_confidence":minimum_confidence,"review_required":source_review}))
+        .document_review(json!({"purpose":"sign translation", "text":numbered, "status":extraction.status,"minimum_confidence":minimum_confidence,"review_required":source_review}))
         .await?;
-    if review.answers.readability.choice == Decision::Retake {
+    if review.choice() == Decision::Retake {
         return Err(Error::Unreadable);
     }
     let schema = json!({
@@ -162,8 +162,7 @@ pub async fn translate(
             )
             .await?;
     }
-    let review_required =
-        source_review || review.answers.readability.choice == Decision::Review || incomplete(&a);
+    let review_required = source_review || review.choice() == Decision::Review || incomplete(&a);
     let detected = Lang::parse(&a.language)
         .ok_or_else(|| Error::Upstream(format!("unknown language {:?}", a.language)))?;
     Ok(SignResponse {
