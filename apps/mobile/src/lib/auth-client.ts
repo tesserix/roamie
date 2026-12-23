@@ -4,7 +4,7 @@ import * as SecureStore from 'expo-secure-store';
 
 export type Provider = 'google' | 'apple';
 export type NativePlatform = 'ios' | 'android';
-export type Customer = { sub: string; email: string; name: string };
+export type Customer = { sub: string; email: string; name: string; picture?: string };
 export type AuthConfig = {
   provider: 'cognito';
   authorizationEndpoint: string;

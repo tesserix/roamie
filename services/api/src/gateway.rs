@@ -277,7 +277,7 @@ mod platform_tests {
     };
 
     #[tokio::test]
-    async fn platform_chat_uses_cached_machine_auth_and_text_only() {
+    async fn platform_chat_uses_cached_machine_auth_for_text_and_speech() {
         let requests = Arc::new(AtomicUsize::new(0));
         let count = requests.clone();
         let app=Router::new()
@@ -290,7 +290,13 @@ mod platform_tests {
           .route("/v1/chat/completions",post(|headers:HeaderMap,Json(body):Json<Value>|async move{
             assert_eq!(headers["authorization"],"Bearer fixture-machine");
             assert_eq!(body["model"],"vertex-chat");
-            assert_eq!(body["messages"][1]["content"],"hello");
+            let content = &body["messages"][1]["content"];
+            if content.is_array() {
+                assert_eq!(content[0],json!({"type":"input_audio","input_audio":{"format":"mp3","data":"SUQzBAAA"}}));
+                assert_eq!(content[1],json!({"type":"text","text":"context"}));
+            } else {
+                assert_eq!(content,"hello");
+            }
             assert_eq!(body["response_format"]["json_schema"]["schema"]["type"],"object");
             assert_eq!(body["max_tokens"],2048);
             assert!(body.get("thinking_config").is_none());
@@ -324,6 +330,20 @@ mod platform_tests {
             .unwrap();
             assert_eq!(result["answer"], "OK");
         }
+        scope(
+            "customer".into(),
+            "talk/turn".into(),
+            model.json::<Value>(
+                "transcribe",
+                vec![
+                    json!({"inlineData":{"mimeType":"audio/mpeg","data":"SUQzBAAA"}}),
+                    json!({"text":"context"}),
+                ],
+                json!({"type":"OBJECT"}),
+            ),
+        )
+        .await
+        .unwrap();
         assert_eq!(requests.load(Ordering::SeqCst), 1);
         assert!(scope(
             "customer".into(),

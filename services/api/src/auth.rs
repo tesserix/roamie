@@ -238,6 +238,8 @@ pub struct Customer {
     pub email: String,
     #[serde(default)]
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<String>,
     #[serde(skip_serializing, default, deserialize_with = "verified_email")]
     pub email_verified: bool,
 }
@@ -476,6 +478,7 @@ pub async fn require_customer(
             sub: "local-development".into(),
             email: "developer@roamie.invalid".into(),
             name: "Local traveller".into(),
+            picture: None,
             email_verified: false,
         });
         return Ok(private_response(next.run(request).await));
@@ -697,4 +700,11 @@ mod cognito_config_tests {
             .is_err());
         }
     }
+}
+
+#[test]
+fn customer_photo_survives_userinfo_without_exposing_verification_flags() {
+    let value = serde_json::json!({"sub":"test","email":"test@example.org","name":"Test","picture":"https://lh3.googleusercontent.com/a/photo"});
+    let customer: Customer = serde_json::from_value(value.clone()).unwrap();
+    assert_eq!(serde_json::to_value(customer).unwrap(), value);
 }

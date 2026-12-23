@@ -408,13 +408,13 @@ async fn shutdown() {
 async fn talk_turn(
     State(s): State<Arc<AppState>>,
     Extension(customer): Extension<auth::Customer>,
-    Json(req): Json<talk::TurnRequest>,
+    Json(mut req): Json<talk::TurnRequest>,
 ) -> Result<Json<talk::TurnResponse>> {
     req.utterance()?;
-    if let Some(audio) = &req.audio {
-        s.audio.verify(audio).await?;
-    }
     let ai = s.ai.as_ref().ok_or(Error::Unavailable("Translation"))?;
+    if let Some(audio) = &mut req.audio {
+        s.audio.verify(audio, ai.is_platform()).await?;
+    }
     let key = req.cache_key().map(|k| cache::key(&customer.sub, &k));
     if let Some(hit) = key.as_ref().and_then(|k| s.talk_turns.get(k)) {
         return Ok(Json(hit));

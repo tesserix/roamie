@@ -75,3 +75,15 @@ test.each<typeof Platform.OS>(['ios', 'android'])('%s hides account privacy acti
   expect(screen.queryByRole('link', {name:'Privacy policy'})).toBeNull();
   expect(screen.queryByRole('button', {name:'Delete my account'})).toBeNull();
 });
+
+test.each(['https://lh3.googleusercontent.com/a/photo', 'https://lh3.googleusercontent.com.evil.test/a/photo', undefined])('profile photo accepts only Google images and falls back on failure: %s', async picture => {
+  await session.accept({accessToken:'access',refreshToken:'refresh',expiresIn:600}, {sub:'traveller',email:'traveller@example.test',name:'Traveller',picture}, config, 'ios');
+  await render(<AccessibilityProvider><ProfileSettings /></AccessibilityProvider>);
+  if (picture === 'https://lh3.googleusercontent.com/a/photo') {
+    const image = screen.getByTestId('profile-photo');
+    expect(image.props.source.uri).toBe(picture);
+    await fireEvent(image, 'error');
+  }
+  expect(screen.queryByTestId('profile-photo')).toBeNull();
+  expect(screen.getByRole('button', {name:'Profile settings'})).toBeTruthy();
+});

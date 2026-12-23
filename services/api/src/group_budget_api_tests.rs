@@ -6,6 +6,7 @@ fn customer(name: &str) -> Customer {
         sub: format!("group-test-{name}"),
         email: format!("{name}@example.invalid"),
         name: name.into(),
+        picture: None,
         email_verified: true,
     }
 }

@@ -25,7 +25,7 @@ impl Gate {
         }
     }
 
-    pub async fn verify(&self, audio: &crate::talk::Audio) -> Result<()> {
+    pub async fn verify(&self, audio: &mut crate::talk::Audio, platform: bool) -> Result<()> {
         if audio.data.len() > MAX_ENCODED_BYTES * 4 / 3 + 4 {
             return Err(invalid_audio());
         }
@@ -41,17 +41,50 @@ impl Gate {
             .try_acquire_owned()
             .map_err(|_| Error::Unavailable("Speech detection"))?;
         let samples = decode_with_timeout(decode(data)).await?;
-        let speech = tokio::task::spawn_blocking(move || {
-            let _slot = slot;
-            has_speech(&samples)
+        let (_slot, samples) = tokio::task::spawn_blocking(move || {
+            if !has_speech(&samples)? {
+                return Err(Error::NoSpeech);
+            }
+            Ok((slot, samples))
         })
         .await
         .map_err(|_| Error::Unavailable("Speech detection"))??;
-        if speech {
-            Ok(())
-        } else {
-            Err(Error::NoSpeech)
+        if platform {
+            // Encode only the validated mono samples, never the original file or metadata.
+            let pcm = samples.into_iter().flat_map(i16::to_le_bytes).collect();
+            let mp3 = tokio::time::timeout(
+                DECODE_TIMEOUT,
+                transcode(
+                    pcm,
+                    &[
+                        "-nostdin",
+                        "-loglevel",
+                        "error",
+                        "-f",
+                        "s16le",
+                        "-ar",
+                        "16000",
+                        "-ac",
+                        "1",
+                        "-i",
+                        "pipe:0",
+                        "-codec:a",
+                        "libmp3lame",
+                        "-b:a",
+                        "32k",
+                        "-f",
+                        "mp3",
+                        "pipe:1",
+                    ],
+                    270_000,
+                ),
+            )
+            .await
+            .map_err(|_| Error::Unavailable("Speech encoding"))??;
+            audio.data = base64::engine::general_purpose::STANDARD.encode(mp3);
+            audio.mime_type = "audio/mpeg".into();
         }
+        Ok(())
     }
 }
 
@@ -78,8 +111,9 @@ async fn decode_with_timeout(
 }
 
 async fn decode(data: Vec<u8>) -> Result<Vec<i16>> {
-    let mut child = Command::new("ffmpeg")
-        .args([
+    let bytes = transcode(
+        data,
+        &[
             "-nostdin",
             "-hide_banner",
             "-loglevel",
@@ -102,7 +136,22 @@ async fn decode(data: Vec<u8>) -> Result<Vec<i16>> {
             "-f",
             "s16le",
             "pipe:1",
-        ])
+        ],
+        MAX_PCM_BYTES,
+    )
+    .await?;
+    if bytes.len() % 2 != 0 {
+        return Err(invalid_audio());
+    }
+    Ok(bytes
+        .chunks_exact(2)
+        .map(|sample| i16::from_le_bytes([sample[0], sample[1]]))
+        .collect())
+}
+
+async fn transcode(data: Vec<u8>, args: &[&str], limit: usize) -> Result<Vec<u8>> {
+    let mut child = Command::new("ffmpeg")
+        .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -125,24 +174,21 @@ async fn decode(data: Vec<u8>) -> Result<Vec<i16>> {
     let read = async {
         let mut bytes = Vec::new();
         stdout
-            .take((MAX_PCM_BYTES + 2) as u64)
+            .take((limit + 2) as u64)
             .read_to_end(&mut bytes)
             .await
             .map_err(|_| invalid_audio())?;
-        if bytes.len() > MAX_PCM_BYTES {
+        if bytes.len() > limit {
             return Err(invalid_audio());
         }
         Ok::<_, Error>(bytes)
     };
     let (_, bytes) = tokio::try_join!(write, read)?;
     let status = child.wait().await.map_err(|_| invalid_audio())?;
-    if !status.success() || bytes.is_empty() || bytes.len() % 2 != 0 {
+    if !status.success() || bytes.is_empty() {
         return Err(invalid_audio());
     }
-    Ok(bytes
-        .chunks_exact(2)
-        .map(|sample| i16::from_le_bytes([sample[0], sample[1]]))
-        .collect())
+    Ok(bytes)
 }
 
 fn has_speech(samples: &[i16]) -> Result<bool> {
@@ -194,6 +240,23 @@ fn has_speech(samples: &[i16]) -> Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    #[cfg(media_tests)]
+    async fn mobile_recordings_become_bounded_mp3_for_vertex() {
+        for data in [
+            include_bytes!("../testdata/speech-en.m4a").as_slice(),
+            include_bytes!("../testdata/speech-hi.m4a").as_slice(),
+        ] {
+            let mut audio = crate::talk::Audio {
+                mime_type: "audio/mp4".into(),
+                data: base64::engine::general_purpose::STANDARD.encode(data),
+            };
+            Gate::new().verify(&mut audio, true).await.unwrap();
+            assert!(audio.data.starts_with("SUQz") && audio.data.len() < 360_001);
+            assert_eq!(audio.mime_type, "audio/mpeg");
+        }
+    }
 
     #[tokio::test(start_paused = true)]
     async fn slow_decoder_finishes_instead_of_interrupting_a_conversation() {

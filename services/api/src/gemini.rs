@@ -214,12 +214,26 @@ async fn gateway_json<T: DeserializeOwned>(
 ) -> Result<T> {
     json_schema(&mut schema);
     let body = if gateway.is_platform() {
-        let text = parts
-            .iter()
-            .map(|part| part.get("text").and_then(Value::as_str))
-            .collect::<Option<Vec<_>>>()
-            .ok_or(Error::Unavailable("Gateway supports text only"))?
-            .join("\n");
+        let text = match parts.as_slice() {
+            [audio, context]
+                if audio["inlineData"]["mimeType"] == "audio/mpeg"
+                    && audio["inlineData"]["data"].is_string()
+                    && context["text"].is_string() =>
+            {
+                json!([
+                    {"type":"input_audio","input_audio":{"format":"mp3","data":audio["inlineData"]["data"]}},
+                    {"type":"text","text":context["text"]}
+                ])
+            }
+            _ => Value::String(
+                parts
+                    .iter()
+                    .map(|part| part.get("text").and_then(Value::as_str))
+                    .collect::<Option<Vec<_>>>()
+                    .ok_or(Error::Unavailable("Unsupported gateway content"))?
+                    .join("\n"),
+            ),
+        };
         json!({"model":"vertex-chat","max_tokens":2048,"temperature":0.2,
           "messages":[{"role":"system","content":system},{"role":"user","content":text}],
           "response_format":{"type":"json_schema","json_schema":{"name":"roamie_response","schema":schema}}})
