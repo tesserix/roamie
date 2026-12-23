@@ -154,4 +154,8 @@ run "production_google_preview" {
     condition     = alltrue([for c in aws_cognito_user_pool_client.clients : toset(c.supported_identity_providers) == toset(["Google"]) && !contains(c.explicit_auth_flows, "ALLOW_USER_SRP_AUTH")]) && aws_cognito_user_pool.users.admin_create_user_config[0].allow_admin_create_user_only
     error_message = "Preview must allow only Google federation and disable local sign-up."
   }
+  assert {
+    condition     = lookup(aws_cognito_identity_provider.google[0].attribute_mapping, "picture", "") == "picture" && alltrue([for c in aws_cognito_user_pool_client.clients : contains(c.read_attributes, "picture") && contains(c.write_attributes, "picture")])
+    error_message = "Google profile pictures must pass through Cognito to mobile clients."
+  }
 }

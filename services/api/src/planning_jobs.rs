@@ -341,6 +341,7 @@ mod tests {
             sub: subject.into(),
             email: "qa@example.test".into(),
             name: "QA".into(),
+            picture: None,
             email_verified: true,
         }
     }

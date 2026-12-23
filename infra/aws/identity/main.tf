@@ -69,7 +69,7 @@ resource "aws_cognito_identity_provider" "google" {
     client_secret    = data.aws_ssm_parameter.google_secret[0].value
     authorize_scopes = "openid email profile"
   }
-  attribute_mapping = { email = "email", email_verified = "email_verified", name = "name", username = "sub" }
+  attribute_mapping = { email = "email", email_verified = "email_verified", name = "name", picture = "picture", username = "sub" }
   lifecycle {
     # Cognito discovers these Google endpoints; they are not credential changes.
     ignore_changes = [
@@ -130,8 +130,8 @@ resource "aws_cognito_user_pool_client" "clients" {
     id_token      = "minutes"
     refresh_token = "days"
   }
-  read_attributes  = ["email", "email_verified", "identities", "name"]
-  write_attributes = ["email", "name"]
+  read_attributes  = ["email", "email_verified", "identities", "name", "picture"]
+  write_attributes = ["email", "name", "picture"]
   depends_on       = [aws_cognito_identity_provider.google, aws_cognito_identity_provider.apple]
   lifecycle { prevent_destroy = true }
 }

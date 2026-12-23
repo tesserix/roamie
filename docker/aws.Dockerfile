@@ -23,11 +23,12 @@ FROM aws AS smoke
 ENTRYPOINT ["/app/roamie-api"]
 
 
-# The production API has no media workers. Keep native codecs out of this image.
+# Talk turns require ffmpeg for bounded decoding and MP3 normalization.
 FROM python:3.13-slim-trixie@sha256:608ead88b4be5e5f73e861b3fc7cc07076c9565a907051140a252e4d7be36534 AS production
 RUN apt-get update && apt-get upgrade -y \
-    && apt-get install --no-install-recommends -y libstdc++6 libbrotli1 \
+    && apt-get install --no-install-recommends -y libstdc++6 libbrotli1 ffmpeg \
     && rm -rf /var/lib/apt/lists/*
+RUN ffmpeg -version >/dev/null && ffmpeg -loglevel error -f lavfi -i anullsrc=r=16000:cl=mono -t 0.1 -c:a libmp3lame -f mp3 - >/dev/null
 COPY infra/aws/bootstrap/requirements.txt /tmp/requirements.txt
 RUN python -m pip install --no-cache-dir --require-hashes -r /tmp/requirements.txt \
     && python -m pip uninstall -y pip && rm /tmp/requirements.txt

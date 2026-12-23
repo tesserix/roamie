@@ -1,5 +1,5 @@
 import { useState, useSyncExternalStore } from 'react';
-import { Modal, Pressable, ScrollView, Switch, View } from 'react-native';
+import { Image, Modal, Pressable, ScrollView, Switch, View } from 'react-native';
 import { Text } from '@/components/typography';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import FontAwesome from '@expo/vector-icons/FontAwesome';
@@ -15,13 +15,26 @@ import { signOut } from '@/lib/sign-out';
 import { ReminderSettings } from './reminder-settings';
 import { OfflineLanguages } from './offline-languages';
 
+function ProfilePhoto({ uri }: { uri?: string }) {
+  const [failed, setFailed] = useState(false);
+  if (!failed && typeof uri === 'string' && uri.length <= 2048 && /^https:\/\/lh[0-9]+\.googleusercontent\.com\/[^\s]+$/.test(uri)) {
+    return <Image testID="profile-photo" source={{ uri }} accessible={false} style={{ width: 40, height: 40, borderRadius: 20 }} onError={() => setFailed(true)} />;
+  }
+  return <ProfileIcon />;
+}
+
+function ProfileIcon() {
+  const c = useColors();
+  return <FontAwesome name="user-circle-o" size={24} color={c.text} accessible={false} />;
+}
+
 export function ProfileSettings() {
   const [open, setOpen] = useState(false);
   const customer = useSyncExternalStore(session.subscribe, session.current);
   const settings = useAccessibility(), c = useColors(), insets = useSafeAreaInsets();
   return <>
     <Pressable accessibilityRole="button" accessibilityLabel="Profile settings" onPress={() => setOpen(true)} style={({ pressed }) => ({ minWidth: 48, minHeight: 48, borderRadius: 24, backgroundColor: c.surface, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.7 : 1 })}>
-      <FontAwesome name="user-circle-o" size={24} color={c.text} accessible={false} />
+      <ProfilePhoto key={customer?.picture} uri={customer?.picture} />
     </Pressable>
     <Modal visible={open} animationType={settings.reducedMotion ? 'none' : 'slide'} onRequestClose={() => setOpen(false)}>
       <View accessibilityViewIsModal style={{ flex: 1, backgroundColor: c.background, paddingTop: insets.top }}>
@@ -33,6 +46,7 @@ export function ProfileSettings() {
         </View>
         <ScrollView contentContainerStyle={{ padding: space.lg, paddingTop: space.sm, paddingBottom: insets.bottom + space.lg, gap: space.lg }}>
           {customer && <View style={{ padding: space.md, gap: space.sm, borderRadius: radius.lg, backgroundColor: c.surface, borderWidth: 1, borderColor: c.border }}>
+            <ProfilePhoto key={customer.picture} uri={customer.picture} />
             <Text accessibilityRole="header" style={[font.headline, { color: c.text }]}>Account</Text>
             <Text style={[font.body, { color: c.muted }]}>{customer.email}</Text>
             <Pressable accessibilityRole="button" accessibilityLabel="Sign out" onPress={() => { setOpen(false); void signOut(); }} style={({ pressed }) => ({ minHeight: 48, paddingHorizontal: space.md, borderRadius: 14, borderWidth: 1, borderColor: c.border, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.7 : 1 })}>

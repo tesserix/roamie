@@ -426,6 +426,7 @@ mod queue_tests {
             sub: format!("mail-test-{}", Uuid::now_v7()),
             email: "owner@example.invalid".into(),
             name: "Alice".into(),
+            picture: None,
             email_verified: true,
         };
         let group = fixture(&state, &who).await;
