@@ -21,23 +21,35 @@ An internal iOS preview needs a registered UDID; use TestFlight for other tester
 
 ## TestFlight setup
 
-1. Create Roamie's own App Store Connect app for `app.tesserix.roamie`.
+1. Confirm the existing Roamie record in App Store Connect for `app.tesserix.roamie`.
 2. Set the repository variable `ROAMIE_ASC_APP_ID` to its numeric Apple ID.
 3. Set `EXPO_TOKEN` with access to `tesserix-org` and configure Roamie's Apple
    distribution certificate, provisioning profile and App Store Connect API key
-   using `npx eas-cli@22.2.0 credentials --platform ios`. Credentials belong in
+   using `npx eas-cli@28.5.0 credentials --platform ios`. Credentials belong in
    EAS or the approved secret store, never in Git or chat.
 4. Configure the GitHub `testflight` environment and any required reviewers.
-5. Run **TestFlight** on `main`. Preflight rejects a missing/non-numeric app ID
-   before spending a build. Verification runs, then a production iOS build is
-   awaited and its exact build ID is submitted. The workflow never uses `latest`.
-6. Check submission completion and Apple's processing in App Store Connect;
-   assign the build to the intended internal testing group. External testers may
-   need Apple's beta review. App Store release remains a separate reviewed action.
+5. Run **TestFlight** on `main`. The preflight reads the Apple record by
+   bundle ID using the EAS submission connection and checks the numeric ID.
+   If no app is visible, check the team, app access and Removed Apps before
+   changing credentials or assigning an ID. A provisioning profile can still
+   be valid when the store record is inaccessible.
+6. After mobile verification, the macOS runner uses local EAS Build with a
+   Google-only TestFlight profile, checks the signed app identifier and uploads
+   that exact IPA. Check Apple's processing and internal group access. App
+   Store review requires separate approval.
 
-The workflow creates its submission profile only inside the runner from the
-repository variable. No other product's store ID or provisioning profile is reused.
-EAS maintains remote build numbers and increments production artifacts.
+To repeat only the read-only access check, sign in to EAS and run from the
+repository root with `ROAMIE_ASC_APP_ID` set to the repository variable.
+
+```sh
+npx --yes --package=eas-cli@28.5.0 node scripts/ci/apple-access.mjs
+```
+
+The check uses the pinned CLI's credential resolver. Test its integration
+when upgrading the CLI. After correcting access, reuse a previously verified
+IPA with the same bundle and app ID if Apple has not received that build.
+From `apps/mobile`, run `npx --yes eas-cli@28.5.0 submit --platform ios --profile production --path "$IPA" --non-interactive --wait` with the exact signed path.
+Confirm Apple processing before telling testers the build is available.
 
 ### 2026-10-12 internal TestFlight update
 
