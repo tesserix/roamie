@@ -18,3 +18,6 @@ Tests exercise real decoding and speech detection. Translation-provider response
 The extended operator check uses three monochrome PNGs containing invented text.
 The station sign should yield Hindi lines. Both the cafe receipt and the statement
 contain one INR 100.00 purchase (10,000 minor units). Use synthetic fixtures only.
+
+The one-page statement PDF contains the same synthetic debit as the PNG. The
+media suite verifies rasterization and OCR before any model call.

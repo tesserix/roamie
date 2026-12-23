@@ -20,6 +20,7 @@ mod gemini;
 mod group_budget;
 mod group_budget_api;
 mod lang;
+mod local_media;
 mod mail;
 mod memories;
 mod money;
@@ -29,6 +30,7 @@ mod phrasebook;
 mod planning_jobs;
 mod privacy;
 mod receipts;
+mod regional_manager;
 mod runtime;
 mod signs;
 mod speech;
@@ -158,6 +160,8 @@ async fn main() -> anyhow::Result<()> {
     }
     let ocr = if runtime.ai && std::env::var("OCR_UPLOAD_URL").is_ok() {
         Some(ocr_from_env(&http)?)
+    } else if ai.as_ref().is_some_and(gemini::Gemini::is_platform) {
+        Some(ocr::Ocr::Local { scoped: false })
     } else {
         None
     };
@@ -378,7 +382,7 @@ fn ocr_from_env(http: &reqwest::Client) -> anyhow::Result<ocr::Ocr> {
         ocr::valid_tenant(&tenant),
         "OCR_TENANT must match ten_[A-Za-z0-9_]{{1,64}}"
     );
-    Ok(ocr::Ocr {
+    Ok(ocr::Ocr::Shared(Box::new(ocr::Shared {
         http: http.clone(),
         upload_base: var("OCR_UPLOAD_URL")?,
         job_base: var("OCR_JOB_URL")?,
@@ -387,7 +391,7 @@ fn ocr_from_env(http: &reqwest::Client) -> anyhow::Result<ocr::Ocr> {
         tenant,
         deadline: Duration::from_secs(env_or("OCR_DEADLINE_SECS", "40").parse()?),
         owner: None,
-    })
+    })))
 }
 
 async fn shutdown() {

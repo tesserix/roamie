@@ -64,11 +64,24 @@ settings can be present in the identity state.
 
 ## Scope
 
-Only structured text requests use the new Platform client. Voice, photos,
-agent decisions, travel MCP and the private trip manager require separate
-services. Background workers remain disabled. Do not release these journeys
-until their authenticated end-to-end checks pass. If acceptance fails, hold
-DNS and retain state and sanitized request IDs for investigation.
+The Mumbai API uses Platform chat completions for text, audio turns, OCR
+review, structured extraction and trip advice. Device voices remain first choice.
+The production image includes an eSpeak NG WAV fallback, Poppler and Tesseract
+(English, Hindi, Japanese and Thai). Each request runs in a fresh subprocess
+with a clean environment, a deadline and bounded input, address space and files.
+OCR accepts up to five PDF pages within the Lambda request size and time limits.
+Only redacted OCR evidence goes to the model. Review flags and amount checks
+still apply. Unsupported languages and unreadable files require manual entry.
+
+With Platform configured and no external manager, authenticated requests use
+the in-process manager. Saved database profiles are authoritative. Places or FX
+supply evidence, the gateway ranks it and a second call checks the proposed
+result. Review IDs identify these application runs. Trip tiers are suggested
+spending allocations, never live price quotes. Plans require dates, a budget
+and up to five stays. The planning POST leases and processes its own job because
+Lambda has no background worker. Check completion through the saved-job GET.
+Allergy safety, live transport directions and private photo analysis are outside
+this mode. The separate manager service, if configured, retains its own controls.
 
 ## GitHub Actions releases
 

@@ -206,19 +206,35 @@ impl Manager {
     }
 }
 
+pub fn authorize(state: &AppState, headers: &HeaderMap) -> Result<()> {
+    if crate::regional_manager::active(state)
+        || state
+            .trip_manager
+            .as_ref()
+            .is_some_and(|m| m.can_serve_customer(headers))
+    {
+        return Ok(());
+    }
+    Err(Error::Unavailable("Trip manager"))
+}
+
+pub async fn dispatch(state: &AppState, input: Request, subject: &str) -> Result<Value> {
+    if let Some(manager) = &state.trip_manager {
+        manager.recommend(input, subject).await
+    } else if crate::regional_manager::active(state) {
+        crate::regional_manager::advise(state, input).await
+    } else {
+        Err(Error::Unavailable("Trip manager"))
+    }
+}
+
 pub async fn recommend(
     State(state): State<Arc<AppState>>,
     Extension(customer): Extension<Customer>,
     headers: HeaderMap,
     Json(mut input): Json<Request>,
 ) -> Result<impl axum::response::IntoResponse> {
-    let manager = state
-        .trip_manager
-        .as_ref()
-        .ok_or(Error::Unavailable("Trip manager"))?;
-    if !manager.can_serve_customer(&headers) {
-        return Err(Error::Unavailable("Trip manager rollout validation"));
-    }
+    authorize(&state, &headers)?;
     let pool = &state
         .database
         .as_ref()
@@ -238,7 +254,7 @@ pub async fn recommend(
         return Err(Error::ProfileChanged);
     }
     input.profile = saved.snapshot()?;
-    let result = manager.recommend(input, &customer.sub).await?;
+    let result = dispatch(&state, input, &customer.sub).await?;
     if crate::travel_profiles::load(pool, &customer.sub, &trip_id)
         .await?
         .revision
