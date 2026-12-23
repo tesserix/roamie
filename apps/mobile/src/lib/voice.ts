@@ -1,6 +1,6 @@
 import { getLocales } from 'expo-localization';
 import * as Speech from 'expo-speech';
-import { createAudioPlayer, setAudioModeAsync } from 'expo-audio';
+import { createAudioPlayer, setAudioModeAsync, setIsAudioActiveAsync } from 'expo-audio';
 import { File, Paths } from 'expo-file-system';
 import { useSyncExternalStore } from 'react';
 import { synthesizeSpeech, type VoiceGender } from './api';
@@ -53,15 +53,21 @@ function setCurrent(key: string | null) {
 let speechRevision = 0;
 let finishSpeech: ((completed: boolean) => void) | null = null;
 
-export function speak(text: string, lang: string, key = text, gender?: VoiceGender): Promise<boolean> {
+export function speak(text: string, lang: string, key = text, gender?: VoiceGender, studioVoice = false): Promise<boolean> {
   stopSpeaking();
   const revision = speechRevision;
   return new Promise(resolve => {
     let finished = false;
+    let startup: ReturnType<typeof setTimeout> | undefined;
+    const activate = async () => {
+      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
+      if (!finished) await setIsAudioActiveAsync(true);
+    };
     let cleanup = () => {};
     const done = (completed: boolean) => {
       if (finished) return;
       finished = true;
+      clearTimeout(startup);
       clearTimeout(timeout);
       try { cleanup(); } catch { completed = false; }
       if (revision === speechRevision) { finishSpeech = null; setCurrent(null); }
@@ -73,6 +79,7 @@ export function speak(text: string, lang: string, key = text, gender?: VoiceGend
     const playGenerated = async () => {
       if (finished || revision !== speechRevision || generated) return;
       generated = true;
+      clearTimeout(startup);
       clearTimeout(timeout);
       timeout = setTimeout(() => { stopSpeaking(); done(false); }, 120000);
       const controller = new AbortController();
@@ -82,11 +89,13 @@ export function speak(text: string, lang: string, key = text, gender?: VoiceGend
       const file = new File(Paths.cache, `roamie-speech-${Date.now()}-${revision}.wav`);
       cleanup = () => { controller.abort(); if (file.exists) file.delete(); };
       file.write(audio.data, { encoding: 'base64' });
-      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
+      await activate();
       if (finished || revision !== speechRevision) { cleanup(); return; }
       const player = createAudioPlayer(file.uri);
       const subscription = player.addListener('playbackStatusUpdate', status => {
-        if (status.didJustFinish) done(true);
+        if (status.error) done(false);
+        else if (status.didJustFinish) done(true);
+        else if (status.playing) clearTimeout(startup);
       });
       cleanup = () => {
         controller.abort();
@@ -95,12 +104,15 @@ export function speak(text: string, lang: string, key = text, gender?: VoiceGend
         player.remove();
         if (file.exists) file.delete();
       };
+      startup = setTimeout(() => done(false), 10000);
       player.play();
     };
     const play = async () => {
       const online = await isOnline();
       if (finished || revision !== speechRevision) return;
       if (!online) {
+        await activate();
+        if (finished) return;
         setCurrent(key);
         done(await speakOffline(text, lang));
         return;
@@ -110,11 +122,43 @@ export function speak(text: string, lang: string, key = text, gender?: VoiceGend
       const voice = pickVoice(await voices, lang, region, gender);
       if (finished || revision !== speechRevision) return;
       setCurrent(key);
+      const preferStudio = studioVoice && [...text].length <= 1000;
+      if (preferStudio && voice) {
+        try {
+          await playGenerated();
+          return;
+        } catch {
+          if (finished) return;
+          cleanup();
+          cleanup = () => {};
+          generated = false;
+          clearTimeout(startup);
+          clearTimeout(timeout);
+          timeout = setTimeout(() => stopSpeaking(), 60000);
+        }
+      }
       if (!voice) {
         await playGenerated();
         return;
       }
-      Speech.speak(text, { language: lang, voice, rate: RATE, onDone: () => done(true), onStopped: () => { if (!generated) done(false); }, onError: () => { void playGenerated().catch(() => done(false)); } });
+      await activate();
+      if (finished) return;
+      const fallback = () => {
+        if (finished || generated) return;
+        if (preferStudio) done(false);
+        else void playGenerated().catch(() => done(false));
+        void Promise.resolve(Speech.stop()).catch(() => {});
+      };
+      startup = setTimeout(fallback, 4000);
+      try {
+        Speech.speak(text, {
+          language: lang, voice, rate: RATE, useApplicationAudioSession: true,
+          onStart: () => { if (!generated) clearTimeout(startup); },
+          onDone: () => { if (!generated) done(true); },
+          onStopped: () => { if (!generated) done(false); },
+          onError: fallback,
+        });
+      } catch { fallback(); }
     };
     void play().catch(() => done(false));
   });

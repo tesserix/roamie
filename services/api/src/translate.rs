@@ -25,6 +25,7 @@ impl TextRequest {
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TextResponse {
+    pub studio_voice: bool,
     pub detected: Lang,
     pub translation: String,
     pub romanized: String,
@@ -121,7 +122,8 @@ pub async fn text(
         }
     };
     if let Some(book) = phrasebook {
-        if let Some(found) = book.recall(&detected, &req.to, body).await {
+        if let Some(mut found) = book.recall(&detected, &req.to, body).await {
+            found.studio_voice = ai.is_platform();
             return Ok(found);
         }
     }
@@ -155,6 +157,7 @@ pub async fn text(
         a.translation
     };
     let answer = TextResponse {
+        studio_voice: ai.is_platform(),
         romanized: pronunciation(&translation, &a.romanized),
         source_romanized: pronunciation(body, &a.source_romanized),
         alternatives: alternatives(&translation, a.alternatives),

@@ -207,7 +207,7 @@ export default function Talk() {
           theirText: fromMe ? res.translation : res.transcript,
           theirLang: fromMe ? res.target : res.detected,
           theirRoman: fromMe ? res.romanized : '',
-          translated: { text: res.translation, lang: res.target, romanized: res.romanized },
+          translated: { studioVoice: res.studioVoice, text: res.translation, lang: res.target, romanized: res.romanized },
           same: res.sameLanguage,
           voice: res.voice,
         },
@@ -228,7 +228,7 @@ export default function Talk() {
       if (focusedRef.current && !res.sameLanguage && !accessibilityRef.current.quiet && (!accessibilityRef.current.screenReader || automatic)) {
         playbackCanceled.current = false;
         setPhase('speaking');
-        const playback = speak(res.translation, res.target, undefined, playbackVoice(accessibilityRef.current.voice, res.voice));
+        const playback = speak(res.translation, res.target, undefined, playbackVoice(accessibilityRef.current.voice, res.voice), res.studioVoice);
         const played = await playback;
         if (!played && automatic?.()) setRecoveryNotice('Translation is on screen. Still listening.');
         if (!played && !automatic && focusedRef.current && !playbackCanceled.current) {
@@ -283,7 +283,7 @@ export default function Talk() {
     playbackCanceled.current = false;
     setNotice(null);
     setPhase('speaking');
-    const played = await speak(turn.translated.text, turn.translated.lang, undefined, playbackVoice(accessibilityRef.current.voice, turn.voice));
+    const played = await speak(turn.translated.text, turn.translated.lang, undefined, playbackVoice(accessibilityRef.current.voice, turn.voice), turn.translated.studioVoice);
     if (revision !== playbackRevision.current) return;
     if (!played && focusedRef.current && !playbackCanceled.current) setNotice('The translation is ready, but speech could not play. Tap Read aloud to retry or use Show them.');
     setPhase('idle');

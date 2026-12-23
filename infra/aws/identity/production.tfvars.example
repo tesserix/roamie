@@ -6,3 +6,7 @@ api_origin         = "https://roamie-api.tesserix.app"
 google_enabled     = true
 apple_enabled      = true
 refresh_token_days = 30
+
+# Existing production domain. Retain these values on subsequent identity applies.
+login_certificate_arn = "arn:aws:acm:us-east-1:838547582458:certificate/a6b9123a-e630-4c92-9654-87bab6a48a93"
+publish_login_domain  = true

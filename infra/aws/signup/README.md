@@ -12,7 +12,10 @@ and inspect the plan before applying. Build requires uv. Rebuild after
 changing code, dependencies or the RDS CA.
 
 Every five minutes a private function reads up to ten committed account
-insert references and timestamps using a short read-only transaction.
+inserts using a short read-only transaction. Each alert includes the display
+name, masked email, account ID, UTC signup time and audit reference. PostgreSQL
+masks the email before returning the row. Deleted accounts retain only the
+timestamp and reference. Keep access to the support channel restricted.
 The existing API database credential also has application write rights.
 Updates and repeat logins do not create signup events. Allow a minute
 for transactions to settle. The initial scan covers seven days.

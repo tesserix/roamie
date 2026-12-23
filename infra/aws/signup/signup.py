@@ -1,4 +1,4 @@
-"""Forward committed first-account inserts. The handler never receives user data."""
+"""Forward committed first-account inserts. Mask addresses before they leave PostgreSQL."""
 
 import json
 import re
@@ -8,10 +8,16 @@ from pathlib import Path
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 QUERY = """
-SELECT id, created_at FROM public.audit_events
-WHERE entity_type='accounts' AND operation='INSERT' AND database_actor='roamie_app'
-  AND id > %s AND created_at >= now() - interval '7 days'
-  AND created_at < now() - interval '1 minute'
+SELECT e.id, e.created_at, a.display_name,
+       CASE WHEN a.email ~ '^[^@[:space:]]+@[^@[:space:]]+$'
+            THEN CASE WHEN position('@' in a.email) > 2 THEN left(a.email, 1) ELSE '' END
+                 || '***@' || split_part(a.email, '@', 2)
+       END AS masked_email, a.subject
+FROM public.audit_events e
+LEFT JOIN public.accounts a ON a.subject = e.entity_id
+WHERE e.entity_type='accounts' AND e.operation='INSERT' AND e.database_actor='roamie_app'
+  AND e.id > %s AND e.created_at >= now() - interval '7 days'
+  AND e.created_at < now() - interval '1 minute'
 ORDER BY id LIMIT 10
 """
 HOST = "prod-postgres.cp20a0gocbpb.ap-south-1.rds.amazonaws.com"
@@ -31,7 +37,12 @@ def post(webhook, text):
         raise ValueError("Unexpected Slack destination")
     req = Request(
         webhook,
-        json.dumps({"text": text}).encode(),
+        json.dumps({
+            "text": "New Roamie signup · Production",
+            "blocks": [{"type": "section", "text": {"type": "plain_text", "text": text}}],
+            "unfurl_links": False,
+            "unfurl_media": False,
+        }).encode(),
         {"Content-Type": "application/json"},
     )
     with build_opener(RejectRedirects).open(req, timeout=4) as result:
@@ -40,11 +51,22 @@ def post(webhook, text):
 
 
 def deliver(rows, last, send, save):
-    for event, timestamp in rows:
+    for event, timestamp, name, masked_email, account in rows:
         if event <= last:
             continue
-        when = timestamp.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
-        send(f"New Roamie signup · Production · {when} · Reference #{event}")
+        when = timestamp.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        display = " ".join(
+            word for word in (name or "").split() if "@" not in word and "<!" not in word
+        )
+        identifier = account if account and "@" not in account else None
+        send(
+            "🎉 New Roamie signup · Production\n"
+            f"Display name: {display or 'Not available'}\n"
+            f"Email: {masked_email or 'Not available'}\n"
+            f"Account ID: {identifier or 'Not available'}\n"
+            f"Signed up (UTC): {when}\n"
+            f"Reference: #{event}"
+        )
         save(event)
         last = event
 

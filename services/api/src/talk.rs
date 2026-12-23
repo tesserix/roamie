@@ -103,6 +103,7 @@ impl TurnRequest {
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TurnResponse {
+    pub studio_voice: bool,
     pub mine: Lang,
     pub from_me: bool,
     pub detected: Lang,
@@ -362,6 +363,7 @@ pub async fn interpret(
         None
     };
     Ok(TurnResponse {
+        studio_voice: ai.is_platform(),
         mine,
         from_me,
         candidates: heard

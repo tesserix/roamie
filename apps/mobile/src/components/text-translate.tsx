@@ -135,12 +135,12 @@ export function TextTranslate({ mine, partner, bottom }: { mine: string; partner
               </Text>
             ) : null}
             <View style={[styles.row, { paddingTop: space.xs }]}>
-              <SpeakButton text={shownResult.translation} lang={to} />
+              <SpeakButton studioVoice={shownResult.studioVoice} text={shownResult.translation} lang={to} />
               <IconButton icon="square.and.arrow.up" label="Share or copy" onPress={() => Share.share({ message: shownResult.translation })} />
               <View style={{ flex: 1 }} />
               <Pressable
                 accessibilityRole="button"
-                onPress={() => setShown({ text: shownResult.translation, lang: to, romanized: shownResult.romanized })}
+                onPress={() => setShown({ studioVoice: shownResult.studioVoice, text: shownResult.translation, lang: to, romanized: shownResult.romanized })}
                 style={({ pressed }) => [styles.show, { backgroundColor: c.accent, opacity: pressed ? 0.8 : 1 }]}>
                 <Icon name="arrow.up.left.and.arrow.down.right" size={14} color={c.onAccent} />
                 <Text style={{ color: c.onAccent, fontWeight: '600', fontSize: 14 }}>Show them</Text>
@@ -159,7 +159,7 @@ export function TextTranslate({ mine, partner, bottom }: { mine: string; partner
                 <Text selectable style={[font.body, { color: c.text, flex: 1 }]}>
                   {alt}
                 </Text>
-                <SpeakButton text={alt} lang={to} tone="plain" />
+                <SpeakButton studioVoice={shownResult.studioVoice} text={alt} lang={to} tone="plain" />
               </View>
             ))}
           </View>

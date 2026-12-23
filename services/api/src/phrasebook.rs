@@ -188,6 +188,7 @@ async fn lookup(pool: &PgPool, from: &Lang, to: &Lang, text: &str) -> Result<Opt
         .await?;
     Ok(row.map(
         |(translation, romanized, source_romanized, alternatives)| TextResponse {
+            studio_voice: false,
             detected: from.clone(),
             translation,
             romanized,

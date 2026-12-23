@@ -65,8 +65,11 @@ settings can be present in the identity state.
 ## Scope
 
 The Mumbai API uses Platform chat completions for text, audio turns, OCR
-review, structured extraction and trip advice. Device voices remain first choice.
-The production image includes an eSpeak NG WAV fallback, Poppler and Tesseract
+review, structured extraction and trip advice. Roll out and verify the Platform
+`/v1/speech` route before deploying this API. Online translations marked
+`studioVoice` prefer Sulafat or Algieba through the global Vertex endpoint.
+If synthesis fails, mobile clients can use a matching installed voice.
+The production image includes Poppler and Tesseract
 (English, Hindi, Japanese and Thai). Each request runs in a fresh subprocess
 with a clean environment, a deadline and bounded input, address space and files.
 OCR accepts up to five PDF pages within the Lambda request size and time limits.
@@ -121,7 +124,7 @@ customer release. Passing the canary alone does not establish full readiness.
 | Account and groups | Cross-account isolation, stale writes, consent and deletion with disposable fixtures |
 | Text and itinerary | Regional model, source language, translation, conversation review and verified Places IDs |
 | Private trip manager | Manager-only specialist access, signed profile revision, live MCP evidence and both reviews |
-| Voice | Microphone capture, codec validation, transcription and speech synthesis where no device voice exists |
+| Voice | Microphone capture, codec validation, transcription, studio speech and device fallback |
 | Signs and finances | Tenant-scoped Document Intelligence, parser isolation, redaction and typed evidence review |
 | Video | Dedicated rendering capacity, bounded inputs and output delivery within client deadlines |
 | Privacy | Reachable privacy and account deletion information without opening unauthenticated API methods |
@@ -154,3 +157,33 @@ and refuses direct rendering because even a single synthetic photo exceeded the
 An extended check intentionally fails while these features are unavailable.
 Keep the editor unavailable until a suitably provisioned renderer passes real
 duration, output size, isolation and cleanup checks.
+## Short production login domain
+
+Production uses `login-roamie.tesserix.app`. Keep both login settings from
+`../identity/production.tfvars.example` for routine deployments. The steps
+below describe initial provisioning.
+
+Keep the original Cognito return address registered throughout the rollout.
+The native app still receives `roamie:/auth/callback`. The pool issuer stays the same.
+Obtain production approval before making live changes.
+
+1. Register `https://login-roamie.tesserix.app/oauth2/idpresponse` as an additional
+   Google web OAuth redirect URI and Apple Services ID return URL. Add
+   `login-roamie.tesserix.app` to the Apple website domains.
+2. Verify the parent `tesserix.app` has a public A record. Issue and validate
+   an ACM certificate covering `login-roamie.tesserix.app` in **us-east-1**
+   in the production account. Set `login_certificate_arn` in the identity
+   production variables and explicitly set `publish_login_domain = false` for initial setup. Review the
+   identity plan for an additional domain on the existing Mumbai pool.
+   Stop on any replacement. Apply the approved plan.
+3. In Cloudflare create a DNS-only CNAME for `login-roamie` pointing to
+   `terraform output -raw login_dns_target` from the identity root. Verify
+   Cognito reports ACTIVE, DNS resolves to the target and TLS is valid.
+   Test both providers with the new endpoints in a production acceptance build.
+4. Keep the prefix domain active for existing builds. The current release
+   constructs endpoints from its bundled host. Clients fetching configuration
+   from the API need to trust the new origin before the switch.
+   Keep the certificate ARN set, set `publish_login_domain = true`, review
+   and apply the approved identity plan, then re-plan and deploy the production
+   API to pick up the updated SSM origin. Verify `/v1/auth/config` returns
+   the branded authorize and token endpoints and retest both providers on both platforms.

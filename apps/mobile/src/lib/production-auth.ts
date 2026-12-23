@@ -1,6 +1,6 @@
 import type { AuthConfig } from './auth-client';
 
-const origin = 'https://roamie-production-838547582458.auth.ap-south-1.amazoncognito.com';
+const origin = 'https://login-roamie.tesserix.app';
 const developmentPool = 'ap-south-1_ziaXoE5Ax';
 
 export function trustedProductionLogin(config: AuthConfig, pinnedIssuer: string | undefined): boolean {

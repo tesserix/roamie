@@ -110,7 +110,39 @@ async fn decode_with_timeout(
         })?
 }
 
+// RoamieCapture already writes mono 16 kHz signed 16-bit PCM on both platforms.
+// Only this exact layout can skip the external decoder. VAD and MP3 encoding still run.
+fn native_pcm(data: &[u8]) -> Option<Vec<i16>> {
+    let pcm = data.get(44..)?;
+    if pcm.is_empty()
+        || pcm.len() > MAX_PCM_BYTES
+        || pcm.len() % 2 != 0
+        || &data[..4] != b"RIFF"
+        || data[4..8] != ((data.len() - 8) as u32).to_le_bytes()
+        || &data[8..20] != b"WAVEfmt \x10\0\0\0"
+        || data[20..24] != [1, 0, 1, 0]
+        || data[24..28] != 16000_u32.to_le_bytes()
+        || data[28..32] != 32000_u32.to_le_bytes()
+        || data[32..36] != [2, 0, 16, 0]
+        || &data[36..40] != b"data"
+        || data[40..44] != (pcm.len() as u32).to_le_bytes()
+    {
+        return None;
+    }
+    Some(samples_from_pcm(pcm))
+}
+
+fn samples_from_pcm(bytes: &[u8]) -> Vec<i16> {
+    bytes
+        .chunks_exact(2)
+        .map(|v| i16::from_le_bytes([v[0], v[1]]))
+        .collect()
+}
+
 async fn decode(data: Vec<u8>) -> Result<Vec<i16>> {
+    if let Some(samples) = native_pcm(&data) {
+        return Ok(samples);
+    }
     let bytes = transcode(
         data,
         &[
@@ -143,10 +175,7 @@ async fn decode(data: Vec<u8>) -> Result<Vec<i16>> {
     if bytes.len() % 2 != 0 {
         return Err(invalid_audio());
     }
-    Ok(bytes
-        .chunks_exact(2)
-        .map(|sample| i16::from_le_bytes([sample[0], sample[1]]))
-        .collect())
+    Ok(samples_from_pcm(&bytes))
 }
 
 async fn transcode(data: Vec<u8>, args: &[&str], limit: usize) -> Result<Vec<u8>> {
@@ -240,6 +269,20 @@ fn has_speech(samples: &[i16]) -> Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn direct_pcm_is_limited_to_exact_native_wav_layout() {
+        let mut file = b"RIFF\x28\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\x3e\0\0\0\x7d\0\0\x02\0\x10\0data\x04\0\0\0\x01\0\xff\xff".to_vec();
+        assert_eq!(native_pcm(&file), Some(vec![1, -1]));
+        for index in 0..44 {
+            file[index] ^= 1;
+            assert!(native_pcm(&file).is_none());
+            file[index] ^= 1;
+        }
+        assert!(native_pcm(&file[..43]).is_none());
+        file.push(0);
+        assert!(native_pcm(&file).is_none());
+    }
 
     #[tokio::test]
     #[cfg(media_tests)]
