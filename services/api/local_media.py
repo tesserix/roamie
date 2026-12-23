@@ -13,7 +13,7 @@ import time
 DEADLINE = time.monotonic() + 12
 
 
-def execute(args, data, limit):
+def execute(args, data, limit, *, extra_env=None):
     # An anonymous file bounds native output even on malformed or dense input.
     with tempfile.TemporaryFile() as output:
         subprocess.run(
@@ -27,6 +27,7 @@ def execute(args, data, limit):
                 "PATH": os.environ["PATH"],
                 "OMP_THREAD_LIMIT": "1",
                 "LANG": "C.UTF-8",
+                **(extra_env or {}),
             },
         )
         if output.tell() > limit:
@@ -40,11 +41,16 @@ def speech(data, language, gender):
         raise ValueError()
     voice = {"zh": "cmn", "no": "nb"}.get(language, language)
     voice += "+f3" if gender == "female" else "+m3"
-    wav = execute(
-        ["espeak-ng", "--stdin", "--stdout", "-b", "1", "-s", "152", "-v", voice],
-        data,
-        2097152,
-    )
+    # Ubuntu's audio backend otherwise allocates a large shared file even for stdout.
+    with tempfile.NamedTemporaryFile() as config:
+        config.write(b"enable-shm = no\n")
+        config.flush()
+        wav = execute(
+            ["espeak-ng", "--stdin", "--stdout", "-b", "1", "-s", "152", "-v", voice],
+            data,
+            2097152,
+            extra_env={"PULSE_CLIENTCONFIG": config.name},
+        )
     if (
         len(wav) <= 44
         or wav[:4] != b"RIFF"
