@@ -5,11 +5,17 @@ import { translateSign } from '../api';
 
 jest.mock('../voice', () => ({ stopSpeaking: jest.fn() }));
 jest.mock('expo-image', () => ({ Image: () => null }));
-jest.mock('expo-image-picker', () => ({ launchImageLibraryAsync: jest.fn(async () => ({ canceled: false, assets: [{ uri: 'file:///IMG_0001.HEIC', width: 3024, height: 4032, mimeType: 'image/heic' }] })) }));
+jest.mock('expo-image-picker', () => ({
+  requestCameraPermissionsAsync: jest.fn(async () => ({ granted: true })),
+  launchCameraAsync: jest.fn(async () => ({ canceled: false, assets: [{ uri: 'file:///camera.jpg', width: 1920, height: 1080 }] })),
+  launchImageLibraryAsync: jest.fn(async () => ({ canceled: false, assets: [{ uri: 'file:///IMG_0001.HEIC', width: 3024, height: 4032, mimeType: 'image/heic' }] })) }));
 jest.mock('expo-image-manipulator', () => {
-  const image = { width: 1536, height: 2048, release: () => undefined, saveAsync: async () => ({ uri: 'file:///cache/photo.jpg', width: 1536, height: 2048, base64: '/9j/JPEG' }) };
-  const context = { resize: () => context, renderAsync: async () => image, release: () => undefined };
-  return { SaveFormat: { JPEG: 'jpeg' }, ImageManipulator: { manipulate: () => context } };
+  return { SaveFormat: { JPEG: 'jpeg' }, ImageManipulator: { manipulate: () => {
+    let cropped = false;
+    const image = { width: 1536, height: 2048, release: () => undefined, saveAsync: async () => ({ uri: 'file:///cache/photo.jpg', width: 1536, height: 2048, base64: cropped ? 'CROP' : '/9j/JPEG' }) };
+    const context = { crop: () => { cropped = true; return context; }, resize: () => context, renderAsync: async () => image, release: () => undefined };
+    return context;
+  } } };
 });
 jest.mock('../api', () => ({ ApiError: class extends Error {}, translateSign: jest.fn(async () => ({ detected: 'ja', gist: 'Exit', lines: [], reviewRequired: true })) }));
 jest.mock('../../components/ui', () => {
@@ -98,4 +104,42 @@ test('camera reports the detected language, readable translation and AI explanat
   expect(screen.getByText('Odisha')).toBeTruthy();
   expect(screen.getByText('AI explanation')).toBeTruthy();
   expect(screen.getByText('The passage introduces Odisha.')).toBeTruthy();
+});
+
+test.each(['Take a photo', 'Choose from photos'])('crop before upload with %s', async (action) => {
+  jest.mocked(translateSign).mockClear();
+  await render(<CameraTranslate mine="en" bottom={0} />);
+  const press = (name: string) => fireEvent.press(screen.getByRole('button', { name }));
+  await press('Crop before translating');
+  await press(action);
+  await screen.findByText('Crop photo');
+  expect(translateSign).not.toHaveBeenCalled();
+  await press('Translate selection');
+  await screen.findByText('Exit');
+  expect(translateSign).toHaveBeenCalledWith('CROP', 'image/jpeg', 'en', undefined, expect.any(AbortSignal));
+});
+
+test('reuse only the same photo and direction, including after cancelling crop', async () => {
+  jest.mocked(translateSign).mockClear();
+  await render(<CameraTranslate mine="en" bottom={0} />);
+  const press = (name: string) => fireEvent.press(screen.getByRole('button', { name }));
+  await press('Choose from photos');
+  await screen.findByText('Exit');
+  await press('To · English');
+  await press('hi');
+  await screen.findByText('Exit');
+  await press('To · Hindi');
+  await press('en');
+  await screen.findByText('Exit');
+  expect(translateSign).toHaveBeenCalledTimes(2);
+  await press('Crop');
+  await press('Cancel');
+  expect(screen.getByText('Exit')).toBeTruthy();
+  await press('Crop');
+  await press('Translate selection');
+  await screen.findByText('Exit');
+  expect(translateSign).toHaveBeenCalledTimes(3);
+  await press('Photos');
+  await screen.findByText('Exit');
+  expect(translateSign).toHaveBeenCalledTimes(4);
 });
