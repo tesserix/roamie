@@ -26,7 +26,12 @@ function analytics(): PostHog | null {
     app_version: Constants.expoConfig?.version ?? '',
   };
   client = new Client(key, {
-    before_send: event => event && { ...event, properties: { ...event.properties, ...tags } },
+    // Launch links can carry the sign-in code, so no URL property is ever sent.
+    before_send: event => {
+      if (!event) return event;
+      const { url, $current_url, $referrer, $referring_domain, ...properties } = event.properties ?? {};
+      return { ...event, properties: { ...properties, ...tags } };
+    },
     host: 'https://eu.i.posthog.com',
     persistence: 'file',
     customStorage: require('@react-native-async-storage/async-storage').default,
