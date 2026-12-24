@@ -96,3 +96,30 @@ resource "aws_lambda_function" "photo" {
     }
   }
 }
+
+# The environment-protected publisher can run synthetic checks only on this worker.
+resource "aws_lambda_permission" "photo_smoke" {
+  count         = var.ocr_image == null ? 0 : 1
+  statement_id  = "RoamieHostedPhotoSmoke"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.photo[0].function_name
+  principal     = "arn:aws:iam::838547582458:role/roamie-production-deploy"
+}
+
+resource "aws_cloudwatch_metric_alarm" "photo" {
+  for_each = var.ocr_image == null ? {} : {
+    Errors    = { statistic = "Sum", threshold = 1 }
+    Throttles = { statistic = "Sum", threshold = 1 }
+    Duration  = { statistic = "Maximum", threshold = 9000 }
+  }
+  alarm_name          = "roamie-production-photo-ocr-${each.key}"
+  namespace           = "AWS/Lambda"
+  metric_name         = each.key
+  statistic           = each.value.statistic
+  dimensions          = { FunctionName = aws_lambda_function.photo[0].function_name }
+  threshold           = each.value.threshold
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  period              = 60
+  evaluation_periods  = 1
+  treat_missing_data  = "notBreaching"
+}

@@ -6,7 +6,7 @@ on:
       operation:
         description: Verify OIDC, publish the first image, or update the existing API
         type: choice
-        options: [verify, publish, deploy, publish-embeddings, publish-ocr]
+        options: [verify, publish, deploy, publish-embeddings, publish-ocr, smoke-ocr]
         required: true
         default: verify
 permissions: {}
@@ -66,8 +66,6 @@ jobs:
           arn=$(aws sts get-caller-identity --query Arn --output text)
           [[ "$arn" == "arn:aws:sts::$AWS_ACCOUNT_ID:assumed-role/roamie-production-deploy/roamie-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" ]]
           echo "Verified Roamie production OIDC in $AWS_REGION" >> "$GITHUB_STEP_SUMMARY"
-      - name: Publish immutable image
-        if: inputs.operation != 'verify'
         run: |
           set -euo pipefail
           registry="$AWS_ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com"
