@@ -600,7 +600,7 @@ pub async fn interpret(
                 return Err(Error::Invalid(
                     "We could not interpret that clearly. Please repeat or type a simpler phrase."
                         .into(),
-                ))
+                ));
             }
         }
         Some(model)

@@ -88,7 +88,9 @@ export function CameraTranslate({ mine, bottom }: { mine: string; bottom: number
     setRead({ status: 'reading' });
     try {
       const result = await translateSign(p.base64, p.mimeType, target, source || undefined, controller.signal);
-      if (!controller.signal.aborted) setRead({ status: 'ready', ...result });
+      if (controller.signal.aborted) return;
+      setOverlay(!result.reviewRequired && result.lines.length <= 12);
+      setRead({ status: 'ready', ...result });
     } catch (e) {
       if (controller.signal.aborted) return;
       setRead({ status: 'error', message: e instanceof ApiError ? e.message : 'Something went wrong. Please try again.' });
@@ -146,7 +148,7 @@ export function CameraTranslate({ mine, bottom }: { mine: string; bottom: number
 
   // Fit the photo to the column width, but never taller than half the screen.
   const maxW = width - space.md * 2;
-  const scale = Math.min(maxW / photo.width, (height * 0.5) / photo.height);
+  const scale = Math.min(maxW / photo.width, (height * 0.36) / photo.height);
   const w = photo.width * scale;
   const h = photo.height * scale;
   const ready = read.status === 'ready' ? read : null;
@@ -155,12 +157,12 @@ export function CameraTranslate({ mine, bottom }: { mine: string; bottom: number
   return (
     <ScrollView contentContainerStyle={{ padding: space.md, gap: space.md, paddingBottom: bottom }}>
       {languages}
-          {ready?.reviewRequired ? (
-            <View accessibilityRole="alert" style={[styles.notice, { backgroundColor: c.warnSoft }]}>
-              <Icon name="exclamationmark.triangle" size={18} color={c.warn} />
-              <Text style={[font.caption, { color: c.warn, flex: 1 }]}>Some text is uncertain. Check the original photo before relying on this translation.</Text>
-            </View>
-          ) : null}
+      {ready?.reviewRequired ? (
+        <View accessibilityRole="alert" style={[styles.notice, { backgroundColor: c.warnSoft }]}>
+          <Icon name="exclamationmark.triangle" size={18} color={c.warn} />
+          <Text style={[font.caption, { color: c.warn, flex: 1 }]}>Some text is uncertain. Check the original photo before relying on this translation.</Text>
+        </View>
+      ) : null}
       <View style={[styles.frame, { width: w, height: h, borderColor: c.border }]}>
         <Image source={{ uri: photo.uri }} style={{ width: w, height: h }} contentFit="cover" accessibilityLabel="Your photo" />
         {labels.map(({ fontSize, ...box }, i) => (
@@ -180,7 +182,7 @@ export function CameraTranslate({ mine, bottom }: { mine: string; bottom: number
       </View>
 
       <View style={styles.actions}>
-        {ready ? <Chip label="Original" icon="eye" selected={!overlay} onPress={() => setOverlay((o) => !o)} /> : null}
+        {ready ? <Chip label={overlay ? "Original" : "Show translation"} icon="eye" selected={!overlay} onPress={() => setOverlay((o) => !o)} /> : null}
         <Chip label="New photo" icon="camera.fill" onPress={() => take(true)} />
         <Chip label="Photos" icon="photo" onPress={() => take(false)} />
       </View>
@@ -216,7 +218,7 @@ export function CameraTranslate({ mine, bottom }: { mine: string; bottom: number
                     {l.romanized ? `  ·  ${l.romanized}` : ''}
                   </Text>
                 </View>
-                <SpeakButton text={l.translation} lang={to} id={`sign-${i}`} tone="plain" />
+                {l.translation.trim() ? <SpeakButton text={l.translation} lang={to} id={`sign-${i}`} tone="plain" /> : null}
               </View>
             ))}
           </View>

@@ -121,18 +121,56 @@ pub async fn translate(
     if found.is_empty() {
         return Err(Error::Unreadable);
     }
-    let numbered = found
-        .iter()
-        .enumerate()
-        .map(|(i, l)| format!("{i}: {}", crate::documents::redact(&l.text)))
-        .collect::<Vec<_>>()
-        .join("\n");
+    let numbered = numbered_lines(&found);
     let review = jev
         .document_review(json!({"purpose":"sign translation", "text":numbered, "status":extraction.status,"minimum_confidence":minimum_confidence,"review_required":source_review}))
         .await?;
     if review.choice() == Decision::Retake {
         return Err(Error::Unreadable);
     }
+    // Keep structured responses within the gateway token budget. Indexes are
+    // local to each batch, so a missing line cannot shift the following page.
+    let mut lines = Vec::with_capacity(found.len());
+    let mut gists = Vec::new();
+    let mut detected = None;
+    let mut review_required = source_review || review.choice() == Decision::Review;
+    for chunk in found.chunks(16) {
+        let (answer, uncertain) = translate_lines(ai, req, chunk).await?;
+        let language = Lang::parse(&answer.language)
+            .ok_or_else(|| Error::Upstream("unknown photo language".into()))?;
+        detected.get_or_insert(language);
+        review_required |= uncertain;
+        let gist = answer.gist.trim().to_owned();
+        if !gist.is_empty() && !gists.contains(&gist) {
+            gists.push(gist);
+        }
+        lines.extend(merge(chunk.to_vec(), answer.lines));
+    }
+    Ok(SignResponse {
+        detected: detected.ok_or(Error::Unreadable)?,
+        gist: gists.join(" "),
+        lines,
+        review_required,
+        ocr_job_id: extraction.job_id,
+        review,
+    })
+}
+
+fn numbered_lines(found: &[Line]) -> String {
+    found
+        .iter()
+        .enumerate()
+        .map(|(i, l)| format!("{i}: {}", crate::documents::redact(&l.text)))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+async fn translate_lines(
+    ai: &Gemini,
+    req: &SignRequest,
+    found: &[Line],
+) -> Result<(Answer, bool)> {
+    let numbered = numbered_lines(found);
     let schema = json!({
         "type": "OBJECT",
         "properties": {
@@ -150,6 +188,7 @@ pub async fn translate(
         },
         "required": ["language", "gist", "lines"]
     });
+    let source = req.from.as_ref().map_or("auto", Lang::name);
     let contents = vec![
         Gemini::text(format!(
             "Target language: {} ({}). Write the gist and each translation in this language.",
@@ -175,6 +214,9 @@ pub async fn translate(
             || req.to.conflicts(&answer.gist)
     };
     let incomplete = |answer: &Answer| {
+        if answer.lines.len() != found.len() {
+            return true;
+        }
         found.iter().enumerate().any(|(index, _)| {
             !answer
                 .lines
@@ -218,17 +260,8 @@ pub async fn translate(
             "Photo translation in the selected language",
         ));
     }
-    let review_required = source_review || review.choice() == Decision::Review || incomplete(&a);
-    let detected = Lang::parse(&a.language)
-        .ok_or_else(|| Error::Upstream(format!("unknown language {:?}", a.language)))?;
-    Ok(SignResponse {
-        detected,
-        gist: a.gist.trim().to_string(),
-        lines: merge(found, a.lines),
-        review_required,
-        ocr_job_id: extraction.job_id,
-        review,
-    })
+    let uncertain = incomplete(&a);
+    Ok((a, uncertain))
 }
 
 impl SignResponse {

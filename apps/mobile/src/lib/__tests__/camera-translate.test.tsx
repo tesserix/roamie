@@ -1,5 +1,5 @@
 import { expect, jest, test } from '@jest/globals';
-import { fireEvent, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { CameraTranslate } from '../../components/camera-translate';
 import { translateSign } from '../api';
 
@@ -68,4 +68,20 @@ test('one Vietnamese photo can be read in English, Hindi and Odia without recapt
     await screen.findByText('Exit');
     expect(translateSign).toHaveBeenLastCalledWith('/9j/JPEG', 'image/jpeg', next, 'vi', expect.any(AbortSignal));
   }
+});
+
+test('a delayed result never replaces a newer language selection', async () => {
+  let finish!: (answer: Awaited<ReturnType<typeof translateSign>>) => void;
+  jest.mocked(translateSign).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+    .mockResolvedValueOnce({ detected: 'vi', gist: 'निकास', lines: [] });
+  await render(<CameraTranslate mine="en" bottom={0} />);
+  const press = (name: string) => fireEvent.press(screen.getByRole('button', { name }));
+  await press('Choose from photos');
+  await screen.findByText('Reading the text…');
+  await press('To · English');
+  await press('hi');
+  await screen.findByText('निकास');
+  await act(async () => { finish({ detected: 'vi', gist: 'Exit', lines: [] }); });
+  expect(screen.queryByText('Exit')).toBeNull();
+  expect(screen.getByText('निकास')).toBeTruthy();
 });
