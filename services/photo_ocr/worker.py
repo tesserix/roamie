@@ -70,6 +70,7 @@ def process(event, scan, get, put, *, documents=False):
 
     best = None
     best_score = 0
+    bounds = None
     expired = False
     for layout in (("6",) if mime == "application/pdf" else ("6", "11")):
         try:
@@ -88,6 +89,16 @@ def process(event, scan, get, put, *, documents=False):
             continue
         except subprocess.SubprocessError:
             continue
+        # Sparse layout uses full-frame context for a second script estimate.
+        # Only compare words in the same region, excluding browser controls.
+        if bounds:
+            top, bottom = bounds
+            for page in candidate["pages"]:
+                page["observations"] = [
+                    item for item in page["observations"]
+                    if top <= sum(p["y"] for p in item["polygon"]["points"]) / 2 <= bottom
+                ]
+        bounds = candidate.pop("focus_bounds", None)
         score = quality(candidate) if documents else photo_score(candidate, hint)
         if score > best_score:
             best, best_score = candidate, score
@@ -186,6 +197,7 @@ def recognize(data, mime, source, layout, *, focus=True):
         raise ValueError()
     document = json.loads(result.stdout)
     if top or bottom != height:
+        document["focus_bounds"] = (top / height, bottom / height)
         for page in document["pages"]:
             for item in page["observations"]:
                 for point in item["polygon"]["points"]:

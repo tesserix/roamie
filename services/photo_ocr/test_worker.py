@@ -135,3 +135,13 @@ class WorkerTests(unittest.TestCase):
         ])])
         result = process(EVENT | dict(source='auto'), Mock(side_effect=[original, clean]), lambda _: None, Mock())
         self.assertEqual(result['document'], clean)
+
+    def test_sparse_retry_keeps_only_text_inside_the_detected_paragraph(self):
+        def line(text, y):
+            return dict(text=text, confidence=.92, polygon=dict(points=[dict(y=y), dict(y=y+.04)]))
+        first = dict(POOR, focus_bounds=(.25, .8))
+        paragraph = line("Xin chào Việt Nam", .32)
+        retry = dict(pages=[dict(observations=[line("Search", .1), paragraph, line("Share", .9)])])
+        result = process(EVENT, Mock(side_effect=[first, retry]), lambda _: None, Mock())
+        self.assertEqual(result["document"]["pages"][0]["observations"], [paragraph])
+        self.assertNotIn("focus_bounds", result["document"])
