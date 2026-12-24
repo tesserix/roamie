@@ -78,6 +78,8 @@ export function speak(text: string, lang: string, key = text, gender?: VoiceGend
     let generated = false;
     const canSynthesize = [...text].length <= 1000;
     const preferStudio = studioVoice && canSynthesize;
+    const first = preferStudio && prepared?.voice === (gender ?? 'female') &&
+      prepared.text.length && text.startsWith(prepared.text) ? prepared : undefined;
     let audible = false;
     const studioFailed = () => {
       if (finished || !generated) return;
@@ -100,9 +102,13 @@ export function speak(text: string, lang: string, key = text, gender?: VoiceGend
       const controller = new AbortController();
       cleanup = () => controller.abort();
       startup = setTimeout(studioFailed, 23000);
-      const first = preferStudio && prepared?.voice === (gender ?? 'female') &&
-        prepared.text.length && text.startsWith(prepared.text) ? prepared : undefined;
-      const rest = first ? text.slice(first.text.length).trim() : '';
+      // Accept only an exact partition of the verified translation. Older
+      // servers provide no boundaries and still get one continuation.
+      const rest = first ? text.slice(first.text.length) : '';
+      const parts = first?.continuations;
+      const queue = Array.isArray(parts) && parts.length <= 3 &&
+        parts.every(part => typeof part === 'string' && part.trim()) && parts.join('') === rest
+        ? parts.map(part => part.trim()) : rest.trim() ? [rest.trim()] : [];
       const initial = first?.audio ?? await synthesizeSpeech(text, lang, gender, controller.signal, ...(traceId ? [traceId] as const : []));
       if (finished || !generated || revision !== speechRevision) return;
       clearTimeout(startup);
@@ -111,9 +117,11 @@ export function speak(text: string, lang: string, key = text, gender?: VoiceGend
 
       // At most one lookahead request. A stopped turn never starts the next
       // clip, and failure after playback starts never replays the first part.
-      let next: Promise<PreparedSpeech['audio'] | null> | undefined;
       const playClip = (audio: PreparedSpeech['audio'], index: number) => {
         if (finished || !generated || revision !== speechRevision) return;
+        const phrase = queue[index];
+        const next = phrase ? synthesizeSpeech(phrase, lang, gender, controller.signal,
+          ...(traceId ? [traceId] as const : [])).catch(() => null) : undefined;
         const file = new File(Paths.cache, `roamie-speech-${Date.now()}-${revision}-${index}.wav`);
         const remove = () => { if (file.exists) file.delete(); };
         cleanup = () => { controller.abort(); remove(); };
@@ -136,10 +144,9 @@ export function speak(text: string, lang: string, key = text, gender?: VoiceGend
             audible = true;
             clearTimeout(startup);
             release();
-            const pending = next;
-            next = undefined;
+
             startup = setTimeout(studioFailed, 23000);
-            void pending.then(clip => {
+            void next.then(clip => {
               clearTimeout(startup);
               if (!clip) studioFailed();
               else playClip(clip, index + 1);
@@ -150,11 +157,10 @@ export function speak(text: string, lang: string, key = text, gender?: VoiceGend
         startup = setTimeout(studioFailed, 4000);
         player.play();
       };
-      if (rest) next = synthesizeSpeech(rest, lang, gender, controller.signal, ...(traceId ? [traceId] as const : [])).catch(() => null);
       playClip(initial, 0);
     };
     const play = async () => {
-      const online = await isOnline();
+      const online = first?.text === text || await isOnline();
       if (finished || revision !== speechRevision) return;
       if (!online) {
         await activate();

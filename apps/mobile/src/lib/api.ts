@@ -30,7 +30,7 @@ async function call<T>(path: string, payload?: unknown, signal?: AbortSignal, mi
   }
 }
 
-export type PreparedSpeech = { text: string; voice: VoiceGender; audio: {data: string; mimeType: 'audio/wav'} };
+export type PreparedSpeech = { continuations?: string[]; text: string; voice: VoiceGender; audio: {data: string; mimeType: 'audio/wav'} };
 export type TurnResponse = {
   prepared?: PreparedSpeech;
   studioVoice?: boolean;
