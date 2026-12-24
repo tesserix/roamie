@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 use std::time::Duration;
 use uuid::Uuid;
 
+mod readiness;
 pub fn active(state: &AppState) -> bool {
     state.trip_manager.is_none()
         && state
@@ -245,10 +246,6 @@ pub async fn advise(state: &AppState, input: Request) -> Result<Value> {
 }
 
 async fn run(state: &AppState, input: Request) -> Result<Value> {
-    let ai = state
-        .ai
-        .as_ref()
-        .ok_or(Error::Unavailable("Trip manager"))?;
     let specialist = input.specialist.as_str();
     let request = input.request;
     let mut profile = input.profile;
@@ -257,6 +254,13 @@ async fn run(state: &AppState, input: Request) -> Result<Value> {
         .and_then(Value::as_str)
         .ok_or_else(invalid)?
         .to_string();
+    if matches!(specialist, "weather" | "entry-guidance") {
+        return readiness::check(state, &request, specialist, &revision).await;
+    }
+    let ai = state
+        .ai
+        .as_ref()
+        .ok_or(Error::Unavailable("Trip manager"))?;
     for key in ["subject", "selected_photo_ids", "trip_id", "revision"] {
         profile.remove(key);
     }
@@ -455,5 +459,36 @@ mod tests {
         assert!(ranked(&ids, &[0, 1, 4]).is_err());
         assert!(ranked(&ids, &[1, 1, 2]).is_err());
         assert!(ranked(&ids, &[0, 1]).is_err());
+    }
+}
+
+#[cfg(test)]
+mod readiness_tests {
+    use super::*;
+    #[tokio::test]
+    async fn japan_entry_guidance_needs_no_weather_or_model() {
+        let state = crate::tests::state("http://unused", "http://unused", None);
+        let input=serde_json::from_value(json!({"profile":{"revision":"rev"},"specialist":"entry-guidance","request":{"destination_country":"JP","destination":"Tokyo, Japan"}})).unwrap();
+        let answer = advise(&state, input).await.unwrap();
+        assert_eq!(answer["profile_revision"], "rev");
+        let fact = &answer["response"]["recommendations"][0];
+        assert_eq!(fact["entry"]["verification"], "unverified");
+        assert_eq!(
+            fact["source_url"],
+            "https://www.japan.travel/en/plan/visa-info/"
+        );
+    }
+    #[test]
+    fn tokyo_dates_use_local_midnight_and_report_missing_days() {
+        let data = json!({"properties":{"meta":{"updated_at":"2026-12-24T06:00:00Z"},"timeseries":[
+ {"time":"2026-12-25T14:00:00Z","data":{"instant":{"details":{"air_temperature":-10}}}},
+ {"time":"2026-12-25T15:00:00Z","data":{"instant":{"details":{"air_temperature":4}}}},
+ {"time":"2026-12-26T03:00:00Z","data":{"instant":{"details":{"air_temperature":12}}}}]}});
+        let dates = trips::dates("2026-12-26", "2026-12-27").unwrap();
+        let facts = super::readiness::forecast(&data, &dates, "JP").unwrap();
+        assert_eq!(facts[0]["weather"]["minimum_celsius"], 4.0);
+        assert_eq!(facts[0]["weather"]["maximum_celsius"], 12.0);
+        assert_eq!(facts[1]["weather"]["missing_dates"], json!(["2026-12-27"]));
+        assert!(super::readiness::forecast(&json!({}), &dates, "JP").is_err());
     }
 }

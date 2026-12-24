@@ -58,6 +58,13 @@ test('traveller creates a trip, adds a timed meal and reopens the saved calendar
  expect(screen.getByText('Kyoto → Osaka')).toBeTruthy();
  expect(screen.getByRole('button',{name:'Plan my days'})).toBeTruthy();
  expect(screen.getByRole('button',{name:'Find a destination photo'})).toBeTruthy();
+ expect(screen.getByRole('header',{name:'Make a postcard'})).toBeTruthy();
+ expect(screen.getByRole('button',{name:'Add my photos'})).toBeTruthy();
+ expect(screen.getByRole('button',{name:'Browse destination photos'})).toBeTruthy();
+ expect(screen.queryByText('A little adventure. A lot to remember.')).toBeNull();
+ expect(screen.getByRole('button',{name:'Create itinerary PDF'})).toBeDisabled();
+ await fireEvent.press(screen.getByRole('button',{name:/^Day 4,/}));
+ expect(screen.getByText('DAY 4 · Osaka, Japan')).toBeTruthy();
  const secondDay = screen.getByRole('button', { name: /^Day 2,/ });
  await fireEvent.press(secondDay);
  expect(secondDay.props.accessibilityState.selected).toBe(true);

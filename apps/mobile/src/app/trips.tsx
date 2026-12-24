@@ -133,6 +133,7 @@ function TripDetails({ trip, back }: { trip: Trip; back: () => void }) {
   const { width } = useWindowDimensions();
   const fontScale = useTextScale();
   const [day, setDay] = useState(0), [tab, setTab] = useState<'calendar' | 'memories'>('calendar'), [editor, setEditor] = useState<TripStop | 'new' | null>(null), [error, setError] = useState(''), [busy, setBusy] = useState(''), [seconds, setSeconds] = useState<60 | 90>(60), [video, setVideo] = useState<string | null>(null), [pdf, setPdf] = useState<string | null>(null), [suggested, setSuggested] = useState<MemoryPhoto[] | null>(null);
+  useEffect(()=>setPdf(null),[trip.updatedAt]);
   const [videoStage, setVideoStage] = useState<'preparing' | 'rendering' | null>(null);
   const [videoNotice, setVideoNotice] = useState('');
   const [options, setOptions] = useState<MemoryOptions>({theme:'postcard',soundtrack:'none',openingCaption:'',year:Number(trip.startDate.slice(0,4))});
@@ -143,6 +144,9 @@ function TripDetails({ trip, back }: { trip: Trip; back: () => void }) {
     memoryCapabilities(task.signal).then(result => { if (!task.signal.aborted) { setEditorReady(result.editorVersion >= 1); if (result.editorVersion < 1) setEditorError('The video editor is not available yet. Please try again later.'); } }).catch(() => { if (!task.signal.aborted) setEditorError('Cannot reach the video editor. Check your connection and retry.'); });
     return () => task.abort();
   }, [tab, trip.photos.length, capabilityAttempt]);
+  const scroll = useRef<ScrollView>(null);
+  const plannerY = useRef(0);
+  const hasStops = trip.days.some(d=>d.stops.length>0);
   const preview = useRef<View>(null), controller = useRef<AbortController | null>(null), alive = useRef(true), pendingPhotos = useRef<MemoryPhoto[]>([]);
   useEffect(() => { alive.current = true; return () => { alive.current = false; controller.current?.abort(); deletePhotos(store.accountId, trip.id, pendingPhotos.current); }; }, [store.accountId, trip.id]);
   async function work(label: string, run: (signal: AbortSignal) => Promise<void>) {
@@ -197,21 +201,21 @@ function TripDetails({ trip, back }: { trip: Trip; back: () => void }) {
       </Pressable>
       <ProfileSettings />
     </View>
-    <ScrollView style={{ marginBottom: TAB_CLEARANCE }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: space.md, paddingTop: 8, paddingBottom: 24, gap: 24 }}>
+    <ScrollView ref={scroll} style={{ marginBottom: TAB_CLEARANCE }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: space.md, paddingTop: 8, paddingBottom: 24, gap: 24 }}>
       <View style={{ gap: 10 }}>
         <Text accessibilityRole="header" style={[font.largeTitle, { color: c.text }]}>{trip.title}</Text>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}><Icon name="mappin.and.ellipse" size={18} color={c.accent} /><Text style={[font.body, { color: c.muted, flex: 1 }]}>{route}</Text></View>
         <Text style={[font.caption, { color: c.muted }]}>{dateLabel(trip.startDate, true)} – {dateLabel(trip.endDate, true)}</Text>
       </View>
       <View style={{ flexDirection: 'row', gap: 4, backgroundColor: c.surface, borderRadius: 18, padding: 4 }}>
-        {([{ key: 'calendar', label: 'Your days' }, { key: 'memories', label: 'Memories' }] as const).map(option => <Pressable key={option.key} accessibilityRole="tab" accessibilityLabel={option.label} accessibilityState={{ selected: tab === option.key }} onPress={() => setTab(option.key)} style={({ pressed }) => ({ flex: 1, minHeight: 48, borderRadius: 14, alignItems: 'center', justifyContent: 'center', padding: 10, backgroundColor: tab === option.key ? c.accent : 'transparent', opacity: pressed ? 0.7 : 1 })}>
+        {([{ key: 'calendar', label: 'Your days' }, { key: 'memories', label: 'Memories' }] as const).map(option => <Pressable key={option.key} accessibilityRole="tab" accessibilityLabel={option.label} accessibilityState={{ selected: tab === option.key }} onPress={() => { setTab(option.key); setPdf(null); }} style={({ pressed }) => ({ flex: 1, minHeight: 48, borderRadius: 14, alignItems: 'center', justifyContent: 'center', padding: 10, backgroundColor: tab === option.key ? c.accent : 'transparent', opacity: pressed ? 0.7 : 1 })}>
           <Text style={[font.body, { color: tab === option.key ? c.onAccent : c.muted, fontWeight: '600', textAlign: 'center' }]}>{option.label}</Text>
         </Pressable>)}
       </View>
       {busy && !(videoStage && tab === 'memories') ? <Card style={{ padding: 20, borderRadius: 24, gap: 14 }}><Text accessibilityRole="alert" style={[font.headline, { color: c.text }]}>{busy}</Text><Text style={[font.caption, { color: c.muted }]}>Keep Roamie open while this finishes.</Text><Button label="Cancel task" kind="secondary" onPress={() => controller.current?.abort()} /></Card> : null}
       {error ? <Card><Text accessibilityRole="alert" style={[font.body, { color: c.danger }]}>{error}</Text></Card> : null}
       {tab === 'calendar' ? <>
-        <View style={{gap:14}}>
+        <View onLayout={e=>{plannerY.current=e.nativeEvent.layout.y;}} style={{gap:14}}>
           <DestinationCover key={currentDestination} name={trip.stays?.find(stay=>stay.destination.label===currentDestination || stay.destination.name===currentDestination)?.destination.name ?? trip.destinationDetails?.name ?? currentDestination} photo={trip.photos[0]?.uri}/>
           <Text accessibilityRole="header" style={[font.title,{color:c.text}]}>Your itinerary</Text>
           <Text style={[font.body,{color:c.muted}]}>Compare three daily plans with sights, lunch, dinner and maps. Choose one to fill your calendar.</Text>
@@ -227,7 +231,7 @@ function TripDetails({ trip, back }: { trip: Trip; back: () => void }) {
           <View style={{ gap: 6 }}><Text accessibilityRole="header" style={[font.headline, { color: c.text }]}>{new Date(`${trip.days[day].date}T12:00:00`).toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' })}</Text><Text style={[font.body, { color: c.accent }]}>{currentDestination}</Text></View>
         </View>
         {day > 0 && trip.days[day].destination !== trip.days[day-1].destination ? <Text style={[font.caption, {color:c.muted}]}>Travel day · leave time to reach your next destination. Confirm transport separately.</Text> : null}
-        {!trip.days[day].stops.length && <Card style={{ padding: 20, borderRadius: 24, gap: 14 }}><Text style={[font.headline, { color: c.text }]}>A day full of possibilities</Text><Text style={[font.body, { color: c.muted }]}>Add your own spots, meals and little detours. Or let Roamie suggest a starting point.</Text></Card>}
+        {!trip.days[day].stops.length && <Card style={{ padding: 20, borderRadius: 24, gap: 14 }}><Text style={[font.headline, { color: c.text }]}>A day full of possibilities</Text><Text style={[font.body, { color: c.muted }]}>Compare daily sights and meals or add your own stops.</Text><Button label="Compare trip plans" disabled={!!busy} onPress={()=>{setShowManager(true);scroll.current?.scrollTo?.({y:plannerY.current,animated:true});}}/></Card>}
         {trip.days[day].stops.map(stop => <Card key={stop.id} style={{ padding: 20, borderRadius: 24, gap: 14 }}><Text style={[font.caption, { color: c.accent }]}>{stop.time} · {stop.minutes} MIN · {stop.kind.toUpperCase()}</Text><Text style={[font.title, { color: c.text }]}>{stop.title}</Text><Text style={[font.body, { color: c.muted }]}>{stop.note}</Text><Text style={[font.headline, { color: c.text }]}>{stop.costUnknown ? 'Cost not verified' : `Est. ${format(stop.costMinor, trip.currency)}`}</Text>{stop.place && <><Text style={[font.caption, { color: c.muted }]}>{stop.place.address} · Google Maps</Text>{stop.place.mapsUri && <Button label="Open in Maps" kind="secondary" onPress={() => { void work('Opening Maps…', async () => { await Linking.openURL(stop.place!.mapsUri); }); }} />}</>}
           {stop.transport.length > 0 && <><Text style={[font.headline, { color: c.text }]}>Getting here · estimates</Text>{stop.transport.map(t => <View key={t.mode} style={{ paddingVertical: 6 }}><Text style={{ color: c.text }}>{modeName[t.mode]} · {t.minutes ? `${t.minutes} min · ${format(t.costMinor, trip.currency)}` : 'Check availability'}</Text><Text style={[font.caption, { color: c.muted }]}>{t.note}</Text></View>)}</>}
           <View style={{ flexDirection: 'row', gap: 8 }}><Button label="Edit" kind="secondary" disabled={!!busy} onPress={() => setEditor(stop)} /><Button label="Remove" kind="secondary" disabled={!!busy} onPress={() => { void work('Saving…', () => store.save({ ...trip, days: trip.days.map((d, i) => i === day ? { ...d, stops: d.stops.filter(s => s.id !== stop.id) } : d) })); }} /></View>
@@ -245,7 +249,19 @@ function TripDetails({ trip, back }: { trip: Trip; back: () => void }) {
           </View>
 
         </Card>
-        <TripReadiness key={trip.updatedAt} trip={trip} />
+        <TripReadiness key={trip.id} trip={trip} />
+        {!suggested && <TripPostcard key={trip.id+day} trip={trip} day={day} addPhotos={()=>{
+          if(busy)return;
+          void work('Adding photos…',async signal=>{
+            const added=await choosePhotos(store.accountId,trip);
+            if(!added)return;
+            try {
+              if(signal.aborted||!alive.current)return deletePhotos(store.accountId,trip.id,added);
+              if(added.length+trip.photos.length>15)throw new Error('Keep up to 15 photos. Remove some in Memories first.');
+              await acceptPhotos([...added,...trip.photos]);
+            } catch(e){deletePhotos(store.accountId,trip.id,added);throw e;}
+          });
+        }}/>}
       </> : <>
         <Card style={{ padding: 20, borderRadius: 24, gap: 14 }}><Text style={[font.title, { color: c.text }]}>Trip memories</Text><Text style={[font.body, { color: c.muted }]}>Choose 1–15 photos, add a few words, and make something worth keeping.</Text><Button label="Choose photos" disabled={!!busy} onPress={() => pick(false)} />{Platform.OS === 'ios' && <><Button label="Suggest from trip dates" kind="secondary" disabled={!!busy} onPress={() => pick(true)} /><Text style={[font.caption, { color: c.muted }]}>Suggestions use up to 300 accessible photos from your trip dates on this phone. Review them before saving.</Text></>}</Card>
         {suggested && <Card style={{ padding: 20, borderRadius: 24, gap: 14 }}><Text style={[font.headline, { color: c.text }]}>Your selection · {suggested.length} photos</Text><Button label="Use these photos" disabled={!!busy} onPress={() => { void work('Saving photos…', () => acceptPhotos(suggested)); }} /><Button label="Discard selection" kind="secondary" onPress={() => { deletePhotos(store.accountId, trip.id, suggested); pendingPhotos.current = []; setSuggested(null); }} /></Card>}
@@ -306,7 +322,11 @@ function TripDetails({ trip, back }: { trip: Trip; back: () => void }) {
           </View>
         </View>}
       </>}
-      {(tab === 'calendar' || trip.photos.length > 0) && !suggested && <><Text style={[font.title, { color: c.text }]}>Made to keep. Made to share.</Text><TripMemoryCard ref={preview} trip={trip} day={day} album={tab === 'memories'} /><Button label={tab === 'calendar' ? 'Create itinerary PDF' : 'Create album PDF'} disabled={!!busy} onPress={exportPdf} /><Button label="Share this image" kind="secondary" disabled={!!busy} onPress={() => { void work('Making your share card…', shareCard); }} />{pdf && <Card style={{ padding: 20, borderRadius: 24, gap: 14 }}><Text style={{ color: c.text }}>Your PDF is saved in Roamie.</Text><Button label="Preview PDF" kind="secondary" onPress={() => { void work('Opening preview…', () => Print.printAsync({ uri: pdf })); }} /><Button label="Save or share PDF" onPress={() => { void work('Opening sharing…', () => shareFile(pdf, 'application/pdf')); }} /></Card>}</>}
+      {(tab === 'calendar' || trip.photos.length > 0) && !suggested && <>
+        {(tab==='memories'||trip.days[day].stops.length>0) && <><TripMemoryCard ref={preview} trip={trip} day={day} album={tab==='memories'}/><Button label={tab==='memories'?'Share album image':'Share day schedule'} kind="secondary" disabled={!!busy} onPress={()=>void work('Making your share card…',shareCard)}/></>}
+        {tab==='calendar' && !hasStops && <Text style={[font.body,{color:c.muted}]}>Choose a plan or add a stop to create your itinerary PDF.</Text>}
+        <Button label={tab === 'calendar' ? 'Create itinerary PDF' : 'Create album PDF'} disabled={!!busy || (tab==='calendar'&&!hasStops)} onPress={exportPdf} />
+        {pdf && <Card style={{ padding: 20, borderRadius: 24, gap: 14 }}><Text style={{ color: c.text }}>Your PDF is saved in Roamie.</Text><Button label="Preview PDF" kind="secondary" onPress={() => { void work('Opening preview…', () => Print.printAsync({ uri: pdf })); }} /><Button label="Save or share PDF" onPress={() => { void work('Opening sharing…', () => shareFile(pdf, 'application/pdf')); }} /></Card>}</>}
     </ScrollView>
     {editor && <StopEditor key={editor === 'new' ? 'new' : editor.id} trip={trip} day={day} original={editor === 'new' ? undefined : editor} close={() => setEditor(null)} saved={store.save} />}
   </View>;
