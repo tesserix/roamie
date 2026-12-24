@@ -26,10 +26,25 @@ spaces, dots, dashes, slashes, brackets and plus) or an email address.
 Writes never delay or fail a translation: each is a detached task, at most two
 in flight per pod (of its ten connections), dropped when that limit is reached
 or the database errors. Lookups serve text translation only, after the in-memory
-cache misses and the source is known, within 150 ms, otherwise the model
-answers. Only the most-used variant from the current `PROMPT_VERSION`, without a
-review flag and used at least three times, is served, so a one-off sentence
-never reaches another traveller. A faster answer still shows that a phrase was
+cache misses and the source is known, within the configured lookup
+budget, otherwise the model answers. PHRASEBOOK_RECALL_MS defaults to 150 ms
+and accepts 1 to 150 ms. Production Terraform sets 100 ms for the API.
+
+A traveller can reuse their own eligible text answer after the first successful
+write. Other travellers still need a variant used at least three times with
+a remaining ownership link. Select the most-used eligible variant for the
+current model and prompt version. Skip flagged variants. Matching preserves
+case, punctuation and numbers because a similar phrase can reverse a request
+or change a price. No vector search or separate embedding call is needed.
+
+Each API process caches successful source detections by traveller and trimmed
+input for 30 minutes, independently of the target. Manual selections never
+populate this cache. An automatic request after a restart still needs detection.
+Resolved text translations and typed turns have separate 30-minute caches.
+Each cache holds at most 2,048 answers. Identical in-flight misses wait for
+the first successful answer. Failure or cancellation lets a waiter try again.
+Recordings and turns with prepared playback bypass this reuse.
+A faster answer still shows that a phrase was
 translated before, but never by whom. Conversation turns are not served from
 the phrasebook: speech must be heard first, and a turn depends on recent context
 and speaker direction. Bump `PROMPT_VERSION` whenever a translation prompt

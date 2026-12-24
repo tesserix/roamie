@@ -124,12 +124,6 @@ impl Translation {
         let code = first["languageCode"]
             .as_str()
             .ok_or_else(|| Error::Upstream("missing detected language".into()))?;
-        let code = match code {
-            "tl" => "fil",
-            "iw" => "he",
-            "zh-CN" | "zh-TW" => "zh",
-            code => code,
-        };
         let language =
             Lang::parse(code).ok_or_else(|| Error::Upstream("invalid detected language".into()))?;
         let confidence = first["confidence"]
