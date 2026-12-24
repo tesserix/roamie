@@ -111,3 +111,17 @@ class WorkerTests(unittest.TestCase):
         top, bottom = paragraph_region(image, 400, 200)
         self.assertTrue(15 < top <= 75 and 147 <= bottom < 200)
         self.assertEqual(paragraph_region(row * 200, 400, 200), (0, 200))
+
+    def test_confident_latin_detection_avoids_unrelated_models(self):
+        import local_media
+        from unittest.mock import patch
+        for confidence, expected in [(8, "eng+vie"), (0, "eng+vie+ori+hin+jpn+tha")]:
+            answer = f"Script: Latin\nScript confidence: {confidence}.00\n".encode()
+            with patch.object(local_media, "execute", return_value=answer):
+                self.assertEqual(local_media.photo_languages(PHOTO, "auto"), expected)
+
+    def test_numbers_and_short_cjk_signs_are_not_fragment_noise(self):
+        for source, values in [('ja', ['入', '口', '駅']), ('en', ['12', '14', '20'])]:
+            sign = dict(pages=[dict(observations=[dict(text=t, confidence=.97) for t in values])])
+            result = process(EVENT | dict(source=source), Mock(return_value=sign), lambda _: None, Mock())
+            self.assertEqual(result['status'], 'completed')

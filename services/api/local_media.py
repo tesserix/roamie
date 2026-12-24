@@ -98,6 +98,10 @@ def photo_languages(image, source):
     try:
         raw = execute(["tesseract", "stdin", "stdout", "--psm", "0", "-c", "min_characters_to_try=12"], image, 4096)
         script = re.search(rb"(?m)^Script: (\w+)", raw)
+        if script and script[1] == b"Latin":
+            confidence = re.search(rb"(?m)^Script confidence: ([0-9]+)", raw)
+            if confidence and int(confidence[1]) >= 5:
+                return "eng+vie"
         if script and script[1].decode() in SCRIPTS:
             return SCRIPTS[script[1].decode()] + "+eng"
     except subprocess.CalledProcessError:

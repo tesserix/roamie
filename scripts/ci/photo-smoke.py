@@ -50,4 +50,13 @@ if __name__ == "__main__":
         if "ଭାଷା" not in text or sum("\u0b00" <= c <= "\u0b7f" for c in text) < 30:
             raise RuntimeError("Odia paragraph recognition failed for " + hint)
         print("Odia paragraph recognized", hint)
+    for hint in ("auto", "or"):
+        sample = pathlib.Path("/tmp/light.jpg").read_bytes()
+        response = invoke(secrets.token_hex(32), sample, hint, "image/jpeg")
+        text = " ".join(item["text"] for page in response.get("document", {}).get("pages", [])
+                        for item in page["observations"])
+        if ("Search" in text or "Share" in text or "ଭାଷା" not in text or
+                sum("\u0b00" <= c <= "\u0b7f" for c in text) < 80):
+            raise RuntimeError("Light Odia paragraph recognition failed for " + hint)
+        print("Light Odia paragraph recognized", hint)
     smoke(invoke)

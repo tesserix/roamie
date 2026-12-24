@@ -1,5 +1,6 @@
 """IAM-only synchronous image recognition. Never persist source images."""
 import base64
+from functools import partial
 import hashlib
 import http.client
 import json
@@ -25,11 +26,16 @@ def photo_score(document, source):
     if source == "or" and letters and not any(
             "\u0b05" <= c <= "\u0b39" for line in lines for c in line):
         return 0
-    if len(lines) >= 3 and sum(n <= 1 for n in lengths) * 2 > len(lines) and max(lengths) < 10:
+    # Prices and short CJK signs can legitimately have one symbol per line.
+    if not letters:
+        return quality(document) if any(c.isdigit() for line in lines for c in line) else 0
+    fragments = sum(n <= 1 and line.isascii() and not line.strip().isdecimal()
+                    for n, line in zip(lengths, lines))
+    if len(lines) >= 3 and fragments * 2 >= len(lines) and max(lengths) < 10:
         return 0
     # Minimum word confidence can be zero for an otherwise readable long line.
     # Give coverage weight without letting an arbitrarily long page dominate.
-    return (.2 + quality(document)) * (1 + min(letters, 200)) ** .6 if letters else quality(document)
+    return (.2 + quality(document)) * (1 + min(letters, 200)) ** .8
 
 
 def process(event, scan, get, put, *, documents=False):
@@ -143,7 +149,7 @@ def paragraph_region(pixels, width, height):
     return max(0, group[0][0] - margin), min(height, group[-1][1] + margin)
 
 
-def recognize(data, mime, source, layout):
+def recognize(data, mime, source, layout, *, focus=True):
     # Budget preparation and OCR together, including cold starts.
     deadline = time.monotonic() + (6.5 if layout == "6" else 2.6)
     top, bottom, height = 0, 1, 1
@@ -154,7 +160,7 @@ def recognize(data, mime, source, layout):
             print("ocr_preparation_timeout_using_original", flush=True)
         else:
             data = normalized
-            if layout == "6" and (os.environ.get("OCR_RESULT_BUCKET") or "AWS_LAMBDA_RUNTIME_API" not in os.environ):
+            if focus:
                 _, dimensions, _, pixels = normalized.split(b"\n", 3)
                 width, height = map(int, dimensions.split())
                 top, bottom = paragraph_region(pixels, width, height)
@@ -206,6 +212,8 @@ def storage():
 
 def runtime():
     get, put = storage()
+    documents = not os.environ.get("OCR_RESULT_BUCKET")
+    scan = partial(recognize, focus=not documents)
     host = os.environ["AWS_LAMBDA_RUNTIME_API"]
     path = "/2018-06-01/runtime/invocation/"
     while True:
@@ -216,8 +224,7 @@ def runtime():
         if invocation.status != 200 or not request_id:
             raise RuntimeError("Runtime polling failed")
         try:
-            result = process(json.loads(invocation.read()), recognize, get, put,
-                             documents=not os.environ.get("OCR_RESULT_BUCKET"))
+            result = process(json.loads(invocation.read()), scan, get, put, documents=documents)
         except Exception:
             result = {"status": "unavailable"}
         print(json.dumps({"status": result["status"], "cached": result.get("cached", False)}),

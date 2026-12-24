@@ -3782,3 +3782,30 @@ async fn odia_photo_rejects_unrelated_latin_fragments_before_translation() {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 }
+
+#[tokio::test]
+async fn photo_honours_odia_text_even_when_the_model_labels_output_english() {
+    for source in [None, Some("or")] {
+        let rows = json!([observation("ଓଡ଼ିଆ ଭାଷା ଆମର ମାତୃଭାଷା ।", 0)]);
+        let ocr = ocr_service("accepted", rows).await;
+        let (ai, calls) = responding(StatusCode::OK, |_| {
+            model_reply(json!({
+                "language":"en","gist":"The writer speaks Odia.",
+                "lines":[{"index":0,"translation":"Odia is our mother tongue.","romanized":""}]
+            }))
+        })
+        .await;
+        let mut photo = sign_photo();
+        photo["from"] = json!(source);
+        let (status, body) = call(
+            with_ocr(state(&ai, "http://unused", None), &ocr),
+            "POST",
+            "/v1/signs/translate",
+            Some(photo),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["detected"], "or");
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+}
