@@ -132,7 +132,7 @@ export function cardSize(width: number, height: number, density: number) {
   return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) };
 }
 
-export function TripPostcard({ trip }: { trip: Trip }) {
+export function TripPostcard({ trip, day, addPhotos }: { trip: Trip; day?: number; addPhotos?: () => void }) {
   const c = useColors();
   const [note, setNote] = useState('');
   const [selected, setSelected] = useState('');
@@ -148,11 +148,14 @@ export function TripPostcard({ trip }: { trip: Trip }) {
   const awaitingPhoto = !!photo && loaded !== photo.uri;
 
   const view = useRef<View>(null);
-  const size = useRef({width: 0, height: 0});
+  const size = useRef({ width: 0, height: 0 });
   const task = useRef<AbortController | null>(null);
   useEffect(() => () => task.current?.abort(), []);
   const path = '/v1/trips/' + encodeURIComponent(trip.id) + '/postcard';
-  const destination = trip.destinationDetails?.name ?? trip.destination;
+  const stop = day === undefined ? undefined : trip.days[day];
+  const destination = stop?.destination ?? trip.destinationDetails?.name ?? trip.destination;
+  const searchName =
+    trip.stays?.find((s) => s.destination.label === destination)?.destination.name ?? destination;
   async function run(label: string, fn: (signal: AbortSignal) => Promise<string>) {
     if (task.current) return;
     const controller = new AbortController();
@@ -172,9 +175,9 @@ export function TripPostcard({ trip }: { trip: Trip }) {
   }
   const capture = () => {
     if (awaitingPhoto) throw new Error('Wait for the photo or choose a different one.');
-    const {width,height} = size.current;
+    const { width, height } = size.current;
     if (!width || !height) throw new Error('Wait for the postcard to appear.');
-    const dimensions = cardSize(width,height,Platform.OS === 'ios' ? PixelRatio.get() : 1);
+    const dimensions = cardSize(width, height, Platform.OS === 'ios' ? PixelRatio.get() : 1);
     return captureRef(view, { format: 'jpg', quality: 0.85, ...dimensions, result: 'tmpfile' });
   };
   function upload() {
@@ -211,9 +214,16 @@ export function TripPostcard({ trip }: { trip: Trip }) {
       <View
         collapsable={false}
         ref={view}
-        onLayout={event => { size.current = event.nativeEvent.layout; }}
+        onLayout={(event) => {
+          size.current = event.nativeEvent.layout;
+        }}
         style={{ padding: 14, gap: 12, backgroundColor: night ? '#122e42' : '#fff2d8', borderRadius: 4 }}
       >
+        {stop && day !== undefined ? (
+          <Text
+            style={{ color: ink, fontWeight: '700', letterSpacing: 1 }}
+          >{`DAY ${day + 1} · ${destination}`}</Text>
+        ) : null}
         {photo ? (
           <Image
             key={photo.uri}
@@ -227,7 +237,52 @@ export function TripPostcard({ trip }: { trip: Trip }) {
             accessibilityLabel="Postcard photo"
             style={{ width: '100%', aspectRatio: 1.35 }}
           />
-        ) : null}
+        ) : (
+          <View
+            style={{
+              height: 152,
+              overflow: 'hidden',
+              backgroundColor: night ? '#223e62' : '#ffd8a6',
+              borderRadius: 6,
+            }}
+          >
+            <View
+              style={{
+                position: 'absolute',
+                right: '16%',
+                top: 18,
+                width: 66,
+                height: 66,
+                borderRadius: 33,
+                backgroundColor: night ? '#ffedbe' : '#f67b58',
+              }}
+            />
+            <View
+              style={{
+                position: 'absolute',
+                bottom: -100,
+                left: '-10%',
+                width: '85%',
+                height: 190,
+                borderRadius: 100,
+                backgroundColor: night ? '#54708c' : '#8bb8ac',
+                transform: [{ rotate: '12deg' }],
+              }}
+            />
+            <View
+              style={{
+                position: 'absolute',
+                bottom: -117,
+                right: '-12%',
+                width: '98%',
+                height: 184,
+                borderRadius: 100,
+                backgroundColor: night ? '#112a44' : '#22635f',
+                transform: [{ rotate: '-9deg' }],
+              }}
+            />
+          </View>
+        )}
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
           <Text style={{ fontWeight: '700', fontSize: 11, letterSpacing: 2, color: ink }}>
             GREETINGS FROM
@@ -242,7 +297,7 @@ export function TripPostcard({ trip }: { trip: Trip }) {
             }}
           >
             <Text style={{ color: ink, fontSize: 11, fontWeight: '700' }}>
-              {trip.startDate.slice(0, 4)} ✈
+              {stop?.date ?? trip.startDate.slice(0, 4)} ✈
             </Text>
           </View>
         </View>
@@ -254,7 +309,7 @@ export function TripPostcard({ trip }: { trip: Trip }) {
             fontSize: 32,
           }}
         >
-          {destination}
+          {searchName}
         </Text>
         <Text style={{ fontSize: 17, lineHeight: 24, color: ink, fontStyle: 'italic' }}>
           {note.trim() || photo?.caption || trip.title}
@@ -271,6 +326,7 @@ export function TripPostcard({ trip }: { trip: Trip }) {
           <Text style={{ color: c.accent }}>Check photo and licence on Openverse ↗</Text>
         </Pressable>
       ) : null}
+      {addPhotos ? <Button icon="photo" label="Add my photos" disabled={!!busy} onPress={addPhotos} /> : null}
       <Button
         label="Browse destination photos"
         kind="secondary"
@@ -281,7 +337,7 @@ export function TripPostcard({ trip }: { trip: Trip }) {
             try {
               const response = await fetch(
                 'https://api.openverse.org/v1/images/?license=cc0,pdm&category=photograph&aspect_ratio=wide&page_size=8&q=' +
-                  encodeURIComponent(destination),
+                  encodeURIComponent(searchName),
                 { signal, credentials: 'omit' },
               );
               const photos = response.ok ? postcardPhotos((await response.json()).results ?? []) : [];

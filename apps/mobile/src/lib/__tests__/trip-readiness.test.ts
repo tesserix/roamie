@@ -40,6 +40,8 @@ test('a new profile is created and checks reuse selected coordinates when search
   });
   const result = await checkTripReadiness(trip, new AbortController().signal);
   expect(result).toHaveLength(2);
+  const creation=jest.mocked(fetch).mock.calls.find(([,init])=>init?.method==='PUT');
+  expect(JSON.parse(String(creation?.[1]?.body)).preferences.preferences).toContainEqual(expect.stringContaining('Party: 1'));
   expect(sent.map(item => item.request.start_date)).toEqual(['2027-01-01','2027-01-01','2027-01-03','2027-01-03']);
   expect(sent[0].request.origin).toEqual({ latitude: 35, longitude: 139 });
   expect(sent[0].profile.revision).toBe('revision-1');
@@ -76,4 +78,18 @@ test('each destination gets time to complete its checks after the previous city'
     await completed;
     expect(jest.getTimerCount()).toBe(0);
   } finally { jest.useRealTimers(); }
+});
+
+test('entry guidance survives failed geocoding without rewriting the saved planner profile',async()=>{
+ const stay={destination:{...tokyo,latitude:undefined,longitude:undefined},days:4};
+ jest.mocked(fetch).mockImplementation(async (url,init)=>{
+   if(String(url).endsWith('/destinations/search')) throw new Error('Search unavailable');
+   if(init?.method==='GET')return {ok:true,json:async()=>({revision:'r1',preferences:{diets:['vegetarian']}})} as Awaited<ReturnType<typeof fetch>>;
+   return {ok:true,json:async()=>({profile_revision:'r1',response:{status:'ok',recommendations:[],limitations:[]}})} as Awaited<ReturnType<typeof fetch>>;
+ });
+ const [result]=await checkTripReadiness({...trip,stays:[stay]},new AbortController().signal);
+ expect(result.entry?.profile_revision).toBe('r1');
+ expect(result.weather).toBeUndefined();
+ expect(result.error).toMatch(/weather/i);
+ expect(jest.mocked(fetch).mock.calls.some(([,init])=>init?.method==='PUT')).toBe(false);
 });
