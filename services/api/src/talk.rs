@@ -258,6 +258,32 @@ fn opening(text: &str) -> &str {
     text
 }
 
+fn odia_script(text: &str) -> bool {
+    let mut letters = 0;
+    let mut odia = 0;
+    for c in text.chars().filter(|c| c.is_alphabetic()) {
+        letters += 1;
+        if ('\u{0b00}'..='\u{0b7f}').contains(&c) {
+            odia += 1;
+        }
+    }
+    odia >= 2 && odia * 4 >= letters * 3
+}
+
+fn speech_language(text: &str, label: &str, mine: &Lang, partner: &Lang) -> Option<Lang> {
+    if (mine.as_str() == "or" || partner.as_str() == "or") && odia_script(text) {
+        return Lang::parse("or");
+    }
+    match label.trim().to_ascii_lowercase().as_str() {
+        "ori" | "ory" | "odia" | "oriya" => Lang::parse("or"),
+        _ => Lang::parse(label),
+    }
+}
+
+fn valid_talk_output(text: &str, source: &Lang, target: &Lang) -> bool {
+    !(source.as_str() == "or" && target != source && odia_script(text))
+}
+
 pub async fn interpret(
     ai: &Gemini,
     translator: &crate::translation::Translation,
@@ -345,7 +371,7 @@ pub async fn interpret(
         return Err(Error::NoSpeech);
     }
     let (detected, detection_confidence) = if ai.is_platform() {
-        let lang = Lang::parse(&heard.language)
+        let lang = speech_language(&heard.transcript, &heard.language, &req.mine, &req.partner)
             .ok_or_else(|| Error::Upstream("invalid detected language".into()))?;
         if !(0.0..=1.0).contains(&heard.confidence) {
             return Err(Error::Upstream("invalid detection confidence".into()));
@@ -396,7 +422,14 @@ pub async fn interpret(
             from: Some(detected.clone()),
             to: direction.target.clone(),
         };
-        let result = crate::translate::text(ai, None, &request).await?;
+        let mut result = crate::translate::conversation(ai, &request).await?;
+        if !valid_talk_output(&result.translation, &detected, &direction.target) {
+            // One corrective attempt before verification or speculative playback.
+            result = crate::translate::text(ai, None, &request).await?;
+            if !valid_talk_output(&result.translation, &detected, &direction.target) {
+                return Err(Error::Invalid("The translation stayed in Odia. Please confirm the other language and try again.".into()));
+            }
+        }
         if result.translation.trim().is_empty() {
             return Err(Error::Upstream("empty conversation translation".into()));
         }
@@ -800,4 +833,20 @@ mod playback_cache_tests {
         req.playback = None;
         assert!(req.cache_key().is_some());
     }
+}
+
+#[test]
+fn odia_speech_uses_the_other_language_even_when_label_is_wrong() {
+    let or = Lang::parse("or").unwrap();
+    let hi = Lang::parse("hi").unwrap();
+    let detected = speech_language("ନମସ୍କାର ଆପଣ କେମିତି ଅଛନ୍ତି", "hi", &or, &hi).unwrap();
+    assert_eq!(detected, or);
+    assert_eq!(resolve(&or, &hi, &detected).target, hi);
+    assert_eq!(resolve(&hi, &or, &detected).target, hi);
+    assert_eq!(
+        speech_language("Hello ନାମ from my family", "en", &or, &hi),
+        Lang::parse("en")
+    );
+    assert!(!valid_talk_output("ନମସ୍କାର ମୋ ସାଙ୍ଗ", &or, &hi));
+    assert!(valid_talk_output("नमस्ते दोस्त", &or, &hi));
 }

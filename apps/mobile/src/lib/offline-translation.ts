@@ -75,7 +75,13 @@ export async function translateOffline(text: string, from: string, to: string, s
   if (![source, target].every(code => status.supported.includes(code))) throw new Error('This language is not supported offline.');
   if (![source, target].every(code => status.downloaded.includes(code))) throw new Error('Download both languages in Profile → Offline languages before translating offline.');
   if (signal?.aborted) throw new Error('Translation cancelled.');
-  const result = await module.translate(text, source, target);
+  // Only retry native inference with installed packs. Never download or switch to cloud.
+  const result = await module.translate(text, source, target).catch(async error => {
+    if (signal?.aborted || /download|unsupported|cancel|invalid/i.test(String(error))) throw error;
+    await new Promise(resolve => setTimeout(resolve, 100));
+    if (signal?.aborted) throw new Error('Translation cancelled.');
+    return module.translate(text, source, target);
+  });
   if (signal?.aborted) throw new Error('Translation cancelled.');
   trackEvent('translation_completed', { mode: 'offline', from: source, to: target });
   return result;

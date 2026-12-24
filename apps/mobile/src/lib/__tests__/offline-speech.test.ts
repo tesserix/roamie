@@ -62,3 +62,12 @@ test('live recognition keeps partial text local and resolves only the final tran
   await expect(pending).resolves.toBe('Wait for me');
   expect(mockListeners.size).toBe(0);
 });
+
+test('microphone startup does not enumerate playback voices',async()=>{
+  jest.replaceProperty(Platform,'OS','android');
+  const pending=recognizeOffline('en');
+  await waitFor(()=>expect(mockSpeech.start).toHaveBeenCalled());
+  mockListeners.get('result')?.({isFinal:true,results:[{transcript:'hello'}]});
+  await pending;
+  expect(mockVoices).not.toHaveBeenCalled();
+});

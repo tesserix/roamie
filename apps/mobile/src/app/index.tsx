@@ -81,9 +81,9 @@ export default function Talk() {
   const accessibilityRef = useRef(accessibility);
   useEffect(() => { accessibilityRef.current = accessibility; }, [accessibility]);
   const { profile, talkPartner: saved, setTalkPartner: savePartner, talkLanguage, setTalkLanguage, talkPair, setTalkPair } = useStore();
-  const [mine, setMine] = useState(talkLanguage ?? talkPair?.mine ?? profile!.language);
+  const [mine, setMine] = useState(talkLanguage ?? (saved && saved === talkPair?.mine ? talkPair.partner : talkPair?.mine) ?? profile!.language);
   const [autoMine, setAutoMine] = useState(!talkLanguage);
-  const [partner, setPartner] = useState(saved ?? talkPair?.partner ?? null);
+  const [partner, setPartner] = useState(saved ?? (talkLanguage && talkLanguage === talkPair?.partner ? talkPair.mine : talkPair?.partner) ?? null);
   const [autoPartner, setAutoPartner] = useState(!saved);
   const languages = useRef({ mine, partner, autoMine, autoPartner });
   languages.current = { mine, partner, autoMine, autoPartner };
@@ -731,8 +731,27 @@ export default function Talk() {
             setAutoMine(!code);
             setTalkLanguage(code || null);
             if (!code) setTalkPair(null);
-            if (code) { languages.current.mine = code; setMine(code); }
-          } else { languages.current.partner = code || null; languages.current.autoPartner = !code; setAutoPartner(!code); setPartner(code || null); savePartner(code || null); }
+            if (code) {
+              if (autoPartner && code === partner && mine !== code) {
+                languages.current.partner = mine;
+                setPartner(mine);
+                setTalkPair({mine:code,partner:mine});
+              }
+              languages.current.mine = code;
+              setMine(code);
+            }
+          } else {
+            if (code && autoMine && code === mine && partner && partner !== code) {
+              languages.current.mine = partner;
+              setMine(partner);
+              setTalkPair({mine:partner,partner:code});
+            }
+            languages.current.partner = code || null;
+            languages.current.autoPartner = !code;
+            setAutoPartner(!code);
+            setPartner(code || null);
+            savePartner(code || null);
+          }
           expectedSpeaker.current = undefined;
           history.current = [];
         }}

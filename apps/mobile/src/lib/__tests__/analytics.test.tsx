@@ -100,3 +100,9 @@ test('launch links never leave the device', () => {
   expect(JSON.stringify(sent)).not.toContain('secret');
   expect(sent.properties).toEqual(expect.objectContaining({ from_background: false }));
 });
+
+test('turn timing records only numeric stages, excluding request data and headers',()=>{
+  const a=load({key:'phc_x'});
+  a.trackRequest('/v1/talk/turn','POST',{text:'private'},undefined,{headersMs:6500.4,totalMs:6570.1,server:'turn;dur=6200'});
+  expect(mockClient.capture.mock.calls).toEqual([['translation_completed',{mode:'conversation',headers_ms:6500,request_ms:6570,server_ms:6200}]]);
+});

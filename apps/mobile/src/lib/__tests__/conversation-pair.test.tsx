@@ -138,3 +138,10 @@ test.each<[string, string | null, number]>([['selected', 'bn', 0], ['not yet det
   expect(fetch).toHaveBeenCalledTimes(calls);
   expect(Speech.speak).not.toHaveBeenCalled();
 });
+
+test('selecting Odia as mine restores English when auto partner was previously Odia', async()=>{
+  jest.spyOn(session,'current').mockReturnValue({sub:'conversation-test',name:'Test',email:'test@example.invalid'});
+  jest.mocked(AsyncStorage.getItem).mockImplementation(async name=>name===accountStorageKey('conversation-test')?JSON.stringify({profile:{language:'en',homeCurrency:'INR',budgetMinor:0,diet:'none'},talkPair:{mine:'en',partner:'or'},talkLanguage:'or',talkPartner:null,expenses:[]}):null);
+  await render(<StoreProvider accountId="conversation-test"><ReadyTalk /></StoreProvider>);
+  expect(await screen.findByRole('button',{name:'Their language: English. Change'})).toBeTruthy();
+});

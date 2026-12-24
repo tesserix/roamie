@@ -105,10 +105,16 @@ function eventFor(path: string, method: string, payload: Payload = {}): [AppEven
   return null;
 }
 
-export function trackRequest(path: string, method: string, payload: unknown, failure?: { code: string; status?: number }) {
+export function trackRequest(path: string, method: string, payload: unknown, failure?: { code: string; status?: number }, timing?: {headersMs:number;totalMs:number;server?:string|null}) {
   const event = eventFor(path, method, payload as Payload | undefined);
   if (!event) return;
   const [name, properties] = event;
+  if (timing && (path === '/v1/talk/turn' || path === '/v1/talk/speech')) {
+    properties.headers_ms = Math.round(timing.headersMs);
+    properties.request_ms = Math.round(timing.totalMs);
+    const duration = /^turn;dur=(\d{1,6})$/.exec(timing.server ?? '');
+    if (duration) properties.server_ms = Number(duration[1]);
+  }
   if (failure) trackEvent('request_failed', pick({ feature: name, code: failure.code, status: failure.status }));
   else trackEvent(name, properties);
 }

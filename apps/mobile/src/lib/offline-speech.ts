@@ -18,7 +18,7 @@ function inventoryWithin<T>(query: Promise<T>, fallback: T): Promise<T> {
   });
 }
 
-export async function offlineSpeechStatus(from: string, to: string): Promise<OfflineSpeechStatus> {
+async function inputStatus(from: string) {
   const module = recognizer(), native = audio();
   let inputLocale: string | null = null, downloadableLocale: string | null = null;
   if (module?.supportsOnDeviceRecognition?.()) {
@@ -29,6 +29,12 @@ export async function offlineSpeechStatus(from: string, to: string): Promise<Off
       downloadableLocale = locales.locales.find(locale => base(locale) === from) ?? null;
     }
   }
+  return { inputLocale, downloadableLocale };
+}
+
+export async function offlineSpeechStatus(from: string, to: string): Promise<OfflineSpeechStatus> {
+  const { inputLocale, downloadableLocale } = await inputStatus(from);
+  const native = audio();
   const voices = native?.offlineVoices ? await inventoryWithin(native.offlineVoices(), []) : [];
   return { inputLocale, downloadableLocale, voice: voices.find(voice => base(voice.language) === to) ?? null };
 }
@@ -45,7 +51,7 @@ export async function recognizeOffline(language: string, onPartial?: (text: stri
   const revision = ++captureRevision;
   try {
   const module = recognizer();
-  const status = await offlineSpeechStatus(language, language);
+  const status = await inputStatus(language);
   if (!module || !status.inputLocale) throw new Error('Offline speech is not installed for this language. Download speech support or type instead.');
   if (revision !== captureRevision) throw new Error('Recording cancelled.');
   const permission = await module.requestMicrophonePermissionsAsync();

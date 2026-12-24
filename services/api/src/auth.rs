@@ -508,9 +508,17 @@ pub async fn require_customer(
         .and_then(|s| s.to_str().ok())
         .and_then(|s| uuid::Uuid::parse_str(s).ok());
     request.extensions_mut().insert(customer);
-    Ok(private_response(
-        crate::gateway::traced_scope(token, capability, trace, next.run(request)).await,
-    ))
+    let timed = matches!(capability.as_str(), "talk/turn" | "talk/speech");
+    let started = std::time::Instant::now();
+    let mut response =
+        crate::gateway::traced_scope(token, capability, trace, next.run(request)).await;
+    if timed {
+        let value = format!("turn;dur={}", started.elapsed().as_millis());
+        if let Ok(header) = value.parse() {
+            response.headers_mut().insert("server-timing", header);
+        }
+    }
+    Ok(private_response(response))
 }
 
 fn private_response(mut response: Response) -> Response {

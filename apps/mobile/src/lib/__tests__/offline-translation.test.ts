@@ -118,3 +118,10 @@ test('rechecks storage between downloads and stops if another app fills the disk
  expect(mockNative.download).toHaveBeenCalledTimes(1);
  expect(mockNative.remove).not.toHaveBeenCalled();
 });
+
+test('retries a transient first inference locally without a download',async()=>{
+  mockNative.translate.mockRejectedValueOnce(new Error('model warming'));
+  await expect(translateOffline('Hello','en','fr')).resolves.toBe('Bonjour');
+  expect(mockNative.translate).toHaveBeenCalledTimes(2);
+  expect(mockNative.download).not.toHaveBeenCalled();
+});

@@ -480,6 +480,7 @@ async fn verified_short_reply_reaches_studio_in_the_translated_language() {
     .await
     .unwrap();
     assert_eq!(response.status(), 200);
+    assert!(response.headers().get("server-timing").is_some());
     let turn: Value =
         serde_json::from_slice(&to_bytes(response.into_body(), 8192).await.unwrap()).unwrap();
     assert_eq!(turn["studioVoice"], true);
