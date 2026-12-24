@@ -119,6 +119,13 @@ test('traveller creates a trip, adds a timed meal and reopens the saved calendar
  await fireEvent.changeText(screen.getByLabelText('Place or activity'), 'Lunch by the river');
  await fireEvent.press(screen.getByRole('button', { name: 'Save stop' }));
  expect(await screen.findAllByText('Lunch by the river')).toHaveLength(2);
+ let finishPdf!: (uri:string)=>void;
+ jest.spyOn(media,'exportTrip').mockImplementationOnce(()=>new Promise(resolve=>{finishPdf=resolve;}));
+ await fireEvent.press(screen.getByRole('button',{name:'Create itinerary PDF'}));
+ await fireEvent.press(screen.getByRole('tab',{name:'Memories'}));
+ await act(async()=>finishPdf('file:///itinerary.pdf'));
+ expect(screen.queryByRole('button',{name:'Preview PDF'})).toBeNull();
+ await fireEvent.press(screen.getByRole('tab',{name:'Your days'}));
  await fireEvent.press(screen.getByRole('button', { name: 'All trips' }));
  expect(await screen.findByText('Kyoto memories')).toBeTruthy();
  await fireEvent.press(screen.getByRole('button', { name: 'Open Kyoto memories' }));

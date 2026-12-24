@@ -132,8 +132,8 @@ function TripDetails({ trip, back }: { trip: Trip; back: () => void }) {
   const store = useTrips(), c = useColors(), insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const fontScale = useTextScale();
-  const [day, setDay] = useState(0), [tab, setTab] = useState<'calendar' | 'memories'>('calendar'), [editor, setEditor] = useState<TripStop | 'new' | null>(null), [error, setError] = useState(''), [busy, setBusy] = useState(''), [seconds, setSeconds] = useState<60 | 90>(60), [video, setVideo] = useState<string | null>(null), [pdf, setPdf] = useState<string | null>(null), [suggested, setSuggested] = useState<MemoryPhoto[] | null>(null);
-  useEffect(()=>setPdf(null),[trip.updatedAt]);
+  const [day, setDay] = useState(0), [tab, setTab] = useState<'calendar' | 'memories'>('calendar'), [editor, setEditor] = useState<TripStop | 'new' | null>(null), [error, setError] = useState(''), [busy, setBusy] = useState(''), [seconds, setSeconds] = useState<60 | 90>(60), [video, setVideo] = useState<string | null>(null), [document, setPdf] = useState<{uri:string;tab:typeof tab;updatedAt:string} | null>(null), [suggested, setSuggested] = useState<MemoryPhoto[] | null>(null);
+  const pdf = document?.updatedAt === trip.updatedAt && document.tab === tab ? document.uri : null;
   const [videoStage, setVideoStage] = useState<'preparing' | 'rendering' | null>(null);
   const [videoNotice, setVideoNotice] = useState('');
   const [options, setOptions] = useState<MemoryOptions>({theme:'postcard',soundtrack:'none',openingCaption:'',year:Number(trip.startDate.slice(0,4))});
@@ -165,7 +165,7 @@ function TripDetails({ trip, back }: { trip: Trip; back: () => void }) {
     if (!alive.current) { deletePhotos(store.accountId, trip.id, next); return; }
     deletePhotos(store.accountId, trip.id, pendingPhotos.current); pendingPhotos.current = next; setSuggested(next);
   }); }
-  function exportPdf() { void work('Making your keepsake…', async () => { const uri = await exportTrip(store.accountId, trip, tab === 'calendar' ? 'itinerary' : 'album'); if (alive.current) setPdf(uri); }); }
+  function exportPdf() { void work('Making your keepsake…', async () => { const uri = await exportTrip(store.accountId, trip, tab === 'calendar' ? 'itinerary' : 'album'); if (alive.current) setPdf({uri,tab,updatedAt:trip.updatedAt}); }); }
   function makeVideo() {
     Alert.alert('Create your memory video?', 'Your selected photos will upload to Roamie for rendering, then be removed from the server. Your music selection, if any, is also uploaded temporarily. The result is a private MP4 with gentle motion. Nothing is posted automatically.', [{ text: 'Cancel', style: 'cancel' }, { text: 'Create video', onPress: () => { void work('Making your memory video…', async signal => {
       setVideoNotice(''); setVideoStage('preparing');
