@@ -10,7 +10,7 @@ import sys
 import tempfile
 import time
 
-DEADLINE = time.monotonic() + 16
+DEADLINE = time.monotonic() + min(16, float(os.environ.get('OCR_SECONDS', 16)))
 
 
 def execute(args, data, limit, *, extra_env=None):
@@ -182,6 +182,8 @@ def ocr(data, mime, source=None, layout="6"):
                     )
                 )
             )
+    elif mime == "image/x-portable-graymap" and data.startswith(b"P5\n"):
+        pages = [scan(data, photo_languages(data, source), layout)]
     elif data.startswith((b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff")) or (
         data[:4] == b"RIFF" and data[8:12] == b"WEBP"
     ):
@@ -201,5 +203,7 @@ if __name__ == "__main__":
             raise ValueError()
         result = {"speech": speech, "ocr": ocr}[sys.argv[1]](data, *sys.argv[2:])
         sys.stdout.buffer.write(result)
+    except subprocess.TimeoutExpired:
+        sys.exit(3)
     except (ValueError, IndexError, TypeError, OSError, subprocess.SubprocessError):
         sys.exit(2)

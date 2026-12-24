@@ -27,6 +27,8 @@ pub enum Error {
     NoSpeech,
     #[error("no readable text in image")]
     Unreadable,
+    #[error("photo reading timed out")]
+    PhotoTimeout,
     #[error("{0} is not configured")]
     Unavailable(&'static str),
     #[error("upstream returned {0}")]
@@ -79,6 +81,12 @@ impl IntoResponse for Error {
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "no_speech",
                 "Didn't catch that. Try again a little closer.".into(),
+            ),
+            Error::PhotoTimeout => (
+                StatusCode::GATEWAY_TIMEOUT,
+                "photo_timeout",
+                "Reading took too long. Choose the source language or crop to the text and retry."
+                    .into(),
             ),
             Error::Unreadable => (
                 StatusCode::UNPROCESSABLE_ENTITY,

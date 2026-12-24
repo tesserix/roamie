@@ -97,9 +97,11 @@ export function CameraTranslate({ mine, bottom }: { mine: string; bottom: number
     }
   }
 
+  const detected = read.status === 'ready' ? read.detected : '';
+  const sourceLabel = from ? languageName(from) : detected ? languageName(detected) + ' (detected)' : 'Detect language';
   const languages = (
     <View style={styles.actions}>
-      <Chip label={`From · ${from ? languageName(from) : 'Detect language'}`} onPress={() => setPicking('from')} />
+      <Chip label={`From · ${sourceLabel}`} onPress={() => setPicking('from')} />
       <Chip label={`To · ${languageName(to)}`} icon="chevron.down" onPress={() => setPicking('to')} />
       <LanguagePicker
         visible={picking !== null}
@@ -191,21 +193,20 @@ export function CameraTranslate({ mine, bottom }: { mine: string; bottom: number
         <Message
           icon="text.viewfinder"
           title={read.message}
-          action={<Button label="Try again" kind="secondary" onPress={() => translate(photo)} />}
+          action={
+            <View style={{ gap: space.sm }}>
+              <Button label="Choose language in photo" onPress={() => setPicking('from')} />
+              <Button label="Try again" kind="secondary" onPress={() => translate(photo)} />
+            </View>
+          }
         />
       ) : null}
 
       {ready ? (
         <>
-          <View style={[styles.gist, lift, { backgroundColor: c.surface }]}>
-            <Badge icon="lightbulb.fill" tint={c.accent} bg={c.accentSoft} size={36} />
-            <View style={{ flex: 1, gap: 2 }}>
-              <Text style={[font.overline, { color: c.muted }]}>{languageName(ready.detected)} → {languageName(to)}</Text>
-              <Text style={[font.body, { color: c.text, fontSize: 17, fontWeight: '500' }]}>{ready.gist}</Text>
-            </View>
-            <SpeakButton text={ready.gist} lang={to} />
-          </View>
-
+          <Text accessibilityRole="header" style={[font.headline, { color: c.text }]}>
+            {languageName(ready.detected)} → {languageName(to)}
+          </Text>
           <View style={[styles.list, lift, { backgroundColor: c.surface }]}>
             {ready.lines.map((l, i) => (
               <View key={i} style={[styles.line, i > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderColor: c.border }]}>
@@ -222,6 +223,16 @@ export function CameraTranslate({ mine, bottom }: { mine: string; bottom: number
               </View>
             ))}
           </View>
+          {ready.gist.trim() ? (
+            <View style={[styles.gist, lift, { backgroundColor: c.surface }]}>
+              <Badge icon="lightbulb.fill" tint={c.accent} bg={c.accentSoft} size={36} />
+              <View style={{ flex: 1, gap: 2 }}>
+                <Text style={[font.overline, { color: c.muted }]}>AI explanation</Text>
+                <Text selectable style={[font.body, { color: c.text, fontSize: 17, fontWeight: '500' }]}>{ready.gist}</Text>
+              </View>
+              <SpeakButton text={ready.gist} lang={to} />
+            </View>
+          ) : null}
         </>
       ) : null}
     </ScrollView>

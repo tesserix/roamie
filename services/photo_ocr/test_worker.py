@@ -55,3 +55,11 @@ class WorkerTests(unittest.TestCase):
             process(event, Mock(return_value=GOOD), Mock(), Mock())
         never = Mock(side_effect=AssertionError)
         self.assertEqual(process(event, Mock(return_value=GOOD), never, never, documents=True)["document"], GOOD)
+
+    def test_timeout_is_distinct_from_empty_photo(self):
+        import subprocess
+        expired = Mock(side_effect=subprocess.TimeoutExpired("reader", 4))
+        never = Mock(side_effect=AssertionError)
+        outcome = process(EVENT, expired, lambda _: None, never)
+        self.assertEqual(outcome["status"], "timeout")
+        self.assertEqual(expired.call_count, 2)

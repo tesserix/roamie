@@ -85,3 +85,17 @@ test('a delayed result never replaces a newer language selection', async () => {
   expect(screen.queryByText('Exit')).toBeNull();
   expect(screen.getByText('निकास')).toBeTruthy();
 });
+
+test('camera reports the detected language, readable translation and AI explanation', async () => {
+  jest.mocked(translateSign).mockResolvedValueOnce({
+    detected: 'or', gist: 'The passage introduces Odisha.',
+    lines: [{ original: 'ଓଡ଼ିଶା', translation: 'Odisha', romanized: '', box: { x: 0, y: 0, w: 1, h: 0.2 } }],
+    reviewRequired: true,
+  });
+  await render(<CameraTranslate mine="en" bottom={0} />);
+  await fireEvent.press(screen.getByRole('button', { name: 'Choose from photos' }));
+  expect(await screen.findByRole('button', { name: 'From · Odia (detected)' })).toBeTruthy();
+  expect(screen.getByText('Odisha')).toBeTruthy();
+  expect(screen.getByText('AI explanation')).toBeTruthy();
+  expect(screen.getByText('The passage introduces Odisha.')).toBeTruthy();
+});
