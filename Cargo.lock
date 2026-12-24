@@ -1873,6 +1873,7 @@ dependencies = [
  "aws-lc-rs",
  "axum",
  "base64 0.23.1",
+ "flate2",
  "gcp_auth",
  "hex",
  "hmac 0.12.1",

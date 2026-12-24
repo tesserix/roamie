@@ -10,7 +10,7 @@ type Recorder = {
   prepareToRecordAsync: (options: RecordingOptions) => Promise<void>;
   record: () => void | Promise<void>;
   stop: () => Promise<void>;
-  getStatus: () => { isRecording: boolean; durationMillis: number; metering?: number; speech?: boolean; turn?: SpeechTurn; mediaServicesDidReset: boolean };
+  getStatus: () => { endSilenceMs?: number; isRecording: boolean; durationMillis: number; metering?: number; speech?: boolean; turn?: SpeechTurn; mediaServicesDidReset: boolean };
 };
 type Callbacks = {
   onTurn: (uri: string, active: () => boolean) => Promise<void>;
@@ -100,7 +100,7 @@ export class HandsFreeConversation {
           const elapsed = Date.now() - started;
           if (status.turn) {
             heardSpeech = status.turn.heard;
-            if ((heardSpeech && status.turn.silenceMs >= 800) || elapsed >= 30000) break;
+            if ((heardSpeech && status.turn.silenceMs >= (status.endSilenceMs ?? 800)) || elapsed >= 30000) break;
             continue;
           }
           if (status.speech ?? status.metering > -42) {

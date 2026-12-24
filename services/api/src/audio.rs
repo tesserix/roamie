@@ -14,7 +14,61 @@ const MAX_ENCODED_BYTES: usize = 2 * 1024 * 1024;
 const MAX_PCM_BYTES: usize = 60 * 16000 * 2;
 const DECODE_TIMEOUT: Duration = Duration::from_secs(16);
 
+#[derive(Default)]
+struct SessionPool(std::sync::Mutex<Vec<Session>>);
+
+impl SessionPool {
+    fn detect(&self, samples: &[i16]) -> Result<bool> {
+        let take = self
+            .0
+            .lock()
+            .map_err(|_| Error::Unavailable("Speech detection"))?
+            .pop();
+        let mut session = match take {
+            Some(s) => s,
+            None => new_session()?,
+        };
+        // Only model weights and execution buffers survive. State and context
+        // are initialized inside detect_frames on every utterance.
+        let detected = detect_frames(&mut session, samples)?;
+        if let Ok(mut idle) = self.0.lock() {
+            if idle.len() < 2 {
+                idle.push(session);
+            }
+        }
+        Ok(detected)
+    }
+}
+
+// Wire format: one bounded JSON metadata line followed by a gzip member
+// containing the canonical 16 kHz mono WAV emitted by both native clients.
+fn unpack(packet: &[u8]) -> Result<(crate::talk::TurnRequest, Vec<i16>)> {
+    use std::io::Read;
+    let end = packet
+        .iter()
+        .take(1024)
+        .position(|b| *b == b'\n')
+        .ok_or_else(invalid_audio)?;
+    let request: crate::talk::TurnRequest =
+        serde_json::from_slice(&packet[..end]).map_err(|_| invalid_audio())?;
+    if request.audio.is_some() || request.text.is_some() || !request.history.is_empty() {
+        return Err(invalid_audio());
+    }
+    let mut decoder = flate2::bufread::GzDecoder::new(&packet[end + 1..]);
+    let mut wav = Vec::new();
+    decoder
+        .by_ref()
+        .take((MAX_PCM_BYTES + 45) as u64)
+        .read_to_end(&mut wav)
+        .map_err(|_| invalid_audio())?;
+    if !decoder.into_inner().is_empty() {
+        return Err(invalid_audio());
+    }
+    Ok((request, native_pcm(&wav).ok_or_else(invalid_audio)?))
+}
+
 pub struct Gate {
+    sessions: Arc<SessionPool>,
     slots: Arc<Semaphore>,
 }
 
@@ -22,7 +76,26 @@ impl Gate {
     pub fn new() -> Self {
         Self {
             slots: Arc::new(Semaphore::new(2)),
+            sessions: Arc::default(),
         }
+    }
+
+    pub async fn binary(&self, packet: axum::body::Bytes) -> Result<crate::talk::TurnRequest> {
+        let slot = self
+            .slots
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| Error::Busy)?;
+        let (mut req, samples) = tokio::task::spawn_blocking(move || unpack(&packet))
+            .await
+            .map_err(|_| invalid_audio())??;
+        let mut audio = crate::talk::Audio {
+            data: String::new(),
+            mime_type: String::new(),
+        };
+        self.validate(&mut audio, true, slot, samples).await?;
+        req.audio = Some(audio);
+        Ok(req)
     }
 
     pub async fn verify(&self, audio: &mut crate::talk::Audio, platform: bool) -> Result<()> {
@@ -41,8 +114,18 @@ impl Gate {
             .try_acquire_owned()
             .map_err(|_| Error::Unavailable("Speech detection"))?;
         let samples = decode_with_timeout(decode(data)).await?;
+        self.validate(audio, platform, slot, samples).await
+    }
+    async fn validate(
+        &self,
+        audio: &mut crate::talk::Audio,
+        platform: bool,
+        slot: tokio::sync::OwnedSemaphorePermit,
+        samples: Vec<i16>,
+    ) -> Result<()> {
+        let sessions = self.sessions.clone();
         let (_slot, samples) = tokio::task::spawn_blocking(move || {
-            if !has_speech(&samples)? {
+            if !sessions.detect(&samples)? {
                 return Err(Error::NoSpeech);
             }
             Ok((slot, samples))
@@ -88,8 +171,10 @@ impl Gate {
     }
 }
 
-pub fn check_runtime() -> Result<()> {
-    has_speech(&[0; 1536]).map(|_| ())
+impl Gate {
+    pub fn warm(&self) -> Result<()> {
+        self.sessions.detect(&[0; 1536]).map(|_| ())
+    }
 }
 
 fn invalid_audio() -> Error {
@@ -220,16 +305,19 @@ async fn transcode(data: Vec<u8>, args: &[&str], limit: usize) -> Result<Vec<u8>
     Ok(bytes)
 }
 
-fn has_speech(samples: &[i16]) -> Result<bool> {
+fn new_session() -> Result<Session> {
     let unavailable = |_| Error::Unavailable("Speech detection");
-    let mut session = Session::builder()
+    Session::builder()
         .map_err(unavailable)?
         .with_intra_threads(1)
         .map_err(unavailable)?
         .with_inter_threads(1)
         .map_err(unavailable)?
         .commit_from_memory(include_bytes!("../models/silero-vad-v6.2.onnx"))
-        .map_err(unavailable)?;
+        .map_err(unavailable)
+}
+fn detect_frames(session: &mut Session, samples: &[i16]) -> Result<bool> {
+    let unavailable = |_| Error::Unavailable("Speech detection");
     let mut state = vec![0_f32; 256];
     let mut context = vec![0_f32; 64];
     let mut consecutive = 0;
@@ -327,5 +415,42 @@ mod tests {
     async fn invalid_audio_is_rejected_without_waiting_for_the_deadline() {
         let result = decode_with_timeout(std::future::ready(Err(invalid_audio()))).await;
         assert!(matches!(result, Err(Error::Invalid(_))));
+    }
+}
+
+#[cfg(test)]
+mod warm_tests {
+    use super::*;
+    #[test]
+    fn silence_stays_silent_across_reused_sessions() {
+        let pool = SessionPool::default();
+        for _ in 0..3 {
+            assert!(!pool.detect(&[0; 2048]).unwrap());
+            assert_eq!(pool.0.lock().unwrap().len(), 1);
+        }
+    }
+}
+
+#[cfg(test)]
+mod transport_tests {
+    use super::*;
+    use std::io::Write;
+    fn packet(raw: &[u8]) -> Vec<u8> {
+        let mut body = br#"{"mine":"en","partner":"hi"}"#.to_vec();
+        body.push(b'\n');
+        let mut gz = flate2::write::GzEncoder::new(body, flate2::Compression::fast());
+        gz.write_all(raw).unwrap();
+        gz.finish().unwrap()
+    }
+    #[test]
+    fn binary_turn_accepts_only_bounded_native_wav() {
+        let file = b"RIFF\x28\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\x3e\0\0\0\x7d\0\0\x02\0\x10\0data\x04\0\0\0\x01\0\xff\xff";
+        let mut body = packet(file);
+        assert_eq!(unpack(&body).unwrap().1, [1, -1]);
+        body.pop();
+        assert!(unpack(&body).is_err());
+        assert!(unpack(&packet(b"invalid")).is_err());
+        assert!(unpack(&packet(&vec![0; MAX_PCM_BYTES + 45])).is_err());
+        assert!(unpack(&[1; 4096]).is_err());
     }
 }

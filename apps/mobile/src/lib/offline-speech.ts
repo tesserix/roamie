@@ -39,7 +39,7 @@ let captureRevision = 0;
 export function cancelOfflineRecognition() { captureRevision++; cancelRecognition?.(); }
 export function stopOfflineRecognition() { if (cancelRecognition) recognizer()?.stop(); else cancelOfflineRecognition(); }
 
-export async function recognizeOffline(language: string): Promise<string> {
+export async function recognizeOffline(language: string, onPartial?: (text: string) => void): Promise<string> {
   if (capturePending) throw new Error('The microphone is busy. Stop recording before trying again.');
   capturePending = true;
   const revision = ++captureRevision;
@@ -66,10 +66,15 @@ export async function recognizeOffline(language: string): Promise<string> {
     };
     const timer = setTimeout(() => finish(undefined, 'Offline speech timed out. Try a shorter sentence or type instead.'), 30000);
     cancelRecognition = () => finish(undefined, 'Recording cancelled.');
-    subscriptions.push(module.addListener('result', event => { if (event.isFinal) finish(event.results[0]?.transcript); }));
+    subscriptions.push(module.addListener('result', event => {
+      if (done || revision !== captureRevision) return;
+      const text = event.results[0]?.transcript;
+      if (event.isFinal) finish(text);
+      else if (text) onPartial?.(text.slice(-300));
+    }));
     subscriptions.push(module.addListener('error', () => finish(undefined, 'Offline speech could not finish. Check the speech download or type instead.')));
     subscriptions.push(module.addListener('end', () => finish()));
-    try { module.start({ lang: status.inputLocale!, requiresOnDeviceRecognition: true, continuous: false, interimResults: false, maxAlternatives: 1, recordingOptions: { persist: false } }); }
+    try { module.start({ lang: status.inputLocale!, requiresOnDeviceRecognition: true, continuous: false, interimResults: Boolean(onPartial), maxAlternatives: 1, recordingOptions: { persist: false } }); }
     catch { finish(undefined, 'Could not start offline speech. Type instead.'); }
   });
   } finally { capturePending = false; }

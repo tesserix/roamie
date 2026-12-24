@@ -3,7 +3,7 @@ import * as Speech from 'expo-speech';
 import { createAudioPlayer, setAudioModeAsync, setIsAudioActiveAsync } from 'expo-audio';
 import { File, Paths } from 'expo-file-system';
 import { useSyncExternalStore } from 'react';
-import { synthesizeSpeech, type VoiceGender } from './api';
+import { synthesizeSpeech, type VoiceGender, type PreparedSpeech } from './api';
 import type { VoicePreference } from './accessibility';
 import { isOnline } from './offline-translation';
 import { speakOffline, stopOfflineSpeech } from './offline-speech';
@@ -53,7 +53,7 @@ function setCurrent(key: string | null) {
 let speechRevision = 0;
 let finishSpeech: ((completed: boolean) => void) | null = null;
 
-export function speak(text: string, lang: string, key = text, gender?: VoiceGender, studioVoice = false): Promise<boolean> {
+export function speak(text: string, lang: string, key = text, gender?: VoiceGender, studioVoice = false, prepared?: PreparedSpeech): Promise<boolean> {
   stopSpeaking();
   const revision = speechRevision;
   return new Promise(resolve => {
@@ -100,30 +100,58 @@ export function speak(text: string, lang: string, key = text, gender?: VoiceGend
       const controller = new AbortController();
       cleanup = () => controller.abort();
       startup = setTimeout(studioFailed, 23000);
-      const audio = await synthesizeSpeech(text, lang, gender, controller.signal);
+      const first = preferStudio && prepared?.voice === (gender ?? 'female') &&
+        prepared.text.length && text.startsWith(prepared.text) ? prepared : undefined;
+      const rest = first ? text.slice(first.text.length).trim() : '';
+      const initial = first?.audio ?? await synthesizeSpeech(text, lang, gender, controller.signal);
       if (finished || !generated || revision !== speechRevision) return;
       clearTimeout(startup);
-      const file = new File(Paths.cache, `roamie-speech-${Date.now()}-${revision}.wav`);
-      cleanup = () => { controller.abort(); if (file.exists) file.delete(); };
-      file.write(audio.data, { encoding: 'base64' });
       await activate();
-      if (finished || revision !== speechRevision) { cleanup(); return; }
-      const player = createAudioPlayer(file.uri);
-      const subscription = player.addListener('playbackStatusUpdate', status => {
-        if (finished || !generated) return;
-        if (status.error) studioFailed();
-        else if (status.didJustFinish) done(true);
-        else if (status.playing) { audible = true; clearTimeout(startup); }
-      });
-      cleanup = () => {
-        controller.abort();
-        subscription.remove();
-        player.pause();
-        player.remove();
-        if (file.exists) file.delete();
+      if (finished || !generated || revision !== speechRevision) return;
+
+      // At most one lookahead request. A stopped turn never starts the next
+      // clip, and failure after playback starts never replays the first part.
+      let next: Promise<PreparedSpeech['audio'] | null> | undefined;
+      const playClip = (audio: PreparedSpeech['audio'], index: number) => {
+        if (finished || !generated || revision !== speechRevision) return;
+        const file = new File(Paths.cache, `roamie-speech-${Date.now()}-${revision}-${index}.wav`);
+        const remove = () => { if (file.exists) file.delete(); };
+        cleanup = () => { controller.abort(); remove(); };
+        file.write(audio.data, { encoding: 'base64' });
+        const player = createAudioPlayer(file.uri);
+        let released = false;
+        const release = () => {
+          if (released) return;
+          released = true;
+          subscription.remove();
+          player.pause();
+          player.remove();
+          remove();
+        };
+        const subscription = player.addListener('playbackStatusUpdate', status => {
+          if (released || finished || !generated) return;
+          if (status.error) { studioFailed(); return; }
+          if (status.didJustFinish) {
+            if (!next) { done(true); return; }
+            audible = true;
+            clearTimeout(startup);
+            release();
+            const pending = next;
+            next = undefined;
+            startup = setTimeout(studioFailed, 23000);
+            void pending.then(clip => {
+              clearTimeout(startup);
+              if (!clip) studioFailed();
+              else playClip(clip, index + 1);
+            }).catch(studioFailed);
+          } else if (status.playing) { audible = true; clearTimeout(startup); }
+        });
+        cleanup = () => { controller.abort(); release(); };
+        startup = setTimeout(studioFailed, 4000);
+        player.play();
       };
-      startup = setTimeout(studioFailed, 4000);
-      player.play();
+      if (rest) next = synthesizeSpeech(rest, lang, gender, controller.signal).catch(() => null);
+      playClip(initial, 0);
     };
     const play = async () => {
       const online = await isOnline();

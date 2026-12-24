@@ -272,6 +272,10 @@ fn document(config: Option<&PublicConfig>) -> Value {
         "Translate a conversation turn",
         crate::talk::TurnRequest
     );
+    paths["/v1/talk/turn"]["post"]["requestBody"]["content"]["application/octet-stream"] = json!({
+        "schema":{"type":"string","format":"binary"},
+        "description":"UTF-8 JSON turn metadata without text, audio or prior turns, LF, then one gzip member containing a 16 kHz mono 16-bit PCM WAV."
+    });
     route!(
         "/v1/translate/text",
         "post",

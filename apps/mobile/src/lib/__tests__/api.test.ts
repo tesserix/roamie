@@ -1,3 +1,4 @@
+import { gunzipSync } from "fflate";
 import { beforeEach, expect, jest, test } from '@jest/globals';
 import { fetch as mockExpoFetch } from 'expo/fetch';
 import { session } from '../auth-client';
@@ -127,4 +128,24 @@ test('persistent outages stop after two attempts within the total ninety-second 
     expect(mockExpoFetch).toHaveBeenCalledTimes(2);
     expect(jest.getTimerCount()).toBe(0);
   } finally { jest.mocked(mockExpoFetch).mockReset(); jest.useRealTimers(); }
+});
+
+test('native turns send a bounded binary recording without history or base64', async () => {
+  const wav=new Uint8Array(64044);
+  const view=new DataView(wav.buffer);
+  view.setUint32(4,wav.length-8,true);
+  view.setUint32(40,wav.length-44,true);
+  wav.set([82,73,70,70]); wav.set([100,97,116,97],36);
+  wav[32044]=123;
+  jest.mocked(mockExpoFetch).mockResolvedValueOnce({ok:true,status:200,json:async()=>({translation:'bonjour'})} as Awaited<ReturnType<typeof mockExpoFetch>>);
+  await talkTurn({mine:'en',partner:'fr',audio:{bytes:wav,mimeType:'audio/wav',trimMs:1000},history:[{original:'private',translation:'old'}],playback:'match'});
+  const req=jest.mocked(mockExpoFetch).mock.calls[0][1]!;
+  expect(req.headers).toMatchObject({'Content-Type':'application/octet-stream'});
+  const packet=new Uint8Array(req.body as ArrayBuffer);
+  const end=packet.indexOf(10);
+  expect(JSON.parse(String.fromCharCode(...packet.slice(0,end)))).toEqual({mine:'en',partner:'fr',playback:'match',history:[]});
+  const data=gunzipSync(packet.slice(end+1));
+  expect(data.length).toBe(32044);
+  expect(data[44]).toBe(123);
+  expect(new DataView(data.buffer,data.byteOffset).getUint32(40,true)).toBe(32000);
 });

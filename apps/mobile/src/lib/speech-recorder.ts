@@ -2,7 +2,7 @@ import {requireOptionalNativeModule} from 'expo';
 import type {RecordingOptions} from 'expo-audio';
 
 export type SpeechTurn = { heard: boolean; silenceMs: number };
-type Status = {turn?: SpeechTurn; isRecording: boolean; durationMillis: number; metering?: number; speech?: boolean; mediaServicesDidReset: boolean};
+type Status = {endSilenceMs?: number; turn?: SpeechTurn; isRecording: boolean; durationMillis: number; metering?: number; speech?: boolean; mediaServicesDidReset: boolean};
 type Recorder = {uri: string | null; prepareToRecordAsync(options: RecordingOptions): Promise<void>; record(): void; stop(): Promise<void>; getStatus(): Status};
 type Frame = {id: string; speech?: boolean; metering: number; error?: string};
 type NativeCapture = {speechDetection: boolean; startCapture(id: string): Promise<void>; stopCapture(): Promise<{uri: string}>; addListener(event: 'pcm', listener: (frame: Frame) => void): {remove(): void}};
@@ -19,6 +19,9 @@ export class SpeechRecorder implements Recorder {
   private level = -160;
   private speech = false;
   private turn: SpeechTurn = { heard: false, silenceMs: 0 };
+  private voicedMs = 0;
+  private hesitant = false;
+  leadingSilenceMs = 0;
   private file: string | null = null;
 
   constructor(private legacy: Recorder) {}
@@ -32,6 +35,7 @@ export class SpeechRecorder implements Recorder {
     if (!this.native) { await this.legacy.prepareToRecordAsync(options); return; }
     this.id = String(++sequence); this.file = null; this.failed = false; this.level = -160; this.speech = false;
     this.turn = { heard: false, silenceMs: 0 };
+    this.voicedMs = 0; this.hesitant = false; this.leadingSilenceMs = 0;
     let voicedFrames = 0;
     const id = this.id;
     this.subscription = this.native.addListener('pcm', frame => {
@@ -41,6 +45,9 @@ export class SpeechRecorder implements Recorder {
       this.speech = frame.speech === true;
       // Both capture modules deliver 100 ms of audio per event, sometimes in batches.
       if (this.speech) {
+        if (!this.voicedMs) this.leadingSilenceMs = Math.max(0, this.turn.silenceMs - 400);
+        else if (this.turn.silenceMs >= 300) this.hesitant = true;
+        this.voicedMs += 100;
         this.turn.silenceMs = 0;
         if (++voicedFrames >= 2) this.turn.heard = true;
       } else {
@@ -69,6 +76,6 @@ export class SpeechRecorder implements Recorder {
   }
 
   getStatus(): Status {
-    return this.native ? {isRecording: this.recording && !this.failed, durationMillis: Date.now() - this.started, metering: this.level, speech: this.speech, turn: { ...this.turn }, mediaServicesDidReset: this.failed} : this.legacy.getStatus();
+    return this.native ? {endSilenceMs: this.hesitant ? 800 : this.voicedMs <= 500 ? 500 : 600, isRecording: this.recording && !this.failed, durationMillis: Date.now() - this.started, metering: this.level, speech: this.speech, turn: { ...this.turn }, mediaServicesDidReset: this.failed} : this.legacy.getStatus();
   }
 }

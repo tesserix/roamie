@@ -37,6 +37,7 @@ pub struct TurnRequest {
     #[serde(default)]
     pub partner_locked: bool,
     pub expected_speaker: Option<Speaker>,
+    pub playback: Option<Playback>,
 }
 
 #[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
@@ -50,6 +51,36 @@ pub enum Speaker {
 pub enum Utterance<'a> {
     Audio { mime_type: &'a str, data: &'a str },
     Text(&'a str),
+}
+
+pub enum Input {
+    Json(TurnRequest),
+    Binary(axum::body::Bytes),
+}
+
+impl<S: Send + Sync> axum::extract::FromRequest<S> for Input {
+    type Rejection = axum::response::Response;
+    async fn from_request(
+        req: axum::extract::Request,
+        state: &S,
+    ) -> std::result::Result<Self, Self::Rejection> {
+        use axum::response::IntoResponse;
+        if req
+            .headers()
+            .get("content-type")
+            .is_some_and(|v| v == "application/octet-stream")
+        {
+            axum::body::to_bytes(req.into_body(), 2 * 1024 * 1024)
+                .await
+                .map(Self::Binary)
+                .map_err(|_| axum::http::StatusCode::PAYLOAD_TOO_LARGE.into_response())
+        } else {
+            axum::Json::<TurnRequest>::from_request(req, state)
+                .await
+                .map(|v| Self::Json(v.0))
+                .map_err(IntoResponse::into_response)
+        }
+    }
 }
 
 impl TurnRequest {
@@ -86,7 +117,7 @@ impl TurnRequest {
 
     /// Typed turns can repeat exactly; recordings never do.
     pub fn cache_key(&self) -> Option<Value> {
-        if self.audio.is_some() {
+        if self.audio.is_some() || self.playback.is_some() {
             return None;
         }
         let history: Vec<_> = self
@@ -104,6 +135,8 @@ impl TurnRequest {
 #[serde(rename_all = "camelCase")]
 pub struct TurnResponse {
     pub studio_voice: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prepared: Option<Prepared>,
     pub mine: Lang,
     pub from_me: bool,
     pub detected: Lang,
@@ -170,6 +203,61 @@ async fn review_translation(ai: &Gemini, evidence: Value) -> Result<crate::decis
     Ok(review.choice)
 }
 
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum Playback {
+    Match,
+    Female,
+    Male,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Prepared {
+    text: String,
+    voice: crate::speech::Voice,
+    audio: crate::speech::Audio,
+}
+
+// Start both operations in this request. Dropping either the request or
+// a rejected review drops any unfinished synthesis, with no detached job.
+async fn verified<T>(
+    review: impl std::future::Future<Output = Result<crate::decisions::Decision>>,
+    prepare: impl std::future::Future<Output = Option<T>>,
+) -> Result<(crate::decisions::Decision, Option<T>)> {
+    use crate::decisions::Decision;
+    tokio::pin!(review, prepare);
+    tokio::select! {
+        biased;
+        result=&mut review => match result? {
+            Decision::Accept=>Ok((Decision::Accept,prepare.await)),
+            other=>Ok((other,None))
+        },
+        clip=&mut prepare=>{
+            let choice=review.await?;
+            Ok((choice,if choice==Decision::Accept {clip}else{None}))
+        }
+    }
+}
+
+fn opening(text: &str) -> &str {
+    if text.chars().count() < 90 {
+        return text;
+    }
+    let mut chars = text.char_indices().enumerate().peekable();
+    while let Some((n, (i, c))) = chars.next() {
+        if n >= 24
+            && (matches!(c, '。' | '！' | '？' | '।' | '؟')
+                || (matches!(c, '.' | '!' | '?')
+                    && chars
+                        .peek()
+                        .is_some_and(|(_, (_, next))| next.is_whitespace())))
+        {
+            return &text[..i + c.len_utf8()];
+        }
+    }
+    text
+}
+
 pub async fn interpret(
     ai: &Gemini,
     translator: &crate::translation::Translation,
@@ -229,6 +317,7 @@ pub async fn interpret(
     } else {
         SYSTEM
     };
+    let started = std::time::Instant::now();
     let mut heard: Heard = tokio::time::timeout(
         std::time::Duration::from_secs(35),
         ai.json(
@@ -239,6 +328,7 @@ pub async fn interpret(
     )
     .await
     .map_err(|_| Error::Upstream("conversation transcription deadline".into()))??;
+    let recognition_ms = started.elapsed().as_millis() as u64;
     let voice = match (&utterance, heard.speaker_voice.as_deref()) {
         (Utterance::Audio { .. }, Some("higher")) => Some(crate::speech::Voice::Female),
         (Utterance::Audio { .. }, Some("lower")) => Some(crate::speech::Voice::Male),
@@ -322,9 +412,11 @@ pub async fn interpret(
         };
         (translation, guide)
     };
+    let translation_ms = started.elapsed().as_millis() as u64 - recognition_ms;
     let echoed = !same_language
         && translation.trim().to_lowercase() == heard.transcript.trim().to_lowercase();
     let mut review_required = heard.confidence < 0.8 || rewritten_transcript || echoed;
+    let mut prepared = None;
     let decision_model = if let Some(jev) = jev {
         let recent: Vec<_> = req.recent_history().iter().map(|turn| json!({"original":crate::documents::redact(&turn.original).chars().take(120).collect::<String>(),"translation":crate::documents::redact(&turn.translation).chars().take(120).collect::<String>()})).collect();
         if heard.transcript.chars().count() > 1000 || translation.chars().count() > 1000 {
@@ -334,10 +426,33 @@ pub async fn interpret(
         }
         let evidence = json!({"purpose":"conversation translation fidelity and clarity","sourceLanguage":detected.as_str(),"targetLanguage":direction.target.as_str(),"languageConfidence":heard.confidence,"rewrittenTranscript":rewritten_transcript,"transcript":crate::documents::redact(&heard.transcript),"translation":crate::documents::redact(&translation),"recentConversation":recent,"autoMine":req.auto_mine,"expectedSpeaker":req.expected_speaker.as_ref().map(|speaker| match speaker { Speaker::Mine => "mine", Speaker::Partner => "partner" }),"proposedSpeaker":if from_me {"mine"}else{"partner"},"knownLanguages":{"mine":req.mine.as_str(),"partner":req.partner.as_str()}});
         let (choice, model) = if ai.is_platform() {
-            (
-                review_translation(ai, evidence).await?,
-                "vertex-chat".to_string(),
-            )
+            let prepare = async {
+                use crate::speech::Voice;
+                if review_required || same_language {
+                    return None;
+                }
+                let selected = match req.playback.as_ref()? {
+                    Playback::Match => voice.unwrap_or_default(),
+                    Playback::Female => Voice::Female,
+                    Playback::Male => Voice::Male,
+                };
+                let text = opening(&translation);
+                let audio = tokio::time::timeout(
+                    std::time::Duration::from_secs(6),
+                    crate::speech::render(ai, text, &direction.target, selected),
+                )
+                .await
+                .ok()?
+                .ok()?;
+                Some(Prepared {
+                    text: text.to_owned(),
+                    voice: selected,
+                    audio,
+                })
+            };
+            let (choice, clip) = verified(review_translation(ai, evidence), prepare).await?;
+            prepared = clip;
+            (choice, "vertex-chat".to_string())
         } else {
             let judgment = jev
                 .review(evidence)
@@ -362,7 +477,15 @@ pub async fn interpret(
         }
         None
     };
+    tracing::info!(
+        recognition_ms,
+        translation_ms,
+        verification_and_voice_ms =
+            started.elapsed().as_millis() as u64 - recognition_ms - translation_ms,
+        "conversation stages"
+    );
     Ok(TurnResponse {
+        prepared,
         studio_voice: ai.is_platform(),
         mine,
         from_me,
@@ -489,6 +612,7 @@ mod tests {
             auto_mine: false,
             partner_locked: false,
             expected_speaker: None,
+            playback: None,
             mine: l("en"),
             partner: l("th"),
             audio: audio.map(|(m, d)| Audio {
@@ -590,4 +714,90 @@ async fn platform_typed_conversation() {
         .translation
         .chars()
         .any(|c| ('\u{0900}'..='\u{097f}').contains(&c)));
+}
+
+#[cfg(test)]
+mod pipeline_tests {
+    use super::*;
+    use crate::decisions::Decision;
+    #[tokio::test]
+    async fn only_accepted_reviews_release_prepared_speech() {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let review = async {
+            rx.await.unwrap();
+            Ok(Decision::Accept)
+        };
+        let prepare = async {
+            tx.send(()).unwrap();
+            Some(42)
+        };
+        let (_, audio) =
+            tokio::time::timeout(std::time::Duration::from_secs(1), verified(review, prepare))
+                .await
+                .unwrap()
+                .unwrap();
+        assert_eq!(audio, Some(42));
+        for choice in [Decision::Review, Decision::Retake] {
+            let (_, audio) = verified(async { Ok(choice) }, async { Some(42) })
+                .await
+                .unwrap();
+            assert!(audio.is_none());
+        }
+        assert!(
+            verified(async { Err(Error::Unavailable("review")) }, async {
+                Some(42)
+            })
+            .await
+            .is_err()
+        );
+    }
+}
+
+#[cfg(test)]
+mod segment_tests {
+    use super::*;
+
+    #[test]
+    fn opening_preserves_exact_text_and_respects_decimal_points() {
+        let first = "Your train leaves platform four at 10.35 tomorrow morning.";
+        let text = format!("{first} Please arrive twenty minutes before the scheduled time.");
+        assert_eq!(opening(&text), first);
+        let first = "कृपया स्टेशन के लिए अगली ट्रेन का समय बताइए।";
+        assert_eq!(
+            opening(&format!("{first}{}", "अगला वाक्य।".repeat(10))),
+            first
+        );
+        assert_eq!(opening("Hello! How are you?"), "Hello! How are you?");
+    }
+
+    #[tokio::test]
+    async fn slow_or_failed_voice_never_overrides_review() {
+        use crate::decisions::Decision;
+        let (choice, clip) = verified(async { Ok(Decision::Accept) }, async { None::<u8> })
+            .await
+            .unwrap();
+        assert_eq!((choice, clip), (Decision::Accept, None));
+        let (choice, clip) = verified(
+            async { Ok(Decision::Review) },
+            std::future::pending::<Option<u8>>(),
+        )
+        .await
+        .unwrap();
+        assert_eq!((choice, clip), (Decision::Review, None));
+    }
+}
+
+#[cfg(test)]
+mod playback_cache_tests {
+    use super::*;
+    #[test]
+    fn prepared_audio_never_enters_the_text_cache() {
+        let mut req: TurnRequest = serde_json::from_value(
+            json!({"mine":"en","partner":"hi","text":"Hello","playback":"female"}),
+        )
+        .unwrap();
+        assert!(req.cache_key().is_none());
+        req.playback = None;
+        assert!(req.cache_key().is_some());
+    }
 }

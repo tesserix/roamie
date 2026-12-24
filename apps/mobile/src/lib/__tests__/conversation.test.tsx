@@ -894,3 +894,30 @@ test('compact shortcut icons explain their purpose only when help is opened', as
   await fireEvent.press(screen.getByRole('button', { name: 'About translation shortcuts' }));
   expect(screen.queryByText('Communication cards: show a ready-made message when speaking is difficult.')).toBeNull();
 });
+
+test('live input shows partial words locally and never uploads a partial turn', async () => {
+  const listeners = new Map<string,(event:unknown)=>void>();
+  const start=jest.fn();
+  mockOfflineModules.set('RoamieOffline', {isOnline:async()=>true,speechLocale:async()=>'en-US',offlineVoices:async()=>[]});
+  mockOfflineModules.set('ExpoSpeechRecognition',{
+    supportsOnDeviceRecognition:()=>true,
+    getSupportedLocales:async()=>({installedLocales:['en-US'],locales:['en-US']}),
+    requestMicrophonePermissionsAsync:async()=>({granted:true}),
+    start,abort:jest.fn(),stop:jest.fn(),
+    addListener:(name:string,callback:(event:unknown)=>void)=>{listeners.set(name,callback);return {remove:()=>listeners.delete(name)};},
+  });
+  AppState.currentState='active';
+  jest.spyOn(session,'current').mockReturnValue({sub:'live-test',name:'Test',email:'test@example.invalid'});
+  jest.mocked(AsyncStorage.getItem).mockImplementation(async key=>key.startsWith('roamie.ai-consent.')?'allowed':JSON.stringify({profile:{language:'en',homeCurrency:'AUD',budgetMinor:0,diet:'none'},talkLanguage:'en',talkPartner:'fr',expenses:[]}));
+  global.fetch=jest.fn<typeof fetch>().mockRejectedValue(new Error('No network'));
+  await render(<StoreProvider accountId="live-test"><ReadyTalk /></StoreProvider>);
+  await fireEvent.press(await screen.findByRole('switch',{name:'Live input'}));
+  await fireEvent.press(screen.getByRole('button',{name:'Start recording'}));
+  await waitFor(()=>expect(start).toHaveBeenCalledWith(expect.objectContaining({interimResults:true,requiresOnDeviceRecognition:true})));
+  await act(async()=>{listeners.get('result')?.({isFinal:false,results:[{transcript:'Where is the station'}]});});
+  expect(screen.getByText('Where is the station')).toBeTruthy();
+  expect(global.fetch).not.toHaveBeenCalled();
+  await act(async()=>{listeners.get('end')?.({});});
+  expect(global.fetch).not.toHaveBeenCalled();
+  expect(screen.queryByText('Where is the station')).toBeNull();
+});

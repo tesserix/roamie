@@ -166,6 +166,18 @@ const CREDENTIALS: Policy = Policy("credentials", 10, 6000);
 #[derive(Clone)]
 struct Reservation(String);
 
+const SPEECH: Policy = Policy("speech", 12, 1500);
+
+pub async fn reserve_speech(state: &AppState, subject: &str) -> Result<()> {
+    let policy = SPEECH;
+    if let Some(db) = &state.database {
+        let mut connection = db.pool.acquire().await?;
+        policy.shared(&mut connection, subject).await
+    } else {
+        policy.local(&state.limits, subject)
+    }
+}
+
 pub async fn customer(
     State(state): State<Arc<AppState>>,
     request: Request,
@@ -193,7 +205,7 @@ pub async fn customer(
             "/memories/render" | "/trips/plan" | "/trips/{trip}/planning" | "/trip-manager",
         ) => Policy("jobs", 4, 10000),
         (&Method::POST, "/talk/turn" | "/translate/text") => Policy("translation", 12, 1500),
-        (&Method::POST, "/talk/speech") => Policy("speech", 12, 1500),
+        (&Method::POST, "/talk/speech") => SPEECH,
         (&Method::POST, "/signs/translate" | "/receipts/extract" | "/statements/extract") => {
             Policy("scan", 6, 5000)
         }

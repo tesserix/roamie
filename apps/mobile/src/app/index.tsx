@@ -58,6 +58,14 @@ const MODES: { value: Mode; label: string; icon: SFSymbol }[] = [
 const MIN_HOLD_MS = 400;
 
 
+async function recordedAudio(recorder:SpeechRecorder, uri: string): Promise<NonNullable<TurnRequest['audio']>> {
+    const file = new File(uri);
+    if (recorder.mimeType === 'audio/wav' && typeof file.bytes === 'function') {
+      return {bytes:await file.bytes(),mimeType:'audio/wav',trimMs:recorder.leadingSilenceMs};
+    }
+    return {data:await file.base64(),mimeType:recorder.mimeType};
+  }
+
 export default function Talk() {
   const c = useColors();
   const fontScale = useTextScale();
@@ -78,6 +86,9 @@ export default function Talk() {
   languages.current = { mine, partner, autoMine, autoPartner };
   const expectedSpeaker = useRef<TurnRequest['expectedSpeaker']>(undefined);
   const [offlineMode, setOfflineMode] = useState(false);
+  const [liveInput, setLiveInput] = useState(false);
+  const [partial, setPartial] = useState('');
+  const localInput = liveInput && !autoMine && !autoPartner && Boolean(partner);
   const [offlineSpeaker, setOfflineSpeaker] = useState<'mine' | 'partner'>('mine');
   useEffect(() => {
     if (!focused) return;
@@ -130,14 +141,15 @@ export default function Talk() {
       onError: setError,
       onRecovery: setRecoveryNotice,
       onTurn: async (uri, active) => {
-        const data = await new File(uri).base64();
-        if (active()) await sendRef.current({ audio: { data, mimeType: recorder.mimeType } }, active);
+        const audio = await recordedAudio(recorder, uri);
+        if (active()) await sendRef.current({ audio }, active);
       },
     });
     conversation.current = loop;
     const subscription = AppState.addEventListener('change', state => {
       if (state !== 'active') {
         cancelOfflineRecognition();
+        setPartial('');
         loop.onAppBackground();
         if (!requestingPermission.current) captureRevision.current++;
         if (recording.current) {
@@ -149,10 +161,11 @@ export default function Talk() {
         if (automaticRequest.current) request.current?.abort();
       }
     });
-    return () => { subscription.remove(); loop.stop(); conversation.current = null; };
+    return () => { if (offlineRecording.current) cancelOfflineRecognition(); subscription.remove(); loop.stop(); conversation.current = null; };
   }, [recorder]);
   useEffect(() => {
     if (!focused || mode !== 'talk' || typing || showing || picking) {
+      if (offlineRecording.current) { captureRevision.current++; cancelOfflineRecognition(); }
       conversation.current?.stop();
       if (automaticRequest.current) request.current?.abort();
     }
@@ -183,7 +196,10 @@ export default function Talk() {
       if (!current.autoMine && !current.autoPartner && current.mine === current.partner) {
         throw new ApiError('Choose two different conversation languages above, then try again.', 422, 'language_mismatch');
       }
-      const res = await talkTurn({ mine: current.mine, partner: current.partner ?? current.mine, autoMine: current.autoMine, partnerLocked: !current.autoPartner, expectedSpeaker: offlineMode ? offlineSpeaker : current.autoPartner ? expectedSpeaker.current : 'mine', history: history.current, ...input }, controller.signal, () => setRecoveryNotice('Connection interrupted. Retrying…'));
+      const prefs = accessibilityRef.current;
+      const spoken = input.audio || input.expectedSpeaker;
+      const playback = spoken && !prefs.quiet && (!prefs.screenReader || automatic) ? prefs.voice : undefined;
+      const res = await talkTurn({ playback, mine: current.mine, partner: current.partner ?? current.mine, autoMine: current.autoMine, partnerLocked: !current.autoPartner, expectedSpeaker: offlineMode ? offlineSpeaker : current.autoPartner ? expectedSpeaker.current : 'mine', history: spoken ? [] : history.current, ...input }, controller.signal, () => setRecoveryNotice('Connection interrupted. Retrying…'));
       if (controller.signal.aborted || (automatic && !automatic())) return;
       const fromMe = !current.autoPartner && current.autoMine ? res.detected !== current.partner : res.fromMe ?? res.detected === current.mine;
       const turnMine = current.autoMine && fromMe ? res.detected : current.mine;
@@ -228,8 +244,8 @@ export default function Talk() {
       if (focusedRef.current && !res.sameLanguage && !accessibilityRef.current.quiet && (!accessibilityRef.current.screenReader || automatic)) {
         playbackCanceled.current = false;
         setPhase('speaking');
-        const playback = speak(res.translation, res.target, undefined, playbackVoice(accessibilityRef.current.voice, res.voice), res.studioVoice);
-        const played = await playback;
+        const playing = speak(res.translation, res.target, undefined, playbackVoice(accessibilityRef.current.voice, res.voice), res.studioVoice, res.prepared);
+        const played = await playing;
         if (!played && automatic?.()) setRecoveryNotice('Translation is on screen. Still listening.');
         if (!played && !automatic && focusedRef.current && !playbackCanceled.current) {
           setNotice('The translation is ready, but speech could not play. Tap Read aloud to retry or use Show them.');
@@ -312,17 +328,21 @@ export default function Talk() {
       if (AppState.currentState !== 'active') throw new Error('Return to Roamie, then start recording again.');
       stopSpeaking();
       const online = await isOnline();
+      if (revision !== captureRevision.current || !focusedRef.current) return;
       setOfflineMode(!online);
-      if (!online) {
+      if (!online || localInput) {
         const pair = languages.current;
         if (pair.autoMine || pair.autoPartner || !pair.partner) throw new Error('Choose both conversation languages above to use offline voice.');
         offlineRecording.current = true;
         setPhase('listening');
         try {
           const speaker = offlineSpeaker;
-          const transcript = await recognizeOffline(speaker === 'mine' ? pair.mine : pair.partner);
+          const transcript = await recognizeOffline(speaker === 'mine' ? pair.mine : pair.partner, words => {
+            if (revision === captureRevision.current && focusedRef.current) setPartial(words);
+          });
+          setPartial('');
           if (revision === captureRevision.current && focusedRef.current) await send({ text: transcript, expectedSpeaker: speaker });
-        } finally { offlineRecording.current = false; }
+        } finally { offlineRecording.current = false; setPartial(''); }
         return;
       }
       await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
@@ -364,9 +384,9 @@ export default function Talk() {
       await recorder.stop();
       await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
       if (Date.now() - startedAt.current < MIN_HOLD_MS || !recorder.uri) throw new Error('No speech recorded. Tap the microphone and try again, or type instead.');
-      const data = await new File(recorder.uri).base64();
+      const audio = await recordedAudio(recorder, recorder.uri);
       if (revision !== captureRevision.current) return;
-      await send({ audio: { data, mimeType: recorder.mimeType } });
+      await send({ audio });
     } catch (error) {
       if (revision !== captureRevision.current) return;
       setError(error instanceof Error ? error.message : 'Could not finish recording. Try again.');
@@ -537,7 +557,7 @@ export default function Talk() {
               icon="bubble.left.and.bubble.right.fill"
               title={handsFree ? "Speak naturally" : "Talk to anyone"}
               body={
-                offlineMode ? "Choose the speaking language below before each turn. Offline speech cannot automatically switch languages." : handsFree ? "Take turns speaking. Pause briefly when you finish, then wait for the translation before replying." : partner
+                offlineMode ? "Choose the speaking language below before each turn. Offline speech cannot automatically switch languages." : localInput && !handsFree ? "Choose who is speaking, then tap the microphone. You’ll see words as you speak. Hands-free still detects both languages automatically." : handsFree ? "Take turns speaking. Pause briefly when you finish, then wait for the translation before replying." : partner
                   ? `Tap to speak. Tap again to translate. Replies switch automatically between ${languageName(mine)} and the other person’s language.`
                   : `Let the other person speak first. We’ll detect their language and translate into ${languageName(mine)}. Then reply in ${languageName(mine)}.`
               }
@@ -566,8 +586,19 @@ export default function Talk() {
           </Text>
         ) : null}
         {phase === 'speaking' && !handsFree ? <IconButton icon="stop.fill" label="Stop speaking" onPress={() => { playbackCanceled.current = true; stopSpeaking(); }} /> : null}
-        {offlineMode && !autoMine && !autoPartner && partner ? <View style={{ gap: space.sm }}>
-          <Text style={[font.caption, { color: c.muted, textAlign: 'center' }]}>Offline: choose who is speaking or typing</Text>
+        {!offlineMode && !handsFree && !typing && !autoMine && !autoPartner && partner ? (
+          <Pressable accessibilityRole="switch" accessibilityLabel="Live input"
+            accessibilityHint="Recognize speech on this device while you speak. Choose the speaking language before each recording."
+            accessibilityState={{ checked: liveInput, disabled: busy }} disabled={busy}
+            onPress={() => { setLiveInput(value => !value); setError(null); }}
+            style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+            <Icon name={liveInput ? 'checkmark.circle.fill' : 'circle'} size={18} color={c.accent} />
+            <Text style={[font.caption, { color: c.accent }]}>Live input · {liveInput ? 'On' : 'Off'}</Text>
+          </Pressable>
+        ) : null}
+        {partial ? <Text numberOfLines={2} style={[font.body, {color:c.text}]}>{partial}</Text> : null}
+        {(offlineMode || localInput) && !handsFree && !typing && !autoMine && !autoPartner && partner ? <View style={{ gap: space.sm }}>
+          <Text style={[font.caption, { color: c.muted, textAlign: 'center' }]}>{offlineMode ? 'Offline: choose who is speaking or typing' : 'Choose who is speaking. Only final text is sent for translation.'}</Text>
           <View style={{ flexDirection: 'row', gap: space.sm }}>
             {(['mine', 'partner'] as const).map(speaker => <Pressable key={speaker} accessibilityRole="button" accessibilityLabel={`Speak ${languageName(speaker === 'mine' ? mine : partner)}`} accessibilityState={{ selected: offlineSpeaker === speaker, disabled: busy }} disabled={busy} onPress={() => setOfflineSpeaker(speaker)} style={({ pressed }) => ({ flex: 1, minHeight: 44, padding: space.sm, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center', backgroundColor: offlineSpeaker === speaker ? c.accentSoft : c.surface, opacity: pressed ? 0.7 : 1 })}>
               <Text style={[font.headline, { color: c.accent }]}>{languageName(speaker === 'mine' ? mine : partner)} → {languageName(speaker === 'mine' ? partner : mine)}</Text>

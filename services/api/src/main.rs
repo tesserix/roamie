@@ -176,7 +176,10 @@ async fn main() -> anyhow::Result<()> {
         .as_ref()
         .filter(|_| runtime.ai)
         .map(|db| phrasebook::Phrasebook::new(db.pool.clone(), &model));
-    audio::check_runtime().expect("speech detection runtime must initialize");
+    let audio = audio::Gate::new();
+    audio
+        .warm()
+        .expect("speech detection runtime must initialize");
     let translation =
         translation::Translation::new(http.clone(), &env_or("GCP_PROJECT", "tesseracthub-480811"));
     let state = Arc::new(AppState {
@@ -203,7 +206,7 @@ async fn main() -> anyhow::Result<()> {
         fx: fx::Fx::new(fx::FX_BASE),
         places,
         memories: runtime.inline_video.then(memories::Renderer::new),
-        audio: audio::Gate::new(),
+        audio,
         talk_turns: cache::Recent::default(),
         text_translations: cache::Recent::default(),
         phrasebook,
@@ -426,18 +429,39 @@ async fn shutdown() {
 async fn talk_turn(
     State(s): State<Arc<AppState>>,
     Extension(customer): Extension<auth::Customer>,
-    Json(mut req): Json<talk::TurnRequest>,
+    input: talk::Input,
 ) -> Result<Json<talk::TurnResponse>> {
-    req.utterance()?;
+    let start = std::time::Instant::now();
     let ai = s.ai.as_ref().ok_or(Error::Unavailable("Translation"))?;
-    if let Some(audio) = &mut req.audio {
-        s.audio.verify(audio, ai.is_platform()).await?;
+    let mut req = match input {
+        talk::Input::Binary(packet) => s.audio.binary(packet).await?,
+        talk::Input::Json(mut req) => {
+            req.utterance()?;
+            if let Some(audio) = &mut req.audio {
+                s.audio.verify(audio, ai.is_platform()).await?;
+            }
+            req
+        }
+    };
+    let audio_ms = start.elapsed().as_millis() as u64;
+    if !ai.is_platform() {
+        req.playback = None;
+    }
+    if req.playback.is_some() && rate_limit::reserve_speech(&s, &customer.sub).await.is_err() {
+        // Do not start speculative work if speech quota cannot be reserved.
+        req.playback = None;
     }
     let key = req.cache_key().map(|k| cache::key(&customer.sub, &k));
     if let Some(hit) = key.as_ref().and_then(|k| s.talk_turns.get(k)) {
         return Ok(Json(hit));
     }
     let turn = talk::interpret(ai, &s.translation, s.jev.as_ref(), &req).await?;
+    tracing::info!(
+        audio_ms,
+        total_ms = start.elapsed().as_millis() as u64,
+        prepared = turn.prepared.is_some(),
+        "talk turn timing"
+    );
     if let Some(book) = &s.phrasebook {
         book.for_customer(&customer.sub)
             .remember(vec![turn.phrase()]);

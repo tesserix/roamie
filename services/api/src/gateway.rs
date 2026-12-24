@@ -153,7 +153,8 @@ impl Gateway {
             let allowed = IDENTITY.try_with(|identity| {
                 !identity.token.is_empty()
                     && (path == "/v1/chat/completions"
-                        || (path == "/v1/speech" && identity.capability == "talk/speech"))
+                        || (path == "/v1/speech"
+                            && matches!(identity.capability.as_str(), "talk/speech" | "talk/turn")))
             });
             if !allowed.unwrap_or(false) {
                 return Err(Error::Unavailable("AI gateway identity or capability"));
@@ -323,7 +324,11 @@ mod platform_tests {
             .is_err());
         let model = crate::gemini::Gemini::with_gateway(gateway.clone());
         let odia = crate::lang::Lang::parse("or").unwrap();
-        for (capability, allowed) in [("translate", false), ("talk/speech", true)] {
+        for (capability, allowed) in [
+            ("translate", false),
+            ("talk/speech", true),
+            ("talk/turn", true),
+        ] {
             let response = scope(
                 "customer".into(),
                 capability.into(),
@@ -472,5 +477,58 @@ async fn verified_short_reply_reaches_studio_in_the_translated_language() {
     let bytes = base64.decode(audio["data"].as_str().unwrap()).unwrap();
     assert_eq!(&bytes[24..28], &24000u32.to_le_bytes());
     assert_eq!(&bytes[44..], &[1, 0, 255, 255]);
+    // Use a real short speech fixture and the same canonical mono layout as
+    // the phone, with no network calls outside the loopback provider.
+    use std::io::Write;
+    let pcm = std::process::Command::new("ffmpeg")
+        .args([
+            "-loglevel",
+            "error",
+            "-i",
+            "testdata/short-en.m4a",
+            "-ac",
+            "1",
+            "-ar",
+            "16000",
+            "-f",
+            "s16le",
+            "pipe:1",
+        ])
+        .output()
+        .unwrap();
+    assert!(pcm.status.success());
+    let mut wav =
+        b"RIFF____WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\x3e\0\0\0\x7d\0\0\x02\0\x10\0data____"
+            .to_vec();
+    let n = pcm.stdout.len() as u32;
+    wav[4..8].copy_from_slice(&(n + 36).to_le_bytes());
+    wav[40..44].copy_from_slice(&n.to_le_bytes());
+    wav.extend_from_slice(&pcm.stdout);
+    let mut gz = flate2::write::GzEncoder::new(
+        b"{\"mine\":\"en\",\"partner\":\"hi\",\"playback\":\"match\"}\n".to_vec(),
+        flate2::Compression::fast(),
+    );
+    gz.write_all(&wav).unwrap();
+    let response = app
+        .clone()
+        .oneshot(
+            Request::post("/v1/talk/turn")
+                .header(
+                    "authorization",
+                    format!("Bearer {}", crate::auth_tests::token(json!({}))),
+                )
+                .header("content-type", "application/octet-stream")
+                .body(Body::from(gz.finish().unwrap()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let fast: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 8192).await.unwrap()).unwrap();
+    assert_eq!(fast["prepared"]["text"], "हाँ");
+    assert_eq!(fast["prepared"]["voice"], "female");
+    assert_eq!(fast["prepared"]["audio"], audio);
+    assert!(turn.get("prepared").is_none());
     server.abort();
 }

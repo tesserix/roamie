@@ -37,7 +37,7 @@ impl Voice {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Audio {
     data: String,
@@ -57,9 +57,18 @@ pub async fn synthesize(
         .ai
         .as_ref()
         .ok_or(Error::Unavailable("Speech playback"))?;
-    let response = ai
-        .speech(&request.text, &request.language, request.voice)
-        .await?;
+    render(ai, &request.text, &request.language, request.voice)
+        .await
+        .map(Json)
+}
+
+pub async fn render(
+    ai: &crate::gemini::Gemini,
+    text: &str,
+    language: &Lang,
+    voice: Voice,
+) -> Result<Audio> {
+    let response = ai.speech(text, language, voice).await?;
     let parts = response["candidates"][0]["content"]["parts"]
         .as_array()
         .ok_or(Error::Unavailable("Speech playback"))?;
@@ -109,8 +118,8 @@ pub async fn synthesize(
         _ => return Err(Error::Unavailable("Speech playback")),
     };
 
-    Ok(Json(Audio {
+    Ok(Audio {
         data,
         mime_type: "audio/wav",
-    }))
+    })
 }

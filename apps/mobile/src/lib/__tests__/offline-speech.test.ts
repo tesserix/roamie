@@ -50,3 +50,15 @@ test.each(['voices', 'recognizer'])('unresponsive %s inventory does not block of
   await jest.advanceTimersByTimeAsync(5000);
   expect(result).toEqual({ inputLocale: provider === 'voices' ? 'en-US' : null, downloadableLocale: provider === 'voices' ? 'en-US' : null, voice: null });
 });
+
+test('live recognition keeps partial text local and resolves only the final transcript',async()=>{
+  jest.replaceProperty(Platform,'OS','android');
+  const partial=jest.fn();
+  const pending=recognizeOffline('en',partial);
+  await waitFor(()=>expect(mockSpeech.start).toHaveBeenCalledWith(expect.objectContaining({interimResults:true,requiresOnDeviceRecognition:true,recordingOptions:{persist:false}})));
+  mockListeners.get('result')?.({isFinal:false,results:[{transcript:'Wait'}]});
+  expect(partial).toHaveBeenCalledWith('Wait');
+  mockListeners.get('result')?.({isFinal:true,results:[{transcript:'Wait for me'}]});
+  await expect(pending).resolves.toBe('Wait for me');
+  expect(mockListeners.size).toBe(0);
+});

@@ -109,23 +109,46 @@ Every model call goes through one `ai` module in roamie-api:
 MVP 2 agents reuse this gateway's policies through ADK's Vertex integration and reach
 Roamie data **only through MCP tools**, never through direct DB access.
 
-## Flow: Talk (1:1 auto-detect)
+## Spoken translation
+
+Hands-free conversation keeps automatic language detection. The native recorder
+uses 100 ms decisions, retains 400 ms before the first voice frame and ends a
+turn after 500 ms of silence for short replies, 600 ms normally or 800 ms
+after an internal pause. Fallback recorders retain their original thresholds.
+A native turn posts a JSON metadata line and a losslessly gzipped PCM WAV as
+`application/octet-stream` on the existing authenticated endpoint. The API
+bounds expansion and validates the exact WAV layout before speech detection.
+Legacy clients continue to send JSON. Deploy the API before the mobile build.
+
+When both languages are selected, Live input lets a tap-to-talk user pick the
+speaker and stream microphone samples to the installed device recognizer.
+Partial transcripts stay local. Only a final result proceeds through the
+consented translation flow. This path has no pitch information for voice
+matching. Users can select a voice or use automatic conversation instead.
 
 ```
-mic chunk ─▶ STT v2 streaming (language_codes = [mine, partner, country default])
-          ─▶ final transcript + detected language + confidence
-          ─▶ direction = detected == mine ? mine→partner : detected→mine
-          ─▶ Gemini translate (last 6 turns as context, register: polite/spoken)
-          ─▶ TTS in the target language ─▶ app renders both halves + plays audio
-          ─▶ if detected != mine: partner := detected
+recording or final text → recognition / language detection → translation
+                                                          ├─ independent review
+                                                          └─ optional first clip
+accept → release translation and available clip → play while fetching the rest
+review → show a warning and text without automatic speech
+retake or review error → discard speculative speech
 ```
 
-- The conversation state (`mine`, `partner`, and the last N turns) lives on the device.
-  The server is stateless per turn.
-- A low-confidence detection returns candidate languages. The app shows the
-  correction chip.
-- A spike (MVP 0) will compare STT v2 + Gemini against the Gemini Live native-audio API
-  on latency, detection accuracy, and cost before the pipeline is locked.
+The two futures share one request lifetime. This avoids a durable workflow,
+stored audio and per-turn orchestration charges. Requested playback consumes
+the same customer speech quota as replay. The server allows up to six seconds
+for preparation. This can delay text display on a spoken turn. If preparation
+fails, the verified text can still use normal playback. The client limits
+lookahead to one continuation and suppresses replay after audible speech.
+
+The AWS HTTP API buffers each response. Long, punctuated translations can
+start after the first approved sentence. Short or unbroken phrases still
+require a complete clip. No permanent socket or additional region is needed.
+Measure the API's `conversation stages` and `talk turn timing` events alongside
+gateway duration and status. These omit user content. They exclude device
+capture, upload and speaker startup. Compare end-of-speech to first audible
+sample on real phones before setting a latency target.
 
 ## Flow: spend to alert
 

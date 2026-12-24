@@ -27,7 +27,8 @@ export async function apiRequest<T>(path: string, payload: unknown, read: (respo
     if (usesAI(path, method)) await assertAIConsent(customer);
     if (!customer || changed()) throw new Error('The account changed. Please try again.');
     if (controller.signal.aborted) throw new Error('Request cancelled or timed out.');
-    const response = await fetch(`${API_BASE}${path}`, { method, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: method === 'GET' ? undefined : JSON.stringify(payload), signal: controller.signal });
+    const binary = payload instanceof ArrayBuffer && path === '/v1/talk/turn';
+    const response = await fetch(`${API_BASE}${path}`, { method, headers: { 'Content-Type': binary ? 'application/octet-stream' : 'application/json', Authorization: `Bearer ${token}` }, body: method === 'GET' ? undefined : binary ? payload : JSON.stringify(payload), signal: controller.signal });
     if (!customer || changed()) throw new Error('The account changed. Please try again.');
     if (response.status === 401) { if (!changed()) await session.clear(); throw new Error('Sign in again to continue.'); }
     if (!response.ok) {
@@ -42,7 +43,7 @@ export async function apiRequest<T>(path: string, payload: unknown, read: (respo
     const data = await read(response);
     if (signal?.aborted || controller.signal.aborted) throw new Error('Request cancelled or timed out.');
     if (!customer || changed()) throw new Error('The account changed. Please try again.');
-    trackRequest(path, method, payload);
+    trackRequest(path, method, binary ? {audio:true} : payload);
     return data;
   } catch (error) {
     if (!signal?.aborted && !changed()) trackRequest(path, method, payload, error instanceof ApiError ? error : { code: controller.signal.aborted ? 'timeout' : 'network' });

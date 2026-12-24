@@ -1,3 +1,4 @@
+import { turnUpload } from './turn-upload';
 import { ApiError as RequestError, apiRequest } from './trip-api';
 import type { StatementLine } from './statement';
 import { isOnline, offlineTurn, translateOffline } from './offline-translation';
@@ -29,7 +30,9 @@ async function call<T>(path: string, payload?: unknown, signal?: AbortSignal, mi
   }
 }
 
+export type PreparedSpeech = { text: string; voice: VoiceGender; audio: {data: string; mimeType: 'audio/wav'} };
 export type TurnResponse = {
+  prepared?: PreparedSpeech;
   studioVoice?: boolean;
   offline?: boolean;
   mine?: string;
@@ -54,7 +57,8 @@ export type TurnRequest = {
   autoMine?: boolean;
   partnerLocked?: boolean;
   expectedSpeaker?: 'mine' | 'partner';
-  audio?: { data: string; mimeType: string };
+  playback?: 'match' | VoiceGender;
+  audio?: { data: string; mimeType: string } | {bytes: Uint8Array; mimeType:'audio/wav'; trimMs:number};
   text?: string;
   history: { original: string; translation: string }[];
 };
@@ -69,15 +73,16 @@ export async function talkTurn(req: TurnRequest, signal?: AbortSignal, onRetry?:
     } catch (error) { throw new ApiError(error instanceof Error ? error.message : 'Offline translation could not finish.', undefined, 'offline'); }
   };
   if (!(await isOnline())) return local();
-  const input = req.audio ? { ...req, history: [] } : req;
-  const deadline = Date.now() + 90000;
+  const input = req.audio ? turnUpload({ ...req, history: [] }) : req;
+  const spoken = Boolean(req.audio || req.playback);
+  const deadline = Date.now() + (spoken ? 38000 : 90000);
   for (let attempt = 0; ; attempt++) {
     try {
-      return await call<TurnResponse>('/v1/talk/turn', input, signal, Math.min(65000, Math.max(1, deadline - Date.now())));
+      return await call<TurnResponse>('/v1/talk/turn', input, signal, Math.min(spoken ? 32000 : 65000, Math.max(1, deadline - Date.now())));
     } catch (error) {
       if (!signal?.aborted && error instanceof ApiError && ['network', 'timeout'].includes(error.code ?? '') && !(await isOnline())) return local();
       const temporary = error instanceof ApiError && error.retryable;
-      if (!temporary || attempt >= 1 || signal?.aborted || Date.now() >= deadline) throw error;
+      if (!temporary || (spoken && deadline - Date.now() < 16000) || attempt >= 1 || signal?.aborted || Date.now() >= deadline) throw error;
       onRetry?.();
       await new Promise<void>((resolve, reject) => {
         const abort = () => { clearTimeout(timer); signal?.removeEventListener('abort', abort); reject(new ApiError('Request cancelled.', undefined, 'cancelled')); };

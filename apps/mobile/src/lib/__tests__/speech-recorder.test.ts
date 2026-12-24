@@ -93,3 +93,16 @@ test('keeps a short word and its trailing silence even when native frames arrive
   await recorder.prepareToRecordAsync({} as never);
   expect(recorder.getStatus().turn).toEqual({ heard: false, silenceMs: 0 });
 });
+
+test('detects short replies faster, but gives a hesitant speaker time to finish', async()=>{
+ const recorder=new SpeechRecorder(legacy);
+ await recorder.prepareToRecordAsync({} as never); await recorder.record();
+ const id=mockNative.startCapture.mock.calls[0][0];
+ const send=(speech:boolean,count:number)=>{for(let i=0;i<count;i++) frame({id,speech,metering:-20});};
+ send(false,20); send(true,3);
+ expect(recorder.getStatus().endSilenceMs).toBe(500);
+ expect(recorder.leadingSilenceMs).toBe(1600);
+ send(false,4); send(true,9);
+ expect(recorder.getStatus().endSilenceMs).toBe(800);
+ await recorder.stop();
+});

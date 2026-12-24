@@ -189,3 +189,35 @@ test('a late studio response cannot talk over the fallback or restart listening'
     expect(await playback).toBe(true);
   } finally { jest.useRealTimers(); }
 });
+
+test('plays the approved first sentence while fetching the remainder exactly once',async()=>{
+ const callbacks: ((s:{didJustFinish:boolean})=>void)[]=[];
+ const play=jest.fn();
+ jest.mocked(createAudioPlayer).mockImplementation(()=>({addListener:(_e:string,cb:typeof callbacks[number])=>{callbacks.push(cb);return {remove:jest.fn()};},play,pause:jest.fn(),remove:jest.fn()}) as never);
+ jest.mocked(synthesizeSpeech).mockResolvedValue({data:'UklGRg==',mimeType:'audio/wav'});
+ const result=speak('Hello. Welcome.', 'en',undefined,'female',true,{text:'Hello.',voice:'female',audio:{data:'UklGRg==',mimeType:'audio/wav'}});
+ for(let i=0;i<15;i++)await Promise.resolve();
+ expect(synthesizeSpeech).toHaveBeenCalledWith('Welcome.','en','female',expect.any(AbortSignal));
+ expect(play).toHaveBeenCalledTimes(1);
+ callbacks[0]({didJustFinish:true});
+ for(let i=0;i<15;i++)await Promise.resolve();
+ expect(play).toHaveBeenCalledTimes(2);
+ callbacks[1]({didJustFinish:true});
+ expect(await result).toBe(true);
+});
+
+test('stopping during lookahead cancels the download and never plays a stale continuation', async () => {
+  let resolve!: (clip: {data:string;mimeType:'audio/wav'}) => void;
+  jest.mocked(synthesizeSpeech).mockImplementationOnce(() => new Promise(done => { resolve=done; }));
+  const player={addListener:jest.fn(()=>({remove:jest.fn()})),play:jest.fn(),pause:jest.fn(),remove:jest.fn()};
+  jest.mocked(createAudioPlayer).mockReturnValue(player as never);
+  const result=speak('Hello. Next.', 'en',undefined,'female',true,{text:'Hello.',voice:'female',audio:{data:'UklGRg==',mimeType:'audio/wav'}});
+  for(let i=0;i<15;i++) await Promise.resolve();
+  stopSpeaking();
+  expect(await result).toBe(false);
+  expect(jest.mocked(synthesizeSpeech).mock.calls[0][3]?.aborted).toBe(true);
+  resolve({data:'UklGRg==',mimeType:'audio/wav'});
+  await Promise.resolve();
+  expect(player.play).toHaveBeenCalledTimes(1);
+  expect(player.remove).toHaveBeenCalledTimes(1);
+});
