@@ -45,7 +45,10 @@ jobs:
       - run: |
           docker build --build-arg ROAMIE_API_IMAGE=debian:trixie-slim --target photo-ocr -f docker/aws.Dockerfile -t photo-ocr .
           docker run --rm --network none --read-only --tmpfs /tmp -i --entrypoint python photo-ocr -c 'import worker,sys; assert worker.recognize(sys.stdin.buffer.read(), "application/pdf", "en", "6")["pages"][0]["observations"]' < services/api/testdata/statement.pdf
-          docker run --rm --network none --read-only --tmpfs /tmp -v "$PWD:/fixtures:ro" -w /fixtures -e PYTHONPATH=/app --entrypoint python photo-ocr services/photo_ocr/container_smoke.py
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends pango1.0-tools fonts-noto-core ffmpeg
+          pango-view --no-display --width=1460 --margin=36 --background='#202124' --foreground=white --font='Noto Sans Oriya 29' --text=$'Search    Images    News    Videos    More    Tools\n\nAbout Odisha\n\nଓଡ଼ିଶା ଭାରତର ପୂର୍ବ ଉପକୂଳରେ ଅବସ୍ଥିତ । ଓଡ଼ିଆ ଭାଷା ଆମର ମାତୃଭାଷା ।\nଭୁବନେଶ୍ୱର ଏହାର ରାଜଧାନୀ । ପୁରୀର ଜଗନ୍ନାଥ ମନ୍ଦିର ପ୍ରସିଦ୍ଧ ।\nଓଡ଼ିଆ ଭାଷା ଓ ସଂସ୍କୃତି ଆମର ଗର୍ବ ।' --output=/tmp/paragraph.png
+          ffmpeg -loglevel error -i /tmp/paragraph.png -q:v 4 /tmp/paragraph.jpg
+          docker run --rm --network none --read-only --tmpfs /tmp -v /tmp/paragraph.jpg:/tmp-fixture.jpg:ro -v "$PWD:/fixtures:ro" -w /fixtures -e PYTHONPATH=/app --entrypoint python photo-ocr services/photo_ocr/container_smoke.py
 
   media:
     runs-on: ubuntu-24.04

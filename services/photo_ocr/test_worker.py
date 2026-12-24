@@ -55,3 +55,23 @@ class WorkerTests(unittest.TestCase):
             process(event, Mock(return_value=GOOD), Mock(), Mock())
         never = Mock(side_effect=AssertionError)
         self.assertEqual(process(event, Mock(return_value=GOOD), never, never, documents=True)["document"], GOOD)
+
+    def test_timeout_is_distinct_from_empty_photo(self):
+        import subprocess
+        expired = Mock(side_effect=subprocess.TimeoutExpired("reader", 4))
+        never = Mock(side_effect=AssertionError)
+        outcome = process(EVENT, expired, lambda _: None, never)
+        self.assertEqual(outcome["status"], "timeout")
+        self.assertEqual(expired.call_count, 2)
+
+    def test_mixed_screen_retries_in_the_detected_script(self):
+        result = {"pages": [{"observations": [
+            {"text": "Images News Videos", "confidence": .95},
+            {"text": "ଓଡ଼ିଶା ଭାରତର ପୂର୍ବ ଉପକୂଳରେ", "confidence": .42},
+        ]}]}
+        scan = Mock(side_effect=[result, GOOD])
+        process(EVENT | {"source": "auto"}, scan, lambda _: None, Mock())
+        self.assertEqual(scan.call_args.args[-2], "or")
+        scan = Mock(side_effect=[result, GOOD])
+        process(EVENT, scan, lambda _: None, Mock())
+        self.assertEqual(scan.call_args.args[-2], "vi")

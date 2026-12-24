@@ -265,9 +265,9 @@ impl Ocr {
                 {
                     let task = private_photo(http, owner, language, mime, &bytes);
                     match tokio::time::timeout(Duration::from_secs(11), task).await {
-                        Ok(Some(result)) => return Ok(result),
+                        Ok(Some(result)) => return result,
                         Ok(None) => tracing::warn!("private OCR unavailable, using local reader"),
-                        Err(_) => return Err(Error::Unavailable("Photo reading timed out")),
+                        Err(_) => return Err(Error::PhotoTimeout),
                     }
                 }
                 let mut args = vec!["ocr", mime];
@@ -291,7 +291,7 @@ async fn private_photo(
     source: &str,
     mime: &str,
     bytes: &[u8],
-) -> Option<Extraction> {
+) -> Option<Result<Extraction>> {
     use base64::Engine;
     const URL: &str = concat!(
         "https://lambda.ap-south-1.amazonaws.com/2015-03-31/functions/",
@@ -300,7 +300,8 @@ async fn private_photo(
     #[derive(Deserialize)]
     struct Reply {
         status: String,
-        document: DocResult,
+        document: Option<DocResult>,
+        #[serde(default)]
         cached: bool,
     }
     let body = serde_json::to_vec(&json!({
@@ -310,15 +311,18 @@ async fn private_photo(
     .ok()?;
     let raw = crate::lambda::invoke(http, URL, body, 2 * 1024 * 1024).await?;
     let reply: Reply = serde_json::from_slice(&raw).ok()?;
+    if reply.status == "timeout" {
+        return Some(Err(Error::PhotoTimeout));
+    }
     if !matches!(reply.status.as_str(), "completed" | "review_required") {
         return None;
     }
     tracing::info!(cached = reply.cached, "private photo OCR");
-    Some(Extraction {
+    Some(Ok(Extraction {
         job_id: uuid::Uuid::now_v7().to_string(),
         status: reply.status,
-        document: reply.document,
-    })
+        document: reply.document?,
+    }))
 }
 
 impl Shared {

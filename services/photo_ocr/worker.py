@@ -41,9 +41,22 @@ def process(event, scan, get, put, *, documents=False):
         print("ocr_cache_read_unavailable", flush=True)
 
     best = None
+    expired = False
     for layout in (("6",) if mime == "application/pdf" else ("6", "11")):
         try:
-            candidate = scan(data, mime, source, layout)
+            hint = source
+            if hint == "auto" and best:
+                # English navigation can dominate script detection around a paragraph.
+                text = "".join(item["text"] for p in best["pages"] for item in p["observations"])
+                if sum("\u0b00" <= c <= "\u0b7f" for c in text) >= 12:
+                    hint = "or"
+            candidate = scan(data, mime, hint, layout)
+        except subprocess.TimeoutExpired:
+            expired = True
+            continue
+        except subprocess.CalledProcessError as error:
+            expired |= error.returncode == 3
+            continue
         except subprocess.SubprocessError:
             continue
         if quality(candidate) > (quality(best) if best else 0):
@@ -52,7 +65,7 @@ def process(event, scan, get, put, *, documents=False):
                 o["confidence"] >= .6 for p in best["pages"] for o in p["observations"]):
             break
     if not best:
-        return dict(status="unreadable")
+        return dict(status="timeout" if expired else "unreadable")
     confident = quality(best) >= .8 and all(
         o["confidence"] >= .6 for p in best["pages"] for o in p["observations"])
     if confident and not documents:
@@ -63,11 +76,39 @@ def process(event, scan, get, put, *, documents=False):
     return dict(document=best, status="completed" if confident else "review_required", cached=False)
 
 
+def prepare(data, mime, layout):
+    # Normalize monitor photos before script detection. Keep normalized boxes
+    # aligned with the original and constrain decoding to one supported frame.
+    codec = {"image/jpeg": "mjpeg", "image/png": "png", "image/webp": "webp"}[mime]
+    edge = 1600 if layout == "6" else 1120
+    command = [
+        "ffmpeg", "-v", "error", "-protocol_whitelist", "pipe", "-f", "image2pipe",
+        "-c:v", codec, "-threads", "1", "-max_pixels", "16777216", "-i", "pipe:0",
+        "-frames:v", "1", "-filter_threads", "1", "-vf",
+        f"scale='min(iw,{edge})':'min(ih,{edge})':force_original_aspect_ratio=decrease",
+        "-pix_fmt", "gray", "-c:v", "pgm", "-f", "image2pipe", "pipe:1",
+    ]
+    raw = subprocess.run(command, input=data, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                         env={"PATH": "/usr/bin:/bin"}, timeout=.75, check=True).stdout
+    magic, dimensions, depth, pixels = raw.split(b"\n", 3)
+    if magic != b"P5" or depth != b"255" or not pixels:
+        raise ValueError()
+    sample = pixels[::31]
+    if sum(sample) < 118 * len(sample):
+        pixels = pixels.translate(bytes(reversed(range(256))))
+    return b"P5\n" + dimensions + b"\n255\n" + pixels
+
+
 def recognize(data, mime, source, layout):
+    if mime != "application/pdf":
+        data = prepare(data, mime, layout)
+        mime = "image/x-portable-graymap"
+    seconds = 5.3 if layout == "6" else 2.4
     result = subprocess.run(
         [sys.executable, "-I", "/app/local_media.py", "ocr", mime, source, layout],
         input=data, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-        env={"PATH": "/usr/bin:/bin"}, timeout=4, check=True)
+        env={"PATH": "/usr/bin:/bin", "OCR_SECONDS": str(seconds - .25)},
+        timeout=seconds, check=True)
     if len(result.stdout) > 1024 * 1024:
         raise ValueError()
     return json.loads(result.stdout)
