@@ -75,3 +75,15 @@ class WorkerTests(unittest.TestCase):
         scan = Mock(side_effect=[result, GOOD])
         process(EVENT, scan, lambda _: None, Mock())
         self.assertEqual(scan.call_args.args[-2], "vi")
+
+    def test_slow_preprocessing_still_attempts_original_with_remaining_budget(self):
+        import json
+        import subprocess
+        from unittest.mock import patch
+        from services.photo_ocr import worker
+        with patch.object(worker, "prepare", side_effect=subprocess.TimeoutExpired("ffmpeg", 1)), \
+             patch.object(worker.subprocess, "run", return_value=Mock(stdout=json.dumps(GOOD).encode())) as reader:
+            self.assertEqual(worker.recognize(PHOTO, "image/png", "or", "6"), GOOD)
+            self.assertEqual(reader.call_args.kwargs["input"], PHOTO)
+            self.assertIn("image/png", reader.call_args.args[0])
+            self.assertLessEqual(reader.call_args.kwargs["timeout"], 6.5)
