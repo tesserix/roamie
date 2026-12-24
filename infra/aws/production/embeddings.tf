@@ -44,11 +44,36 @@ resource "aws_lambda_function" "embeddings" {
   role                           = aws_iam_role.embeddings.arn
   architectures                  = ["x86_64"]
   memory_size                    = 3008
-  timeout                        = 60
+  timeout                        = 90
   reserved_concurrent_executions = 2
   depends_on                     = [aws_iam_role_policy.embeddings]
   logging_config {
     log_format = "Text"
     log_group  = aws_cloudwatch_log_group.embeddings.name
+  }
+}
+
+# Best-effort only. Customer requests retain the independent 450 ms deadline.
+resource "aws_cloudwatch_event_rule" "warm" {
+  name                = "roamie-production-embedding-warmup"
+  schedule_expression = "rate(5 minutes)"
+}
+resource "aws_lambda_permission" "warm" {
+  statement_id   = "AllowRoamieEmbeddingWarmup"
+  action         = "lambda:InvokeFunction"
+  function_name  = aws_lambda_function.embeddings.function_name
+  principal      = "events.amazonaws.com"
+  source_arn     = aws_cloudwatch_event_rule.warm.arn
+  source_account = "838547582458"
+}
+resource "aws_cloudwatch_event_target" "warm" {
+  rule       = aws_cloudwatch_event_rule.warm.name
+  target_id  = "fixed-public-station-query"
+  arn        = aws_lambda_function.embeddings.arn
+  input      = jsonencode({ kind = "query", text = "train station" })
+  depends_on = [aws_lambda_permission.warm]
+  retry_policy {
+    maximum_event_age_in_seconds = 120
+    maximum_retry_attempts       = 0
   }
 }

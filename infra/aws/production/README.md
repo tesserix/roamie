@@ -256,3 +256,8 @@ English station term in French and has no user-supplied text. It must return
 200 after warm-up. The public hostname must return 404 for this probe. Check
 ordinary readiness separately. Inspect aggregate lookup latency and timeout
 counts without logging prompts or vectors.
+
+EventBridge sends one fixed public term every five minutes to reduce idle
+cold starts. This produces 288 scheduled calls per day and does not guarantee
+warm capacity. A worker may spend up to 90 seconds loading the model on a cold
+filesystem. Never extend the customer lookup deadline to match that timeout.
