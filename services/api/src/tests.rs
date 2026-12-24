@@ -2569,6 +2569,20 @@ async fn auto_conversation_without_a_known_partner_keeps_first_partner_discovery
     assert_eq!(body["translation"], "Hello");
 }
 
+#[test]
+fn privacy_policy_discloses_hosting_and_stored_postcards() {
+    let policy = include_str!("../public/privacy.html");
+    for disclosure in [
+        "Amazon Web Services",
+        "postcard",
+        "30 days",
+        "PostHog",
+        "health information",
+    ] {
+        assert!(policy.contains(disclosure), "missing {disclosure}");
+    }
+}
+
 #[tokio::test]
 async fn privacy_resources_are_public_and_offer_account_deletion_without_login() {
     for path in ["/privacy", "/account-deletion"] {

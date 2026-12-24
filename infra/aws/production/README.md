@@ -45,7 +45,9 @@ settings can be present in the identity state.
    Run roamie-production-init-db once to establish the isolated database and
    passwords, then roamie-production-migrate. Only initialization has access to
    the shared admin secret. Do not rotate credentials or reset a database on error.
-6. At acceptance_endpoint require 404 on /healthz and /readyz, and 401
+6. Require `bash scripts/ci/check-store-pages.sh <origin>` to pass, both at
+   acceptance_endpoint and on the custom domain after step 7.
+   At acceptance_endpoint require 404 on /healthz and /readyz, and 401
    on /v1/auth/config without a token. Check readiness by authenticated
    Lambda invocation. Preview uses ../identity/google-preview.tfvars.example
    and the public Google login parameters bundled in apps/mobile/eas.json.
