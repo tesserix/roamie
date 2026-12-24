@@ -43,6 +43,14 @@ resource "aws_apigatewayv2_route" "api" {
   authorization_scopes = ["openid"]
   target               = "integrations/${aws_apigatewayv2_integration.api.id}"
 }
+# Store listings link to these pages, so both must load without sign-in.
+resource "aws_apigatewayv2_route" "store_page" {
+  for_each           = toset(["GET /privacy", "GET /account-deletion"])
+  api_id             = aws_apigatewayv2_api.api.id
+  route_key          = each.key
+  authorization_type = "NONE"
+  target             = "integrations/${aws_apigatewayv2_integration.api.id}"
+}
 resource "aws_apigatewayv2_stage" "api" {
   api_id      = aws_apigatewayv2_api.api.id
   name        = "$default"
@@ -50,6 +58,14 @@ resource "aws_apigatewayv2_stage" "api" {
   default_route_settings {
     throttling_burst_limit = 8
     throttling_rate_limit  = 4
+  }
+  dynamic "route_settings" {
+    for_each = aws_apigatewayv2_route.store_page
+    content {
+      route_key              = route_settings.value.route_key
+      throttling_burst_limit = 2
+      throttling_rate_limit  = 1
+    }
   }
   access_log_settings {
     destination_arn = aws_cloudwatch_log_group.logs["http"].arn

@@ -43,6 +43,9 @@ ORDER BY due_at, id;
    identifying details, authored personal content and invitations while preserving
    other participants' accounts and records. Review free text and shared itinerary
    documents; deleting only membership or only the account row is insufficient.
+   Also delete every object under `postcards/<sha256 of subject>/` in
+   `roamie-production-postcards-838547582458`, the PostHog person whose distinct
+   ID is the subject (with its events), and the Cognito user in the production pool.
 5. Lock contributed phrase rows before removing contribution links. Remove their
    links and delete phrase text with no remaining independent contributor. Do not
    delete another traveller's independently contributed data. In-memory caches
