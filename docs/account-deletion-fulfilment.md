@@ -9,6 +9,14 @@ cannot delete the queue or mark requests complete. Support checks pending reques
 every working day and escalates anything approaching its original due date.
 Queue outages or failed writes must not show a successful acknowledgement.
 
+## Self-service deletion
+
+The app's **Delete permanently** removes stored postcards, database records
+(`erase_account`) and the Cognito user at once. Each erasure leaves a row in
+`erasure_followups`; within 30 days delete that ID's PostHog person and events,
+then set `analytics_removed_at`. Apple sign-in tokens are held by Cognito and are
+not revoked by Roamie. The queue below covers emails and older app versions.
+
 ## Daily queue
 
 Use the existing authorized database access procedure and a read-only transaction.

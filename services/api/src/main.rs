@@ -1,4 +1,5 @@
 mod account_deletion;
+mod account_erasure;
 mod accounts;
 mod admin;
 #[cfg(test)]
@@ -16,6 +17,8 @@ mod decisions;
 mod destinations;
 mod docs_login;
 mod documents;
+#[cfg(test)]
+mod erasure_tests;
 mod error;
 mod fx;
 mod gateway;
@@ -318,6 +321,10 @@ fn router(state: Arc<AppState>) -> Router {
         .route("/fx", get(fx_latest))
         .route("/auth/me", get(accounts::me))
         .route("/auth/audit", get(accounts::audit))
+        .route(
+            "/auth/account",
+            axum::routing::delete(account_erasure::erase),
+        )
         .route(
             "/auth/deletion-request",
             get(account_deletion::get)
