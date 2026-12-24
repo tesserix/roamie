@@ -120,3 +120,15 @@ run "console_admin_reads_behind_iam" {
     error_message = "The admin role reads only its own database password."
   }
 }
+
+run "photo_ocr_is_private_and_optional" {
+  command = plan
+  variables {
+    image     = "838547582458.dkr.ecr.ap-south-1.amazonaws.com/roamie-production-api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ocr_image = "838547582458.dkr.ecr.ap-south-1.amazonaws.com/roamie-production-api@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  }
+  assert {
+    condition     = aws_lambda_function.photo[0].timeout == 12 && aws_s3_bucket_public_access_block.photo[0].restrict_public_buckets && one(aws_s3_bucket_lifecycle_configuration.photo[0].rule[0].expiration).days == 1 && aws_lambda_function.api.environment[0].variables["ROAMIE_PHOTO_OCR"] == "enabled"
+    error_message = "Private OCR needs a bounded deadline and private expiring cache."
+  }
+}

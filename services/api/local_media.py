@@ -105,7 +105,7 @@ def photo_languages(image, source):
     return "eng+vie+ori+hin+jpn+tha"
 
 
-def scan(image, languages=None):
+def scan(image, languages=None, layout="6"):
     tsv = execute(
         [
             "tesseract",
@@ -114,7 +114,7 @@ def scan(image, languages=None):
             "-l",
             languages or os.environ.get("OCR_LANGS", "eng"),
             "--psm",
-            "6",
+            layout,
             "tsv",
         ],
         image,
@@ -154,7 +154,7 @@ def scan(image, languages=None):
     return dict(observations=observations)
 
 
-def ocr(data, mime, source=None):
+def ocr(data, mime, source=None, layout="6"):
     if mime == "application/pdf" and data.startswith(b"%PDF-"):
         info = execute(["pdfinfo", "-"], data, 65536)
         count = int(re.search(rb"^Pages:\s+(\d+)", info, re.M)[1])
@@ -185,7 +185,7 @@ def ocr(data, mime, source=None):
     elif data.startswith((b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff")) or (
         data[:4] == b"RIFF" and data[8:12] == b"WEBP"
     ):
-        pages = [scan(data, photo_languages(data, source) if source else None)]
+        pages = [scan(data, photo_languages(data, source) if source else None, layout)]
     else:
         raise ValueError()
     return json.dumps(dict(pages=pages), ensure_ascii=False).encode()

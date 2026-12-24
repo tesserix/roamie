@@ -6,7 +6,7 @@ on:
       operation:
         description: Verify OIDC, publish the first image, or update the existing API
         type: choice
-        options: [verify, publish, deploy, publish-embeddings]
+        options: [verify, publish, deploy, publish-embeddings, publish-ocr]
         required: true
         default: verify
 permissions: {}
@@ -31,6 +31,11 @@ jobs:
         if: inputs.operation != 'verify'
         with:
           persist-credentials: false
+      - name: Build and check the private OCR image
+        if: inputs.operation == 'publish-ocr'
+        run: |
+          docker build --platform linux/amd64 --provenance=false --sbom=false --build-arg ROAMIE_API_IMAGE=debian:trixie-slim --target photo-ocr -f docker/aws.Dockerfile -t roamie:production .
+          docker run --rm --network none --read-only --tmpfs /tmp -i --entrypoint python roamie:production -c 'import worker,sys; assert worker.recognize(sys.stdin.buffer.read(), "application/pdf", "en", "6")["pages"][0]["observations"]' < services/api/testdata/statement.pdf
       - name: Build and test the private embedding image
         if: inputs.operation == 'publish-embeddings'
         run: |
@@ -69,6 +74,7 @@ jobs:
           repository="$registry/$API"
           tag="$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           if [[ "${{ inputs.operation }}" == "publish-embeddings" ]]; then tag="embeddings-$tag"; fi
+          if [[ "${{ inputs.operation }}" == "publish-ocr" ]]; then tag="ocr-$tag"; fi
           test "$(aws ecr describe-repositories --repository-names "$API" --query 'repositories[0].imageTagMutability' --output text)" = IMMUTABLE
           aws ecr get-login-password | docker login "$registry" -u AWS --password-stdin
           trap 'docker logout "$registry" >/dev/null' EXIT

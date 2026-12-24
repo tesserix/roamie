@@ -23,6 +23,7 @@ mod gemini;
 mod glossary;
 mod group_budget;
 mod group_budget_api;
+mod lambda;
 mod lang;
 mod local_media;
 mod mail;
@@ -167,7 +168,18 @@ async fn main() -> anyhow::Result<()> {
     let ocr = if runtime.ai && std::env::var("OCR_UPLOAD_URL").is_ok() {
         Some(ocr_from_env(&http)?)
     } else if ai.as_ref().is_some_and(gemini::Gemini::is_platform) {
-        Some(ocr::Ocr::Local { scoped: false })
+        Some(ocr::Ocr::Local {
+            owner: None,
+            worker: (std::env::var("ROAMIE_PHOTO_OCR").as_deref() == Ok("enabled"))
+                .then(|| {
+                    reqwest::Client::builder()
+                        .https_only(true)
+                        .no_proxy()
+                        .redirect(reqwest::redirect::Policy::none())
+                        .build()
+                })
+                .transpose()?,
+        })
     } else {
         None
     };

@@ -16,7 +16,10 @@ const MAX_LINES: usize = 80;
 #[derive(Clone)]
 pub enum Ocr {
     Shared(Box<Shared>),
-    Local { scoped: bool },
+    Local {
+        owner: Option<String>,
+        worker: Option<reqwest::Client>,
+    },
 }
 
 #[derive(Clone)]
@@ -229,8 +232,9 @@ impl Ocr {
                 client.owner = Some((pool, subject.into()));
                 Self::Shared(client)
             }
-            Self::Local { .. } => Self::Local {
-                scoped: !subject.is_empty(),
+            Self::Local { worker, .. } => Self::Local {
+                owner: (!subject.is_empty()).then(|| hex::encode(Sha256::digest(subject))),
+                worker: worker.clone(),
             },
         }
     }
@@ -252,8 +256,20 @@ impl Ocr {
                     .await
                     .map_err(|_| Error::Unavailable("Photo reading timed out"))?
             }
-            Self::Local { scoped: false } => Err(Error::Unavailable("Document owner")),
-            Self::Local { scoped: true } => {
+            Self::Local { owner: None, .. } => Err(Error::Unavailable("Document owner")),
+            Self::Local {
+                owner: Some(owner),
+                worker,
+            } => {
+                if let (Some(http), Some(language), true) = (worker, source, bytes.len() <= 4194304)
+                {
+                    let task = private_photo(http, owner, language, mime, &bytes);
+                    match tokio::time::timeout(Duration::from_secs(11), task).await {
+                        Ok(Some(result)) => return Ok(result),
+                        Ok(None) => tracing::warn!("private OCR unavailable, using local reader"),
+                        Err(_) => return Err(Error::Unavailable("Photo reading timed out")),
+                    }
+                }
                 let mut args = vec!["ocr", mime];
                 if let Some(language) = source {
                     args.push(language);
@@ -267,6 +283,42 @@ impl Ocr {
             }
         }
     }
+}
+
+async fn private_photo(
+    http: &reqwest::Client,
+    owner: &str,
+    source: &str,
+    mime: &str,
+    bytes: &[u8],
+) -> Option<Extraction> {
+    use base64::Engine;
+    const URL: &str = concat!(
+        "https://lambda.ap-south-1.amazonaws.com/2015-03-31/functions/",
+        "roamie-production-photo-ocr/invocations"
+    );
+    #[derive(Deserialize)]
+    struct Reply {
+        status: String,
+        document: DocResult,
+        cached: bool,
+    }
+    let body = serde_json::to_vec(&json!({
+        "owner": owner, "source": source, "mime": mime,
+        "data": base64::engine::general_purpose::STANDARD.encode(bytes)
+    }))
+    .ok()?;
+    let raw = crate::lambda::invoke(http, URL, body, 2 * 1024 * 1024).await?;
+    let reply: Reply = serde_json::from_slice(&raw).ok()?;
+    if !matches!(reply.status.as_str(), "completed" | "review_required") {
+        return None;
+    }
+    tracing::info!(cached = reply.cached, "private photo OCR");
+    Some(Extraction {
+        job_id: uuid::Uuid::now_v7().to_string(),
+        status: reply.status,
+        document: reply.document,
+    })
 }
 
 impl Shared {
@@ -604,7 +656,10 @@ mod local_scope_tests {
     use super::*;
     #[tokio::test]
     async fn local_media_requires_a_verified_owner_before_parsing() {
-        let local = Ocr::Local { scoped: false };
+        let local = Ocr::Local {
+            owner: None,
+            worker: None,
+        };
         assert!(matches!(
             local.read(vec![1], "image/png").await,
             Err(Error::Unavailable("Document owner"))
