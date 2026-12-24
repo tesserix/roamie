@@ -1,9 +1,10 @@
-import { DarkTheme, DefaultTheme, ThemeProvider } from 'expo-router';
+import { DarkTheme, DefaultTheme, ThemeProvider, useSegments } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { useEffect, useState } from 'react';
 import { StatusBar, View } from 'react-native';
 import { Text } from '@/components/typography';
 
+import { useAnalyticsAccount, useScreenTracking } from '@/lib/analytics';
 import { AccessibilityProvider, useAppColorScheme } from '@/lib/accessibility';
 import AppTabs from '@/components/app-tabs';
 import { TravelLoading } from '@/components/travel-brand';
@@ -25,6 +26,7 @@ function Root() {
   const { ready, profile, error, retry } = useStore();
   const [emergency, setEmergency] = useState(false);
   const colors = useColors();
+  useScreenTracking(useSegments());
   useEffect(() => {
     if (ready || error) SplashScreen.hideAsync();
   }, [ready, error]);
@@ -36,6 +38,7 @@ function Root() {
 
 function Account() {
   const { customer, ready } = useAuth();
+  useAnalyticsAccount(customer?.sub);
   useEffect(() => { if (ready) void SplashScreen.hideAsync(); }, [ready]);
   if (!ready) return <TravelLoading><OfflineLanguages variant="shortcut" label="Offline translator" /></TravelLoading>;
   if (!customer) return <SignIn />;

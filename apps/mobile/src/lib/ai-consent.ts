@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Alert } from 'react-native';
+import { trackEvent } from './analytics';
 import { session } from './auth-client';
 
 export const AI_CONSENT_VERSION = '2026-10-21';
@@ -33,6 +34,7 @@ export async function reviewAIConsent(subject: string): Promise<void> {
       await AsyncStorage.setItem(aiConsentKey(subject), 'denied');
       throw denied();
     }
+    trackEvent('ai_consent_answered', { granted: allowed });
     if (allowed) blocked.delete(subject);
     if (!allowed) throw denied();
   })();

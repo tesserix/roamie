@@ -1,6 +1,7 @@
 import type { MemoryOptions } from './memory-contract';
 import { fetch } from 'expo/fetch';
 import { API_BASE, session } from './auth-client';
+import { trackRequest } from './analytics';
 import { assertAIConsent, requireAIConsent, usesAI } from './ai-consent';
 import type { Destination, PlanRequest, PlanResponse } from './trip-contract';
 
@@ -41,7 +42,11 @@ export async function apiRequest<T>(path: string, payload: unknown, read: (respo
     const data = await read(response);
     if (signal?.aborted || controller.signal.aborted) throw new Error('Request cancelled or timed out.');
     if (!customer || changed()) throw new Error('The account changed. Please try again.');
+    trackRequest(path, method, payload);
     return data;
+  } catch (error) {
+    if (!signal?.aborted && !changed()) trackRequest(path, method, payload, error instanceof ApiError ? error : { code: controller.signal.aborted ? 'timeout' : 'network' });
+    throw error;
   } finally { clearTimeout(timer); signal?.removeEventListener('abort', abort); }
 }
 export const planTrip = (trip: PlanRequest, signal?: AbortSignal) => apiRequest<PlanResponse>('/v1/trips/plan', trip, res => res.json(), 60000, signal);

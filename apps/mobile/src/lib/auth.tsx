@@ -2,6 +2,7 @@ import * as AuthSession from 'expo-auth-session';
 import * as WebBrowser from 'expo-web-browser';
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import { Linking, Platform } from 'react-native';
+import { trackEvent } from './analytics';
 import { AccountVerificationError, AUTH_SCOPES, COGNITO_IDENTITY_PROVIDERS, authEndpoints, developmentAuthDisabled, authDeadline, fetchCustomer, loadAuthConfig, pendingSignIn, providersFor, session, type AuthConfig, type Customer, type NativePlatform, type Provider } from './auth-client';
 
 WebBrowser.maybeCompleteAuthSession();
@@ -77,7 +78,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (result.type === 'cancel' || result.type === 'dismiss') return;
       if (result.type !== 'success' || !result.params.code) throw new Error('Sign-in did not finish.');
       await completeSignIn(config, platform, result.params.code, request.codeVerifier, expected);
+      trackEvent('sign_in_completed', { method: provider ?? 'hosted' });
     } catch (error) {
+      trackEvent('sign_in_failed', { method: provider ?? 'hosted' });
       setError(signInFailure(error));
     } finally {
       await pendingSignIn.clear().catch(() => {});
