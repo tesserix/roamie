@@ -3,6 +3,7 @@ import json
 import pathlib
 import subprocess
 import sys
+import tempfile
 import unittest
 import wave
 
@@ -55,6 +56,18 @@ class MediaTests(unittest.TestCase):
             result = run("ocr", "image/png", language, data=(ROOT / "testdata/sign.png").read_bytes())
             self.assertEqual(result.returncode, 0)
             self.assertIn("STATION", result.stdout.decode())
+
+    def test_rendered_vietnamese_and_odia_photos(self):
+        for source, font, phrase, expected in [
+            ("vi", "Noto Sans 42", "Xin chào Việt Nam", "Việt Nam"),
+            ("or", "Noto Sans Oriya 42", "ଓଡ଼ିଆ ଭାଷା ନମସ୍କାର", "ଭାଷା"),
+        ]:
+            with tempfile.TemporaryDirectory() as tmp:
+                photo = pathlib.Path(tmp) / "photo.png"
+                subprocess.run(["pango-view", "--no-display", "--margin=30", "--font", font, "--text", phrase, "--output", str(photo)], check=True)
+                result = run("ocr", "image/png", source, data=photo.read_bytes())
+                self.assertEqual(result.returncode, 0, source)
+                self.assertIn(expected, result.stdout.decode())
 
     def test_bad_input_never_returns_data(self):
         for args in [

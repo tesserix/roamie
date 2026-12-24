@@ -203,7 +203,8 @@ test('a selected partner language stays fixed and a Japanese reply targets the l
     await waitFor(() => expect(screen.queryByText('Finding the words…')).toBeNull());
   }
   expect(fetch).toHaveBeenCalledTimes(2);
-  expect(JSON.parse(fetch.mock.calls[1][1]?.body as string)).toMatchObject({ mine: 'bn', partner: 'ja', partnerLocked: true, expectedSpeaker: 'mine' });
+  expect(JSON.parse(fetch.mock.calls[1][1]?.body as string)).toMatchObject({ mine: 'bn', partner: 'ja', partnerLocked: true });
+  expect(JSON.parse(fetch.mock.calls[1][1]?.body as string).expectedSpeaker).toBeUndefined();
   expect(screen.getByRole('button', { name: 'Their language: Japanese. Change' })).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Your language: Auto-detect (Bengali). Change' })).toBeTruthy();
   expect(screen.getByText('সোজা যান।')).toBeTruthy();

@@ -139,8 +139,8 @@ export type SignLine = {
 
 export type DocumentSource = { ocrJobId: string; status: string; reviewRequired: boolean; decisionModel: string };
 
-export const translateSign = (data: string, mimeType: string, to: string) =>
-  call<{ detected: string; gist: string; lines: SignLine[]; reviewRequired?: boolean; ocrJobId?: string }>('/v1/signs/translate', { data, mimeType, to }, undefined, 95000);
+export const translateSign = (data: string, mimeType: string, to: string, from?: string, signal?: AbortSignal) =>
+  call<{ detected: string; gist: string; lines: SignLine[]; reviewRequired?: boolean; ocrJobId?: string }>('/v1/signs/translate', { data, mimeType, to, from }, signal, 95000);
 
 export type Receipt = {
   merchant: string;

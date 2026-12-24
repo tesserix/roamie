@@ -227,7 +227,7 @@ export default function Talk() {
       const spoken = input.audio || input.expectedSpeaker || Boolean(automatic);
       const playback = spoken && !prefs.quiet && (!prefs.screenReader || automatic) ? prefs.voice : undefined;
       const traceId=input.traceId ?? globalThis.crypto?.randomUUID?.();
-      const res = await talkTurn({ traceId, playback, mine: current.mine, partner: current.partner ?? current.mine, autoMine: current.autoMine, partnerLocked: !current.autoPartner, expectedSpeaker: offlineMode ? offlineSpeaker : current.autoPartner ? expectedSpeaker.current : 'mine', history: spoken ? [] : history.current, ...input }, controller.signal, () => setRecoveryNotice('Connection interrupted. Retrying…'));
+      const res = await talkTurn({ traceId, playback, mine: current.mine, partner: current.partner ?? current.mine, autoMine: current.autoMine, partnerLocked: !current.autoPartner, expectedSpeaker: offlineMode ? offlineSpeaker : current.autoPartner ? expectedSpeaker.current : undefined, history: spoken ? [] : history.current, ...input }, controller.signal, () => setRecoveryNotice('Connection interrupted. Retrying…'));
       if (controller.signal.aborted || (automatic && !automatic())) return;
       const fromMe = !current.autoPartner && current.autoMine ? res.detected !== current.partner : res.fromMe ?? res.detected === current.mine;
       const turnMine = current.autoMine && fromMe ? res.detected : current.mine;
@@ -726,6 +726,9 @@ export default function Talk() {
         title={picking === 'mine' ? 'Your language' : 'Their language'}
         selected={picking === 'mine' ? (autoMine ? '' : mine) : autoPartner ? '' : partner ?? ''}
         onPick={code => {
+          setError(null);
+          setNotice(null);
+          setRecoveryNotice(null);
           if (picking === 'mine') {
             languages.current.autoMine = !code;
             setAutoMine(!code);
@@ -768,7 +771,7 @@ function Bubble({ turn, busy, onShow, onPlay }: { turn: Turn; busy: boolean; onS
   return (
     <View style={{ alignItems: mine ? 'flex-end' : 'flex-start', gap: 4 }}>
       <Text style={[font.caption, { color: c.faint, paddingHorizontal: space.xs }]}>
-        {mine ? 'You' : `Them · ${languageName(turn.theirLang)}`}
+        {mine ? `You · ${languageName(turn.mineLang)} → ${languageName(turn.theirLang)}` : `Them · ${languageName(turn.theirLang)} → ${languageName(turn.mineLang)}`}
       </Text>
       <View
         style={[

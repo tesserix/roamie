@@ -1,12 +1,14 @@
 import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, ScrollView, StyleSheet, Text as OverlayText, useWindowDimensions, View } from 'react-native';
 import { Text } from '@/components/typography';
 
 import { Badge, Button, Chip, Icon, Message, SpeakButton } from '@/components/ui';
 import { font, lift, radius, space, useColors } from '@/constants/theme';
 import { ApiError, type SignLine, translateSign } from '@/lib/api';
+import { LanguagePicker } from '@/components/language-picker';
+import { stopSpeaking } from '@/lib/voice';
 import { languageName } from '@/lib/languages';
 import { type Photo, toJpeg } from '@/lib/photo';
 import { placeLabels } from '@/lib/sign-layout';
@@ -25,7 +27,29 @@ export function CameraTranslate({ mine, bottom }: { mine: string; bottom: number
   const [read, setRead] = useState<Read>({ status: 'reading' });
   const [overlay, setOverlay] = useState(true);
 
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState(mine);
+  const [picking, setPicking] = useState<'from' | 'to' | null>(null);
+  const request = useRef<AbortController | null>(null);
+  const taking = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; request.current?.abort(); stopSpeaking(); };
+  }, []);
+
   async function take(camera: boolean) {
+    if (taking.current) return;
+    taking.current = true;
+    stopSpeaking();
+    try {
+      await pickPhoto(camera);
+    } catch {
+      if (mounted.current) setRead({ status: 'error', message: 'Could not open the camera or photos. Please try again.' });
+    } finally { taking.current = false; }
+  }
+
+  async function pickPhoto(camera: boolean) {
     let picked: ImagePicker.ImagePickerResult;
     if (camera) {
       const perm = await ImagePicker.requestCameraPermissionsAsync();
@@ -51,27 +75,59 @@ export function CameraTranslate({ mine, bottom }: { mine: string; bottom: number
       setRead({ status: 'error', message: "Roamie couldn't open that photo. Try another one." });
       return;
     }
+    if (!mounted.current) return;
     setPhoto(next);
     setOverlay(true);
-    await translate(next);
+    void translate(next);
   }
 
-  async function translate(p: Photo) {
+  async function translate(p: Photo, target = to, source = from) {
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
     setRead({ status: 'reading' });
     try {
-      setRead({ status: 'ready', ...(await translateSign(p.base64, p.mimeType, mine)) });
+      const result = await translateSign(p.base64, p.mimeType, target, source || undefined, controller.signal);
+      if (!controller.signal.aborted) setRead({ status: 'ready', ...result });
     } catch (e) {
+      if (controller.signal.aborted) return;
       setRead({ status: 'error', message: e instanceof ApiError ? e.message : 'Something went wrong. Please try again.' });
     }
   }
 
+  const languages = (
+    <View style={styles.actions}>
+      <Chip label={`From · ${from ? languageName(from) : 'Detect language'}`} onPress={() => setPicking('from')} />
+      <Chip label={`To · ${languageName(to)}`} icon="chevron.down" onPress={() => setPicking('to')} />
+      <LanguagePicker
+        visible={picking !== null}
+        title={picking === 'from' ? 'Language in photo' : 'Translate into'}
+        selected={picking === 'from' ? from : to}
+        allowAuto={picking === 'from'}
+        onClose={() => setPicking(null)}
+        onPick={code => {
+          const source = picking === 'from' ? code : from;
+          const target = picking === 'to' ? code : to;
+          setPicking(null);
+          if (!target || (source === from && target === to)) return;
+          stopSpeaking();
+          setFrom(source);
+          setTo(target);
+          setOverlay(true);
+          if (photo) void translate(photo, target, source);
+        }}
+      />
+    </View>
+  );
+
   if (!photo) {
     return (
-      <ScrollView contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', padding: space.md, paddingBottom: bottom }}>
+      <ScrollView contentContainerStyle={{ flexGrow: 1, gap: space.lg, padding: space.md, paddingBottom: bottom }}>
+        {languages}
         <Message
           icon="text.viewfinder"
-          title="Translate signs and menus"
-          body={`Snap a sign, menu, notice or label. Roamie reads it and translates it into ${languageName(mine)}.`}
+          title="Translate a photo"
+          body={`Take a photo or choose a screenshot. Translate it into ${languageName(to)} and change languages anytime.`}
           action={
             <View style={{ gap: space.sm }}>
               <Button label="Take a photo" icon="camera.fill" onPress={() => take(true)} />
@@ -98,6 +154,13 @@ export function CameraTranslate({ mine, bottom }: { mine: string; bottom: number
 
   return (
     <ScrollView contentContainerStyle={{ padding: space.md, gap: space.md, paddingBottom: bottom }}>
+      {languages}
+          {ready?.reviewRequired ? (
+            <View accessibilityRole="alert" style={[styles.notice, { backgroundColor: c.warnSoft }]}>
+              <Icon name="exclamationmark.triangle" size={18} color={c.warn} />
+              <Text style={[font.caption, { color: c.warn, flex: 1 }]}>Some text is uncertain. Check the original photo before relying on this translation.</Text>
+            </View>
+          ) : null}
       <View style={[styles.frame, { width: w, height: h, borderColor: c.border }]}>
         <Image source={{ uri: photo.uri }} style={{ width: w, height: h }} contentFit="cover" accessibilityLabel="Your photo" />
         {labels.map(({ fontSize, ...box }, i) => (
@@ -132,19 +195,13 @@ export function CameraTranslate({ mine, bottom }: { mine: string; bottom: number
 
       {ready ? (
         <>
-          {ready.reviewRequired ? (
-            <View accessibilityRole="alert" style={[styles.notice, { backgroundColor: c.warnSoft }]}>
-              <Icon name="exclamationmark.triangle" size={18} color={c.warn} />
-              <Text style={[font.caption, { color: c.warn, flex: 1 }]}>Some text is uncertain. Check the original photo before relying on this translation.</Text>
-            </View>
-          ) : null}
           <View style={[styles.gist, lift, { backgroundColor: c.surface }]}>
             <Badge icon="lightbulb.fill" tint={c.accent} bg={c.accentSoft} size={36} />
             <View style={{ flex: 1, gap: 2 }}>
-              <Text style={[font.overline, { color: c.muted }]}>What it says · {languageName(ready.detected)}</Text>
+              <Text style={[font.overline, { color: c.muted }]}>{languageName(ready.detected)} → {languageName(to)}</Text>
               <Text style={[font.body, { color: c.text, fontSize: 17, fontWeight: '500' }]}>{ready.gist}</Text>
             </View>
-            <SpeakButton text={ready.gist} lang={mine} />
+            <SpeakButton text={ready.gist} lang={to} />
           </View>
 
           <View style={[styles.list, lift, { backgroundColor: c.surface }]}>
@@ -159,7 +216,7 @@ export function CameraTranslate({ mine, bottom }: { mine: string; bottom: number
                     {l.romanized ? `  ·  ${l.romanized}` : ''}
                   </Text>
                 </View>
-                <SpeakButton text={l.original} lang={ready.detected} id={`sign-${i}`} tone="plain" />
+                <SpeakButton text={l.translation} lang={to} id={`sign-${i}`} tone="plain" />
               </View>
             ))}
           </View>
