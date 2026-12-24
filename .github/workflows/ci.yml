@@ -28,6 +28,24 @@ jobs:
       - run: bash scripts/ci/check-unused-sqlite.sh
       - run: bash scripts/ci/check-webpki-roots.sh
 
+  photo-infrastructure:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd
+        with:
+          terraform_version: 1.14.3
+      - working-directory: infra/aws/production
+        run: |
+          terraform init -backend=false -lockfile=readonly
+          terraform validate
+          terraform test
+      - run: |
+          docker build --build-arg ROAMIE_API_IMAGE=debian:trixie-slim --target photo-ocr -f docker/aws.Dockerfile -t photo-ocr .
+          docker run --rm --network none --read-only --tmpfs /tmp --entrypoint python photo-ocr -c 'import worker; assert worker.storage()[0]("missing") is None'
+
   media:
     runs-on: ubuntu-24.04
     steps:
@@ -35,7 +53,7 @@ jobs:
         with:
           persist-credentials: false
       - run: sudo apt-get update && sudo apt-get install --no-install-recommends -y ffmpeg fonts-dejavu-core espeak-ng poppler-utils tesseract-ocr tesseract-ocr-osd tesseract-ocr-ori tesseract-ocr-vie tesseract-ocr-mar tesseract-ocr-hin tesseract-ocr-jpn tesseract-ocr-tha fonts-noto-core pango1.0-tools
-      - run: python3 -B -m unittest services/api/test_local_media.py
+      - run: PYTHONPATH=services/api python3 -B -m unittest services/api/test_local_media.py services/photo_ocr/test_worker.py
       - run: rustup toolchain install 1.97 --profile minimal && rustup default 1.97
       - run: cargo test --locked -p roamie-api
         env:

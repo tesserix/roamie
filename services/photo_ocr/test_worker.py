@@ -1,0 +1,50 @@
+import base64
+import unittest
+from unittest.mock import Mock
+
+from services.photo_ocr.worker import process
+
+PHOTO = b"\x89PNG\r\n\x1a\nexample"
+EVENT = dict(data=base64.b64encode(PHOTO).decode(), mime="image/png",
+             source="vi", owner="a"*64)
+GOOD = {"pages": [{"observations": [{"confidence": .93, "text": "Xin chào"}]}]}
+POOR = {"pages": [{"observations": [{"confidence": .31, "text": "Xin"}]}]}
+
+
+class WorkerTests(unittest.TestCase):
+    def test_reuses_only_same_owner_source_and_bytes(self):
+        store = {}
+        scan = Mock(return_value=GOOD)
+        def read(**changes):
+            return process(EVENT | changes, scan, store.get, store.__setitem__)
+        self.assertEqual(read()["document"], GOOD)
+        self.assertTrue(read()["cached"])
+        read(owner="b"*64)
+        read(source="auto")
+        read(data=base64.b64encode(PHOTO+b"2").decode())
+        self.assertEqual(scan.call_count, 4)
+        self.assertFalse(any("Xin" in k or "a"*64 in k for k in store))
+
+    def test_low_confidence_retries_then_requires_review(self):
+        scan = Mock(side_effect=[POOR, GOOD])
+        put = Mock()
+        result = process(EVENT, scan, Mock(return_value=None), put)
+        self.assertEqual(result["document"], GOOD)
+        self.assertEqual(scan.call_count, 2)
+        self.assertEqual(scan.call_args.args[-1], "11")
+        put.assert_called_once()
+        put.reset_mock()
+        result = process(EVENT, Mock(return_value=POOR), Mock(return_value=None), put)
+        self.assertEqual(result["status"], "review_required")
+        put.assert_not_called()
+
+    def test_reject_unscoped_invalid_and_oversize_before_reading(self):
+        never = Mock(side_effect=AssertionError)
+        for changes in [dict(owner=""), dict(source="../../"), dict(mime="image/jpeg"),
+                        dict(data="!"), dict(data="A"*6000000)]:
+            with self.assertRaises(ValueError):
+                process(EVENT | changes, never, never, never)
+
+    def test_cache_outage_does_not_prevent_recognition(self):
+        failed = Mock(side_effect=OSError)
+        self.assertEqual(process(EVENT, Mock(return_value=GOOD), failed, failed)["document"], GOOD)

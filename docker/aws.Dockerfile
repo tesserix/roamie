@@ -24,7 +24,7 @@ ENTRYPOINT ["/app/roamie-api"]
 
 
 # Talk turns require ffmpeg for bounded decoding and MP3 normalization.
-FROM python:3.13-slim-trixie@sha256:608ead88b4be5e5f73e861b3fc7cc07076c9565a907051140a252e4d7be36534 AS production
+FROM python:3.13-slim-trixie@sha256:608ead88b4be5e5f73e861b3fc7cc07076c9565a907051140a252e4d7be36534 AS media
 RUN apt-get update && apt-get upgrade -y \
     && apt-get install --no-install-recommends -y libstdc++6 libbrotli1 ffmpeg espeak-ng poppler-utils tesseract-ocr tesseract-ocr-osd tesseract-ocr-ara tesseract-ocr-ben tesseract-ocr-deu tesseract-ocr-ell tesseract-ocr-eng tesseract-ocr-spa tesseract-ocr-fas tesseract-ocr-fil tesseract-ocr-fra tesseract-ocr-heb tesseract-ocr-hin tesseract-ocr-ind tesseract-ocr-ita tesseract-ocr-jpn tesseract-ocr-khm tesseract-ocr-kor tesseract-ocr-lao tesseract-ocr-mar tesseract-ocr-msa tesseract-ocr-mya tesseract-ocr-nep tesseract-ocr-nld tesseract-ocr-ori tesseract-ocr-pol tesseract-ocr-por tesseract-ocr-rus tesseract-ocr-sin tesseract-ocr-swe tesseract-ocr-swa tesseract-ocr-tam tesseract-ocr-tha tesseract-ocr-tur tesseract-ocr-ukr tesseract-ocr-urd tesseract-ocr-vie tesseract-ocr-chi-sim \
     && rm -rf /var/lib/apt/lists/*
@@ -34,6 +34,15 @@ RUN printf 'hello' | python -I /app/local_media.py speech hi female >/dev/null &
 COPY infra/aws/bootstrap/requirements.txt /tmp/requirements.txt
 RUN python -m pip install --no-cache-dir --require-hashes -r /tmp/requirements.txt \
     && python -m pip uninstall -y pip && rm /tmp/requirements.txt
+
+FROM media AS photo-ocr
+WORKDIR /app
+COPY services/photo_ocr/worker.py /app/worker.py
+ENV PYTHONDONTWRITEBYTECODE=1
+USER 10001:10001
+ENTRYPOINT ["/usr/local/bin/python", "/app/worker.py"]
+
+FROM media AS production
 COPY --from=binary /app/roamie-api /app/roamie-api
 COPY --from=adapter /lambda-adapter /opt/extensions/lambda-adapter
 COPY infra/aws/bootstrap/src/roamie_aws_bootstrap /app/roamie_aws_bootstrap

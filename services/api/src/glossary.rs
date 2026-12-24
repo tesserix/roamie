@@ -1,16 +1,12 @@
 //! Optional travel terminology. Only checked-in words may become prompt context.
 use crate::{cache, lang::Lang, phrasebook};
-use aws_sigv4::{
-    http_request::{sign, SignableBody, SignableRequest, SigningSettings},
-    sign::v4,
-};
 use serde::Deserialize;
 use serde_json::json;
 use sqlx::PgPool;
 use std::{
     collections::BTreeMap,
     sync::LazyLock,
-    time::{Duration, SystemTime},
+    time::Duration,
 };
 
 const MODEL: &str =
@@ -98,49 +94,8 @@ impl Retriever {
     }
 
     async fn encode(&self, text: &str) -> Option<Vec<f32>> {
-        let identity = aws_credential_types::Credentials::new(
-            std::env::var("AWS_ACCESS_KEY_ID").ok()?,
-            std::env::var("AWS_SECRET_ACCESS_KEY").ok()?,
-            Some(std::env::var("AWS_SESSION_TOKEN").ok()?),
-            None,
-            "Lambda",
-        )
-        .into();
-        let params = v4::SigningParams::builder()
-            .identity(&identity)
-            .region("ap-south-1")
-            .name("lambda")
-            .time(SystemTime::now())
-            .settings(SigningSettings::default())
-            .build()
-            .ok()?
-            .into();
         let body = serde_json::to_vec(&json!({"kind":"query","text":text})).ok()?;
-        let signable =
-            SignableRequest::new("POST", URL, std::iter::empty(), SignableBody::Bytes(&body))
-                .ok()?;
-        let (instructions, _) = sign(signable, &params).ok()?.into_parts();
-        let mut req = self
-            .http
-            .post(URL)
-            .header("content-type", "application/json")
-            .body(body);
-        for (name, value) in instructions.headers() {
-            req = req.header(name, value);
-        }
-        let mut response = req.send().await.ok()?;
-        if !response.status().is_success()
-            || response.headers().contains_key("x-amz-function-error")
-        {
-            return None;
-        }
-        let mut bytes = Vec::new();
-        while let Some(chunk) = response.chunk().await.ok()? {
-            if bytes.len() + chunk.len() > 16384 {
-                return None;
-            }
-            bytes.extend_from_slice(&chunk);
-        }
+        let bytes = crate::lambda::invoke(&self.http, URL, body, 16384).await?;
         serde_json::from_slice::<Answer>(&bytes).ok()?.validated()
     }
 

@@ -110,6 +110,7 @@ resource "aws_lambda_function" "api" {
       AI_GATEWAY_ORIGIN      = "https://agentgateway.tesserix.app"
       PHRASEBOOK_RECALL_MS   = "100"
       ROAMIE_GLOSSARY        = "enabled"
+      ROAMIE_PHOTO_OCR       = var.ocr_image == null ? "disabled" : "enabled"
       POSTCARD_BUCKET        = aws_s3_bucket.cards.bucket
       AUTH_PROVIDER          = "cognito", COGNITO_USER_POOL_ID = local.settings.pool, COGNITO_HOSTED_ORIGIN = local.settings.origin
       COGNITO_IOS_CLIENT_ID  = local.settings.ios, COGNITO_ANDROID_CLIENT_ID = local.settings.android
