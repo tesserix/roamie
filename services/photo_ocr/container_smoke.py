@@ -18,11 +18,19 @@ def invoke(owner, data):
 runpy.run_path("scripts/ci/photo-smoke.py")["smoke"](invoke)
 
 # Mixed browser controls and a photographed dark paragraph. No user image in CI.
+def diagnostic_scan(data, mime, hint, layout):
+    result = worker.recognize(data, mime, hint, layout)
+    lines = [item["text"] for page in result["pages"] for item in page["observations"]]
+    print("synthetic OCR", hint, layout, len(lines), round(worker.quality(result), 2),
+          "Odia characters", sum("\u0b00" <= c <= "\u0b7f" for c in "".join(lines)), flush=True)
+    return result
+
+
 for source in ("auto", "or"):
     image = pathlib.Path("/tmp-fixture.jpg").read_bytes()
     request = dict(owner="e"*64, source=source, mime="image/jpeg",
                    data=base64.b64encode(image).decode())
-    result = worker.process(request, worker.recognize, cache.get, cache.__setitem__)
+    result = worker.process(request, diagnostic_scan, cache.get, cache.__setitem__)
     lines = [item["text"] for page in result.get("document", {}).get("pages", [])
              for item in page["observations"]]
     text = " ".join(lines)
@@ -33,7 +41,7 @@ for source in ("auto", "or"):
     image = pathlib.Path("/tmp-light.jpg").read_bytes()
     request = dict(owner="f"*64, source=source, mime="image/jpeg",
                    data=base64.b64encode(image).decode())
-    result = worker.process(request, worker.recognize, cache.get, cache.__setitem__)
+    result = worker.process(request, diagnostic_scan, cache.get, cache.__setitem__)
     lines = [item for page in result.get("document", {}).get("pages", [])
              for item in page["observations"]]
     text = " ".join(item["text"] for item in lines)

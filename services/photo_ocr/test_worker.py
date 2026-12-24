@@ -125,3 +125,13 @@ class WorkerTests(unittest.TestCase):
             sign = dict(pages=[dict(observations=[dict(text=t, confidence=.97) for t in values])])
             result = process(EVENT | dict(source=source), Mock(return_value=sign), lambda _: None, Mock())
             self.assertEqual(result['status'], 'completed')
+
+    def test_auto_retry_prefers_recovered_script_over_long_latin_noise(self):
+        original = dict(pages=[dict(observations=[
+            dict(text="ଓଡ଼ିଆ ଭାଷା ଆମର " + "ne e um uu " * 10, confidence=.1)
+        ])])
+        clean = dict(pages=[dict(observations=[
+            dict(text="ଓଡ଼ିଆ ଭାଷା ଆମର ମାତୃଭାଷା । ଓଡ଼ିଶା ଭାରତର ପୂର୍ବ ଉପକୂଳରେ", confidence=.2)
+        ])])
+        result = process(EVENT | dict(source='auto'), Mock(side_effect=[original, clean]), lambda _: None, Mock())
+        self.assertEqual(result['document'], clean)

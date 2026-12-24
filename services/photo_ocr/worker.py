@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 import time
+import unicodedata
 
 from local_media import MODELS
 
@@ -23,6 +24,7 @@ def photo_score(document, source):
     lines = [o["text"] for page in document["pages"] for o in page["observations"]]
     lengths = [sum(c.isalpha() for c in line) for line in lines]
     letters = sum(lengths)
+    odia = sum("\u0b00" <= c <= "\u0b7f" for line in lines for c in line)
     if source == "or" and letters and not any(
             "\u0b05" <= c <= "\u0b39" for line in lines for c in line):
         return 0
@@ -35,7 +37,13 @@ def photo_score(document, source):
         return 0
     # Minimum word confidence can be zero for an otherwise readable long line.
     # Give coverage weight without letting an arbitrarily long page dominate.
-    return (.2 + quality(document)) * (1 + min(letters, 200)) ** .8
+    # Count dependent vowel marks too, so Indic writing isn't penalized
+    # relative to a Latin retry. Keep confidence decisive for similar coverage.
+    marks = sum(unicodedata.category(c).startswith("M") for line in lines for c in line)
+    coverage = letters + marks
+    if source == "or" or (source == "auto" and odia >= 12):
+        coverage = odia + (coverage - odia) * .15
+    return (.55 + quality(document)) * (1 + min(coverage, 200)) ** .65
 
 
 def process(event, scan, get, put, *, documents=False):
@@ -80,7 +88,7 @@ def process(event, scan, get, put, *, documents=False):
             continue
         except subprocess.SubprocessError:
             continue
-        score = quality(candidate) if documents else photo_score(candidate, source)
+        score = quality(candidate) if documents else photo_score(candidate, hint)
         if score > best_score:
             best, best_score = candidate, score
         if best and quality(best) >= .8 and all(
@@ -160,7 +168,7 @@ def recognize(data, mime, source, layout, *, focus=True):
             print("ocr_preparation_timeout_using_original", flush=True)
         else:
             data = normalized
-            if focus:
+            if focus and layout == "6":
                 _, dimensions, _, pixels = normalized.split(b"\n", 3)
                 width, height = map(int, dimensions.split())
                 top, bottom = paragraph_region(pixels, width, height)
