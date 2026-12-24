@@ -23,10 +23,10 @@ stored, and no row references a customer. An entry is skipped when any field
 looks like a card, phone or account number (nine or more digits, allowing
 spaces, dots, dashes, slashes, brackets and plus) or an email address.
 
-Writes never delay or fail a translation: each is a detached task, at most two
-in flight per pod (of its ten connections), dropped when that limit is reached
-or the database errors. Lookups serve text translation only, after the in-memory
-cache misses and the source is known, within the configured lookup
+Lambda may freeze detached tasks immediately after responding. Await each
+write batch for up to 250 ms, with at most two batches per process. Saturation,
+timeout or database failure leaves the translation available. Lookups run
+after an in-memory miss once the source is known, within the configured lookup
 budget, otherwise the model answers. PHRASEBOOK_RECALL_MS defaults to 150 ms
 and accepts 1 to 150 ms. Production Terraform sets 100 ms for the API.
 
@@ -45,10 +45,14 @@ Each cache holds at most 2,048 answers. Identical in-flight misses wait for
 the first successful answer. Failure or cancellation lets a waiter try again.
 Recordings and turns with prepared playback bypass this reuse.
 A faster answer still shows that a phrase was
-translated before, but never by whom. Conversation turns are not served from
-the phrasebook: speech must be heard first, and a turn depends on recent context
-and speaker direction. Bump `PROMPT_VERSION` whenever a translation prompt
-changes; older variants remain but are no longer served.
+translated before, but never by whom. Spoken turns always run recognition, context review and any
+requested playback afresh. Only the translation and pronunciation can be
+reused for a confident, unchanged transcript in the same direction. Look in
+the traveller's 30-minute memory cache first, then their own matching Talk
+contributions for this model and prompt version. Never share spoken answers
+across accounts. A rejected candidate bypasses both caches in this worker
+until a fresh answer succeeds or the cache entry expires. Bump the prompt
+version whenever a translation prompt changes.
 
 The runtime role may select, insert and update, but not delete or alter, the
 table. No endpoint lists the phrasebook; a traveller only receives the answer to

@@ -339,11 +339,18 @@ fn valid_talk_output(text: &str, source: &Lang, target: &Lang) -> bool {
     !(source.as_str() == "or" && target != source && odia_script(text))
 }
 
+pub struct Memory<'a> {
+    pub owner: &'a str,
+    pub cache: &'a crate::cache::Recent<Option<(String, String)>>,
+    pub book: Option<&'a crate::phrasebook::Phrasebook>,
+}
+
 pub async fn interpret(
     ai: &Gemini,
     translator: &crate::translation::Translation,
     jev: Option<&crate::decisions::Jev>,
     req: &TurnRequest,
+    memory: Option<Memory<'_>>,
 ) -> Result<TurnResponse> {
     let utterance = req.utterance()?;
     let input = match utterance {
@@ -471,7 +478,45 @@ pub async fn interpret(
     } else {
         (&heard.to_mine, &heard.to_mine_romanized)
     };
-    let (translation, romanized) = if ai.is_platform() {
+    // The translation prompt uses just the transcript and language pair.
+    // Recognition, review against history and playback still run on every recording.
+    let reusable = memory.as_ref().filter(|_| {
+        ai.is_platform()
+            && jev.is_some()
+            && req.audio.is_some()
+            && !rewritten_transcript
+            && heard.confidence >= 0.8
+            && !same_language
+            && !crate::phrasebook::sensitive(&heard.transcript)
+    });
+    let key = reusable.map(|m| {
+        crate::cache::key(
+            m.owner,
+            &json!([detected, direction.target, heard.transcript.trim()]),
+        )
+    });
+    let mut source = "model";
+    let cached = if let (Some(m), Some(k)) = (reusable, key) {
+        if let Some(hit) = m.cache.get(&k) {
+            hit.inspect(|_| source = "memory")
+        } else if let Some(book) = m.book {
+            book.recall_talk(&detected, &direction.target, &heard.transcript)
+                .await
+                .filter(|(text, _)| {
+                    !text.trim().is_empty()
+                        && valid_talk_output(text, &detected, &direction.target)
+                        && text.trim().to_lowercase() != heard.transcript.trim().to_lowercase()
+                })
+                .inspect(|_| source = "phrasebook")
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    let (translation, romanized) = if let Some(hit) = cached {
+        hit
+    } else if ai.is_platform() {
         let request = crate::translate::TextRequest {
             text: heard.transcript.clone(),
             from: Some(detected.clone()),
@@ -550,6 +595,13 @@ pub async fn interpret(
                 .map_err(|_| Error::Unavailable("Conversation review"))?;
             (judgment.answers.readability.choice, judgment.model)
         };
+        if source != "model" && choice != crate::decisions::Decision::Accept {
+            // Bypass both cache levels on the next attempt in this worker.
+            // A contextual rejection must not flag the phrase for other speakers.
+            if let (Some(m), Some(k)) = (reusable, key) {
+                m.cache.put(k, None);
+            }
+        }
         match choice {
             crate::decisions::Decision::Accept => {}
             crate::decisions::Decision::Review => review_required = true,
@@ -570,11 +622,12 @@ pub async fn interpret(
     tracing::info!(
         recognition_ms,
         translation_ms,
+        translation_source = source,
         verification_and_voice_ms =
             started.elapsed().as_millis() as u64 - recognition_ms - translation_ms,
         "conversation stages"
     );
-    Ok(TurnResponse {
+    let turn = TurnResponse {
         prepared,
         studio_voice: ai.is_platform(),
         mine,
@@ -597,7 +650,23 @@ pub async fn interpret(
         decision_model,
         detected,
         voice,
-    })
+    };
+    if let (Some(m), Some(k)) = (reusable, key) {
+        if !turn.review_required
+            && source != "memory"
+            && !crate::phrasebook::sensitive(&turn.translation)
+            && !crate::phrasebook::sensitive(&turn.romanized)
+        {
+            m.cache
+                .put(k, Some((turn.translation.clone(), turn.romanized.clone())));
+        }
+    }
+    if source == "model" {
+        if let Some(book) = memory.and_then(|m| m.book) {
+            book.remember(vec![turn.phrase()]).await;
+        }
+    }
+    Ok(turn)
 }
 
 impl TurnResponse {
@@ -792,7 +861,7 @@ async fn platform_typed_conversation() {
     let turn = crate::gateway::scope(
         "synthetic".into(),
         "talk/turn".into(),
-        interpret(&ai, &translator, Some(&review), &req),
+        interpret(&ai, &translator, Some(&review), &req, None),
     )
     .await
     .unwrap();

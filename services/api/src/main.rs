@@ -80,6 +80,7 @@ struct AppState {
     memories: Option<memories::Renderer>,
     audio: audio::Gate,
     talk_turns: cache::Recent<talk::TurnResponse>,
+    spoken_translations: cache::Recent<Option<(String, String)>>,
     detected_languages: cache::Recent<lang::Lang>,
     text_translations: cache::Recent<translate::TextResponse>,
     phrasebook: Option<phrasebook::Phrasebook>,
@@ -203,6 +204,7 @@ async fn main() -> anyhow::Result<()> {
         memories: runtime.inline_video.then(memories::Renderer::new),
         audio,
         talk_turns: cache::Recent::default(),
+        spoken_translations: cache::Recent::default(),
         detected_languages: cache::Recent::default(),
         text_translations: cache::Recent::default(),
         phrasebook,
@@ -467,17 +469,19 @@ async fn talk_turn(
     }
     let key = req.cache_key().map(|k| cache::key(&customer.sub, &k));
     let interpret = async {
-        let turn = talk::interpret(ai, &s.translation, s.jev.as_ref(), &req).await?;
+        let book = s.phrasebook.as_ref().map(|b| b.for_customer(&customer.sub));
+        let memory = talk::Memory {
+            owner: &customer.sub,
+            cache: &s.spoken_translations,
+            book: book.as_ref(),
+        };
+        let turn = talk::interpret(ai, &s.translation, s.jev.as_ref(), &req, Some(memory)).await?;
         tracing::info!(
             audio_ms,
             total_ms = start.elapsed().as_millis() as u64,
             prepared = turn.prepared.is_some(),
             "talk turn timing"
         );
-        if let Some(book) = &s.phrasebook {
-            book.for_customer(&customer.sub)
-                .remember(vec![turn.phrase()]);
-        }
         Ok::<_, Error>(turn)
     };
     let turn = match key {
@@ -529,7 +533,8 @@ async fn sign_translate(
     let translated = signs::translate(&ocr, jev, ai, &req).await?;
     if let Some(book) = &s.phrasebook {
         book.for_customer(&customer.sub)
-            .remember(translated.phrases(&req.to));
+            .remember(translated.phrases(&req.to))
+            .await;
     }
     Ok(Json(translated))
 }

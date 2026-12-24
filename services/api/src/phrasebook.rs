@@ -110,28 +110,58 @@ impl Phrasebook {
         }
     }
 
-    pub fn remember(&self, entries: Vec<Entry>) {
-        let Some(subject) = self.subject.clone() else {
+    /// Spoken translations are personal. Always re-evaluate the current turn.
+    pub async fn recall_talk(
+        &self,
+        from: &Lang,
+        to: &Lang,
+        text: &str,
+    ) -> Option<(String, String)> {
+        let subject = self.subject.as_deref()?;
+        let source = normalise(text);
+        let query = sqlx::query_as(
+            "SELECT p.translation,p.romanized
+             FROM phrasebook p JOIN phrasebook_contributions c ON c.phrase_id=p.id
+             WHERE p.source_digest=$1 AND p.source_lang=$2 AND p.target_lang=$3
+               AND p.surface='talk' AND p.prompt_version=$4 AND p.model=$5
+               AND c.subject=$6 AND p.source_text=$7
+               AND NOT p.review_required AND p.confidence>=0.8
+             ORDER BY p.last_seen DESC,p.id DESC LIMIT 1",
+        )
+        .bind(digest(&source))
+        .bind(from.as_str())
+        .bind(to.as_str())
+        .bind(prompt_version(Surface::Talk, from, to, &source))
+        .bind(&self.model)
+        .bind(subject)
+        .bind(source)
+        .fetch_optional(&self.pool);
+        tokio::time::timeout(self.budget, query).await.ok()?.ok()?
+    }
+
+    /// Lambda can freeze detached tasks as soon as the response is returned.
+    pub async fn remember(&self, entries: Vec<Entry>) {
+        let Some(subject) = self.subject.as_deref() else {
             return;
         };
         if entries.is_empty() {
             return;
         }
-        let Ok(permit) = self.writes.clone().try_acquire_owned() else {
+        let Ok(_permit) = self.writes.try_acquire() else {
             tracing::warn!("phrasebook busy, entries dropped");
             return;
         };
-        let (pool, model) = (self.pool.clone(), self.model.clone());
-        // Detached on purpose: a translation never waits for, or fails with, the phrasebook.
-        tokio::spawn(async move {
+        let write = async {
             for entry in &entries {
-                if let Err(error) = save(&pool, &model, &subject, entry).await {
-                    tracing::warn!(%error, "phrasebook entry dropped");
-                    break;
-                }
+                save(&self.pool, &self.model, subject, entry).await?;
             }
-            drop(permit);
-        });
+            Ok::<_, crate::error::Error>(())
+        };
+        match tokio::time::timeout(Duration::from_millis(250), write).await {
+            Ok(Ok(())) => {}
+            Ok(Err(_)) => tracing::warn!("phrasebook entry dropped"),
+            Err(_) => tracing::warn!("phrasebook write deadline"),
+        }
     }
 }
 
@@ -340,6 +370,52 @@ mod tests {
             .map(|c| c.to_digit(10).map_or(c, |d| char::from(b'g' + d as u8)))
             .collect();
         format!("Where is the toilet {unique}?")
+    }
+
+    #[tokio::test]
+    #[ignore = "requires isolated Postgres"]
+    async fn spoken_recall_requires_exact_owned_approved_variant() {
+        let pool = owner().await;
+        let book = Phrasebook::new(pool.clone(), "m");
+        let mine = book.for_customer("alice");
+        let (en, th) = (lang("en"), lang("th"));
+        let source = phrase();
+        let mut item = entry(Surface::Talk, &source, "answer");
+        mine.remember(vec![item.clone()]).await;
+        assert_eq!(
+            mine.recall_talk(&en, &th, &source).await,
+            Some((item.translation.clone(), item.romanized.clone()))
+        );
+        assert!(book
+            .for_customer("bob")
+            .recall_talk(&en, &th, &source)
+            .await
+            .is_none());
+        assert!(mine.recall_talk(&th, &en, &source).await.is_none());
+        assert!(mine.recall_talk(&en, &lang("hi"), &source).await.is_none());
+        assert!(mine
+            .recall_talk(&en, &th, &source.to_lowercase())
+            .await
+            .is_none());
+        assert!(Phrasebook::new(pool, "new")
+            .for_customer("alice")
+            .recall_talk(&en, &th, &source)
+            .await
+            .is_none());
+        item.review_required = true;
+        mine.remember(vec![item]).await;
+        assert!(mine.recall_talk(&en, &th, &source).await.is_none());
+        for (surface, confidence, suffix) in [
+            (Surface::Text, 0.99, ""),
+            (Surface::Talk, 0.7, ""),
+            (Surface::Talk, 0.99, " 123456789"),
+        ] {
+            let other = format!("{}{suffix}", phrase());
+            let mut item = entry(surface, &other, "answer");
+            item.confidence = Some(confidence);
+            mine.remember(vec![item]).await;
+            assert!(mine.recall_talk(&en, &th, &other).await.is_none());
+        }
     }
 
     #[tokio::test]

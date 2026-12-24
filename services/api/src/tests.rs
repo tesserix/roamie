@@ -121,6 +121,7 @@ pub(crate) fn state(gemini_url: &str, fx_url: &str, places: Option<&str>) -> Arc
         memories: Some(crate::memories::Renderer::new()),
         audio: crate::audio::Gate::new(),
         talk_turns: crate::cache::Recent::default(),
+        spoken_translations: crate::cache::Recent::default(),
         detected_languages: crate::cache::Recent::default(),
         text_translations: crate::cache::Recent::default(),
         phrasebook: None,
@@ -524,6 +525,7 @@ async fn dedicated_detection_keeps_english_target_when_model_reports_another_scr
                         &configured.translation,
                         None,
                         &request,
+                        None,
                     )
                     .await
                     .unwrap();
@@ -2290,9 +2292,15 @@ async fn audio_transcription_does_not_require_or_request_generated_translations(
         Arc::new(FakeToken),
     );
     let request=serde_json::from_value(json!({"mine":"en","partner":"bn","partnerLocked":true,"audio":{"mimeType":"audio/mp4","data":"AAAA"}})).unwrap();
-    let turn = crate::talk::interpret(app.ai.as_ref().unwrap(), &app.translation, None, &request)
-        .await
-        .unwrap();
+    let turn = crate::talk::interpret(
+        app.ai.as_ref().unwrap(),
+        &app.translation,
+        None,
+        &request,
+        None,
+    )
+    .await
+    .unwrap();
     assert_eq!(turn.detected.as_str(), "bn");
     assert_eq!(turn.target.as_str(), "en");
     assert_eq!(turn.translation, "The station is on the left.");
@@ -3115,8 +3123,14 @@ async fn automatic_audio_recognition_does_not_hint_the_previous_language_pair() 
         Arc::new(FakeToken),
     );
     let request = serde_json::from_value(json!({"mine":"en","partner":"km","autoMine":true,"partnerLocked":false,"expectedSpeaker":"partner","audio":{"mimeType":"audio/wav","data":"AAAA"}})).unwrap();
-    let result =
-        crate::talk::interpret(app.ai.as_ref().unwrap(), &app.translation, None, &request).await;
+    let result = crate::talk::interpret(
+        app.ai.as_ref().unwrap(),
+        &app.translation,
+        None,
+        &request,
+        None,
+    )
+    .await;
     task.abort();
     let turn = result.unwrap();
     assert_eq!(turn.detected.as_str(), "ar");
@@ -3573,4 +3587,26 @@ async fn glossary_probe_is_unavailable_without_a_configured_encoder() {
     let s = state("http://unused", "http://unused", None);
     let (status, _) = call(s, "GET", "/readyz/glossary", None).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+}
+
+#[tokio::test]
+#[ignore = "requires isolated ROAMIE_TEST_DATABASE_URL"]
+async fn talk_save_is_committed_before_lambda_can_freeze() {
+    let pool = migrated().await;
+    let spoken = unique_phrase("Hello");
+    let (model,_)=upstream(StatusCode::OK,model_reply(json!({"language":"en","confidence":0.95,"transcript":spoken,"to_mine":spoken,"to_partner":"Bonjour"}))).await;
+    let app = with_phrasebook(state(&model, "http://unused", None), pool.clone());
+    let (status, body) = call(
+        app,
+        "POST",
+        "/v1/talk/turn",
+        Some(json!({"mine":"en","partner":"fr","text":spoken})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let saved:bool=sqlx::query_scalar("SELECT EXISTS(SELECT FROM phrasebook p JOIN phrasebook_contributions c ON c.phrase_id=p.id WHERE p.source_text=$1 AND c.subject='local-development')").bind(spoken).fetch_one(&pool).await.unwrap();
+    assert!(
+        saved,
+        "the response finished before the phrase and ownership link committed"
+    );
 }
