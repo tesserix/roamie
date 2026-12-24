@@ -58,7 +58,7 @@ run "api_release_does_not_revise_bootstrap_jobs" {
     image = "838547582458.dkr.ecr.ap-south-1.amazonaws.com/roamie-production-api@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
   }
   assert {
-    condition     = aws_lambda_function.api.image_uri == var.image && jsondecode(aws_ecs_task_definition.job["init-db"].container_definitions)[0].image == "838547582458.dkr.ecr.ap-south-1.amazonaws.com/roamie-production-api@sha256:0c8f5c11fd38a887cb941c9fe4c714304b6cdc8ae3282be1a5bd133e2e4fbc3b" && jsondecode(aws_ecs_task_definition.job["migrate"].container_definitions)[0].image == "838547582458.dkr.ecr.ap-south-1.amazonaws.com/roamie-production-api@sha256:691ee38e3673d42afbf00f7299afea5c78c3dc60640d48eedd14450b0fdd2c50"
+    condition     = aws_lambda_function.api.image_uri == var.image && jsondecode(aws_ecs_task_definition.job["init-db"].container_definitions)[0].image == "838547582458.dkr.ecr.ap-south-1.amazonaws.com/roamie-production-api@sha256:0c8f5c11fd38a887cb941c9fe4c714304b6cdc8ae3282be1a5bd133e2e4fbc3b" && jsondecode(aws_ecs_task_definition.job["migrate"].container_definitions)[0].image == "838547582458.dkr.ecr.ap-south-1.amazonaws.com/roamie-production-api@sha256:532efaa577583c8da7893ad2f4d4f3f9496b0949fb421b27337f49877854c0f4"
     error_message = "Keep initialization and migration on their independently reviewed images across API releases."
   }
 }
