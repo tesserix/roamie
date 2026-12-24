@@ -51,7 +51,7 @@ class MediaTests(unittest.TestCase):
                     self.assertTrue(0 <= point["x"] <= 1 and 0 <= point["y"] <= 1)
 
     def test_photo_source_hints_select_installed_recognizers(self):
-        for language, model in [("or", "ori"), ("vi", "vie"), ("mr", "mar")]:
+        for language, model in [("or", "ori"), ("vi", "vie"), ("mr", "mar"), ("auto", "osd")]:
             self.assertIn(model, subprocess.check_output(["tesseract", "--list-langs"], text=True).splitlines())
             result = run("ocr", "image/png", language, data=(ROOT / "testdata/sign.png").read_bytes())
             self.assertEqual(result.returncode, 0)

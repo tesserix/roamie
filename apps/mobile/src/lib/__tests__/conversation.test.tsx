@@ -21,7 +21,7 @@ jest.mock('expo-audio', () => {
 });
 jest.mock('expo/fetch', () => ({ fetch: (...args: Parameters<typeof global.fetch>) => global.fetch(...args) }));
 jest.mock('expo-file-system', () => ({ File: class { exists = true; async base64() { return 'YXVkaW8='; } delete() {} } }));
-jest.mock('expo-speech', () => ({ VoiceQuality: { Default: 'Default', Enhanced: 'Enhanced' }, stop: jest.fn(), speak: jest.fn(), getAvailableVoicesAsync: jest.fn(async () => [{ identifier: 'english', language: 'en-US' }, { identifier: 'com.apple.voice.compact.en-US.Samantha', language: 'en-US' }, { identifier: 'com.apple.voice.compact.en-GB.Daniel', language: 'en-GB' }, { identifier: 'hindi', language: 'hi-IN' }, { identifier: 'odia-test', language: 'or-IN' }, { identifier: 'vietnamese-test', language: 'vi-VN' }, { identifier: 'thai-test', language: 'th-TH' }, { identifier: 'ja-test', language: 'ja-JP' }, { identifier: 'bn-test', language: 'bn-IN' }]) }));
+jest.mock('expo-speech', () => ({ VoiceQuality: { Default: 'Default', Enhanced: 'Enhanced' }, stop: jest.fn(), speak: jest.fn(), getAvailableVoicesAsync: jest.fn(async () => [{ identifier: 'english', language: 'en-US' }, { identifier: 'com.apple.voice.compact.en-US.Samantha', language: 'en-US' }, { identifier: 'com.apple.voice.compact.en-GB.Daniel', language: 'en-GB' }, { identifier: 'marathi', language: 'mr-IN' }, { identifier: 'hindi', language: 'hi-IN' }, { identifier: 'odia-test', language: 'or-IN' }, { identifier: 'vietnamese-test', language: 'vi-VN' }, { identifier: 'thai-test', language: 'th-TH' }, { identifier: 'ja-test', language: 'ja-JP' }, { identifier: 'bn-test', language: 'bn-IN' }]) }));
 jest.mock('expo-notifications', () => ({ cancelAllScheduledNotificationsAsync: jest.fn(async () => {}) }));
 
 function ReadyTalk() { return useStore().ready ? <Talk /> : null; }
@@ -816,6 +816,7 @@ test('a pending permission preflight cannot start recording after leaving and re
 
 
 test.each([
+  { mine: 'en', partner: 'mr', original: 'नमस्कार', translated: 'Hello', reply: 'Thank you', replyTranslation: 'धन्यवाद' },
   { mine: 'en', partner: 'vi', original: 'Xin chào', translated: 'Hello', reply: 'Thank you', replyTranslation: 'Cảm ơn' },
   { mine: 'hi', partner: 'th', original: 'สวัสดี', translated: 'नमस्ते', reply: 'धन्यवाद', replyTranslation: 'ขอบคุณ' },
 ])('hands-free routes $mine ↔ $partner replies and waits for playback before listening', async ({ mine, partner, original, translated, reply, replyTranslation }) => {
@@ -836,7 +837,7 @@ test.each([
       expect(sent).toMatchObject({ mine, audio: { data: 'YXVkaW8=', mimeType: 'audio/mp4' }, history: [] });
       if (index) expect(sent.partner).toBe(partner);
       expect(screen.getByText(translation)).toBeTruthy();
-      expect(Speech.speak).toHaveBeenLastCalledWith(translation, expect.objectContaining({ language: ({ en: 'en-US', hi: 'hi-IN', vi: 'vi-VN', th: 'th-TH' } as Record<string, string>)[target] }));
+      expect(Speech.speak).toHaveBeenLastCalledWith(translation, expect.objectContaining({ language: ({ en: 'en-US', mr: 'mr-IN', hi: 'hi-IN', vi: 'vi-VN', th: 'th-TH' } as Record<string, string>)[target] }));
       await act(async () => { await jest.advanceTimersByTimeAsync(2000); });
       expect(recorder.record).toHaveBeenCalledTimes(index + 1);
       await act(async () => { jest.mocked(Speech.speak).mock.calls.at(-1)![1]?.onDone?.(); });

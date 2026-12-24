@@ -3719,3 +3719,37 @@ async fn dense_photo_keeps_line_order_across_translation_batches() {
     assert_eq!(body["lines"].as_array().unwrap().len(), 17);
     assert_eq!(body["lines"][16]["translation"], "Exit");
 }
+
+#[tokio::test]
+async fn vietnamese_photo_uses_the_requested_output_language() {
+    for (target, name, translation) in [
+        ("en", "English", "Exit"),
+        ("hi", "Hindi", "निकास"),
+        ("or", "Odia", "ପ୍ରସ୍ଥାନ"),
+    ] {
+        let ocr = ocr_service("accepted", json!([observation("Lối ra", 0)])).await;
+        let (ai, calls) = responding(StatusCode::OK, move |request| {
+            let contents = request["contents"].to_string();
+            assert!(contents.contains("Vietnamese"));
+            assert!(contents.contains(name));
+            model_reply(json!({
+                "language":"vi","gist":translation,
+                "lines":[{"index":0,"translation":translation,"romanized":"Loi ra"}]
+            }))
+        })
+        .await;
+        let mut photo = sign_photo();
+        photo["from"] = json!("vi");
+        photo["to"] = json!(target);
+        let (status, body) = call(
+            with_ocr(state(&ai, "http://unused", None), &ocr),
+            "POST",
+            "/v1/signs/translate",
+            Some(photo),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["lines"][0]["translation"], translation);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+}

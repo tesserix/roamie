@@ -165,11 +165,7 @@ fn numbered_lines(found: &[Line]) -> String {
         .join("\n")
 }
 
-async fn translate_lines(
-    ai: &Gemini,
-    req: &SignRequest,
-    found: &[Line],
-) -> Result<(Answer, bool)> {
+async fn translate_lines(ai: &Gemini, req: &SignRequest, found: &[Line]) -> Result<(Answer, bool)> {
     let numbered = numbered_lines(found);
     let schema = json!({
         "type": "OBJECT",
