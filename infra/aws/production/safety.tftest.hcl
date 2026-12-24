@@ -81,7 +81,7 @@ run "bounded_embedding_role" {
   command = plan
   variables { image = "838547582458.dkr.ecr.ap-south-1.amazonaws.com/roamie-production-api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
   assert {
-    condition     = aws_lambda_function.embeddings.timeout == 60 && aws_lambda_function.embeddings.memory_size == 3072 && aws_lambda_function.embeddings.reserved_concurrent_executions == 2 && length(aws_lambda_function.embeddings.environment) == 0 && length(aws_lambda_function.embeddings.vpc_config) == 0 && can(regex("@sha256:[0-9a-f]{64}$", var.embedding_image))
+    condition     = aws_lambda_function.embeddings.timeout == 60 && aws_lambda_function.embeddings.memory_size == 3008 && aws_lambda_function.embeddings.reserved_concurrent_executions == 2 && length(aws_lambda_function.embeddings.environment) == 0 && length(aws_lambda_function.embeddings.vpc_config) == 0 && can(regex("@sha256:[0-9a-f]{64}$", var.embedding_image))
     error_message = "Use a pinned model image with no database network or injected credentials."
   }
 }

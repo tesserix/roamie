@@ -43,7 +43,7 @@ resource "aws_lambda_function" "embeddings" {
   image_uri                      = var.embedding_image
   role                           = aws_iam_role.embeddings.arn
   architectures                  = ["x86_64"]
-  memory_size                    = 3072
+  memory_size                    = 3008
   timeout                        = 60
   reserved_concurrent_executions = 2
   depends_on                     = [aws_iam_role_policy.embeddings]
