@@ -106,6 +106,20 @@ impl SignRequest {
     }
 }
 
+fn odia_passage(lines: &[Line]) -> bool {
+    let mut letters = 0;
+    let mut odia = 0;
+    for c in lines.iter().flat_map(|l| l.text.chars()) {
+        if c.is_alphabetic() {
+            letters += 1;
+            if ('\u{0b00}'..='\u{0b7f}').contains(&c) {
+                odia += 1;
+            }
+        }
+    }
+    odia >= 12 && odia * 2 >= letters
+}
+
 pub async fn translate(
     ocr: &Ocr,
     jev: &Jev,
@@ -132,7 +146,11 @@ pub async fn translate(
     // local to each batch, so a missing line cannot shift the following page.
     let mut lines = Vec::with_capacity(found.len());
     let mut gists = Vec::new();
-    let mut detected = None;
+    let mut detected = if req.from.is_none() && odia_passage(&found) {
+        Lang::parse("or")
+    } else {
+        None
+    };
     let mut review_required = source_review || review.choice() == Decision::Review;
     for chunk in found.chunks(16) {
         let (answer, uncertain) = translate_lines(ai, req, chunk).await?;
@@ -327,6 +345,13 @@ mod tests {
                 h: 0.1,
             },
         }
+    }
+
+    #[test]
+    fn identifies_odia_paragraph_among_english_controls() {
+        let screen = [line("Search Images Videos"), line("ଓଡ଼ିଶା ଭାରତର ପୂର୍ବ ଉପକୂଳରେ")];
+        assert!(odia_passage(&screen));
+        assert!(!odia_passage(&[line("Learn ଓଡ଼ିଆ in English")]));
     }
 
     fn t(index: usize, translation: &str) -> Translated {

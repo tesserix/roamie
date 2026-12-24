@@ -44,7 +44,13 @@ def process(event, scan, get, put, *, documents=False):
     expired = False
     for layout in (("6",) if mime == "application/pdf" else ("6", "11")):
         try:
-            candidate = scan(data, mime, source, layout)
+            hint = source
+            if hint == "auto" and best:
+                # English navigation can dominate script detection around a paragraph.
+                text = "".join(item["text"] for p in best["pages"] for item in p["observations"])
+                if sum("\u0b00" <= c <= "\u0b7f" for c in text) >= 12:
+                    hint = "or"
+            candidate = scan(data, mime, hint, layout)
         except subprocess.TimeoutExpired:
             expired = True
             continue
