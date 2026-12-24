@@ -34,7 +34,9 @@ jobs:
       - run: npm ci && npm test
         working-directory: infra/aws
       - name: Verify isolated pgvector migration and runtime grants
-        run: bash infra/aws/production/vector/test.sh
+        run: |
+          bash infra/aws/production/vector/test.sh
+          python3 -m unittest discover -s infra/aws/production/vector
       - name: Verify bootstrap against isolated Postgres
         run: |
           python3 -m venv /tmp/roamie-uv

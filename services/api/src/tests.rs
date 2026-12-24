@@ -3567,3 +3567,10 @@ async fn phrasebook_reuses_one_personal_answer_after_restart() {
         .await
         .is_none());
 }
+
+#[tokio::test]
+async fn glossary_probe_is_unavailable_without_a_configured_encoder() {
+    let s = state("http://unused", "http://unused", None);
+    let (status, _) = call(s, "GET", "/readyz/glossary", None).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+}

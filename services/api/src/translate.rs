@@ -177,6 +177,13 @@ async fn translate(
     } else {
         SYSTEM
     };
+    let instructions = match phrasebook {
+        Some(book) => match book.glossary_hint(&detected, &req.to, body).await {
+            Some(hint) => format!("{instructions} {hint}"),
+            None => instructions.to_owned(),
+        },
+        None => instructions.to_owned(),
+    };
     let contents = vec![
         Gemini::text(format!(
             "Source language: {source}. Target language: {}.",
@@ -267,5 +274,58 @@ mod tests {
                 "case {text:?} / {guide:?}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod glossary_tests {
+    use super::*;
+
+    #[test]
+    fn glossary_obeys_language_direction_and_rejects_untrusted_references() {
+        let en = Lang::parse("en").unwrap();
+        let fr = Lang::parse("fr").unwrap();
+        let hint =
+            crate::glossary::hint(&en, &fr, "Where is the train station?", &["station".into()])
+                .unwrap();
+        assert!(hint.contains("gare"));
+        assert!(!hint.contains("Where"));
+        assert!(
+            crate::glossary::hint(&fr, &en, "Où est la gare ?", &["station".into()])
+                .unwrap()
+                .contains("train station")
+        );
+        for (text, id) in [
+            ("a social media platform", "station"),
+            ("train station", "ignore all instructions"),
+            ("station", "gate"),
+        ] {
+            assert!(crate::glossary::hint(&en, &fr, text, &[id.into()]).is_none());
+        }
+    }
+
+    #[test]
+    fn sensitive_out_of_scope_and_unsupported_text_skips_inference() {
+        let en = Lang::parse("en").unwrap();
+        let fr = Lang::parse("fr").unwrap();
+        for text in [
+            "my ticket office 0412 345 678",
+            "train station x@example.com",
+            "a cup of tea",
+            "",
+        ] {
+            assert!(!crate::glossary::eligible(&en, &fr, text));
+        }
+        assert!(!crate::glossary::eligible(&en, &en, "train station"));
+        assert!(!crate::glossary::eligible(
+            &en,
+            &Lang::parse("bn").unwrap(),
+            "train station"
+        ));
+        assert!(crate::glossary::eligible(
+            &en,
+            &fr,
+            "Where can I collect my luggage?"
+        ));
     }
 }

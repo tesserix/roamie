@@ -218,3 +218,41 @@ change. The query returns up to three candidate IDs for the requested language
 direction. Resolve and verify them against the approved catalogue before
 use. A candidate must never replace an exact translation. This migration
 does not ingest content or enable an embedding provider.
+
+## Private embedding release and public catalogue
+
+Run the production workflow with `publish-embeddings` and inspect its ECR scan.
+Set `TF_VAR_embedding_image` to that immutable URI and `TF_VAR_image` to the
+existing API digest before planning. Keep the two release digests independent.
+The embedding role writes only its own logs. There is no function URL or database
+access. Signed Lambda invocation stays in Mumbai. Terraform enables lookup via
+`ROAMIE_GLOSSARY`. Disabling the flag restores the original translation path.
+
+After an approved glossary review, use the operator session in Mumbai with
+a boto3 Lambda client and a full TLS psycopg 3 connection as `roamie_migration`
+to `roamie_production`. In `vector/`, prepare the vectors before opening the
+database transaction. The application role cannot import references.
+
+```python
+import catalogue
+entries = list(catalogue.rows(catalogue.terms(), lambda text: catalogue.passage(client, text)))
+with connection:
+    inserted = catalogue.ingest(connection, entries)
+```
+
+Verify 448 active references for eight terms across 56 language directions.
+Existing rows are never overwritten. A revoked reference aborts ingestion.
+Use a new ID for a changed meaning and a separate index for a model change.
+Never submit traveller material to this importer. A query vector is transient
+and cached by traveller in the API process for at most 30 minutes. The encoder
+has no user text cache. Only glossary-eligible text misses reach it. Term and
+language checks restrict prompt hints to the bundled catalogue. No candidate
+is returned as a translation. The 450 ms budget includes the database query.
+On a cold start the first lookup may time out and translation continues.
+
+Deploy the API via the production workflow. Invoke the API Lambda directly
+with a GET /readyz/glossary event. The fixed probe checks retrieval of the
+English station term in French and has no user-supplied text. It must return
+200 after warm-up. The public hostname must return 404 for this probe. Check
+ordinary readiness separately. Inspect aggregate lookup latency and timeout
+counts without logging prompts or vectors.

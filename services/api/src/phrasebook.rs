@@ -9,8 +9,14 @@ use crate::error::Result;
 use crate::lang::Lang;
 use crate::translate::TextResponse;
 
-/// Bump when any translation prompt changes; older answers stay stored but are no longer served.
-pub const PROMPT_VERSION: i16 = 1;
+/// Only requests affected by the glossary need a fresh translation.
+fn prompt_version(surface: Surface, from: &Lang, to: &Lang, source: &str) -> i16 {
+    if surface == Surface::Text && crate::glossary::eligible(from, to, source) {
+        2
+    } else {
+        1
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Surface {
@@ -41,6 +47,7 @@ pub struct Phrasebook {
     writes: Arc<Semaphore>,
     subject: Option<String>,
     budget: Duration,
+    retriever: Option<Arc<crate::glossary::Retriever>>,
 }
 
 impl Phrasebook {
@@ -51,7 +58,20 @@ impl Phrasebook {
             writes: Arc::new(Semaphore::new(WRITES_IN_FLIGHT)),
             subject: None,
             budget: RECALL_BUDGET,
+            retriever: None,
         }
+    }
+
+    pub fn with_retriever(mut self, retriever: Option<Arc<crate::glossary::Retriever>>) -> Self {
+        self.retriever = retriever;
+        self
+    }
+
+    pub async fn glossary_hint(&self, from: &Lang, to: &Lang, text: &str) -> Option<String> {
+        self.retriever
+            .as_ref()?
+            .lookup(&self.pool, self.subject.as_deref()?, from, to, text)
+            .await
     }
 
     pub fn with_budget(mut self, budget: Duration) -> Self {
@@ -135,7 +155,7 @@ pub fn normalise(text: &str) -> String {
 }
 
 /// Card, phone and account numbers or email addresses are never kept.
-fn sensitive(text: &str) -> bool {
+pub(crate) fn sensitive(text: &str) -> bool {
     let email = text.split_whitespace().any(|word| {
         word.split_once('@')
             .is_some_and(|(user, host)| !user.is_empty() && host.contains('.'))
@@ -177,7 +197,7 @@ async fn save(pool: &PgPool, model: &str, subject: &str, entry: &Entry) -> Resul
         .bind(entry.surface.as_str())
         .bind(entry.from.as_str())
         .bind(entry.to.as_str())
-        .bind(PROMPT_VERSION)
+        .bind(prompt_version(entry.surface, &entry.from, &entry.to, &source))
         .bind(model)
         .bind(digest(&source))
         .bind(digest(translation))
@@ -204,6 +224,7 @@ async fn lookup(
     to: &Lang,
     text: &str,
 ) -> Result<Option<TextResponse>> {
+    let source = normalise(text);
     let row: Option<(String, String, String, Vec<String>)> = sqlx::query_as(
         "SELECT translation, romanized, source_romanized, alternatives
          FROM phrasebook p
@@ -216,10 +237,10 @@ async fn lookup(
            )
          ORDER BY uses DESC, last_seen DESC LIMIT 1",
     )
-    .bind(digest(&normalise(text)))
+    .bind(digest(&source))
     .bind(from.as_str())
     .bind(to.as_str())
-    .bind(PROMPT_VERSION)
+    .bind(prompt_version(Surface::Text, from, to, &source))
     .bind(SHARED_AFTER_USES)
     .bind(model)
     .bind(subject)
@@ -505,4 +526,14 @@ mod tests {
             );
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn unchanged_prompts_retain_existing_translations() {
+    let en = Lang::parse("en").unwrap();
+    let fr = Lang::parse("fr").unwrap();
+    assert_eq!(prompt_version(Surface::Text, &en, &fr, "Coffee please"), 1);
+    assert_eq!(prompt_version(Surface::Talk, &en, &fr, "train station"), 1);
+    assert_eq!(prompt_version(Surface::Text, &en, &fr, "train station"), 2);
 }
