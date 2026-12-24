@@ -35,7 +35,7 @@ jobs:
         if: inputs.operation == 'publish-ocr'
         run: |
           docker build --platform linux/amd64 --provenance=false --sbom=false --build-arg ROAMIE_API_IMAGE=debian:trixie-slim --target photo-ocr -f docker/aws.Dockerfile -t roamie:production .
-          docker run --rm --network none --read-only --tmpfs /tmp --entrypoint python roamie:production -c 'import worker; assert worker.storage()[0]("missing") is None'
+          docker run --rm --network none --read-only --tmpfs /tmp -i --entrypoint python roamie:production -c 'import worker,sys; assert worker.recognize(sys.stdin.buffer.read(), "application/pdf", "en", "6")["pages"][0]["observations"]' < services/api/testdata/statement.pdf
       - name: Build and test the private embedding image
         if: inputs.operation == 'publish-embeddings'
         run: |

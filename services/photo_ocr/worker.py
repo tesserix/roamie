@@ -18,7 +18,7 @@ def quality(document):
     return sum(scores) / len(scores) if scores else 0
 
 
-def process(event, scan, get, put):
+def process(event, scan, get, put, *, documents=False):
     owner, source = event["owner"], event["source"]
     if not re.fullmatch("[0-9a-f]{64}", owner) or (source != "auto" and source not in MODELS):
         raise ValueError()
@@ -26,34 +26,36 @@ def process(event, scan, get, put):
         raise ValueError()
     data = base64.b64decode(event["data"], validate=True)
     mime = event["mime"]
-    valid = {"image/png": data.startswith(b"\x89PNG\r\n\x1a\n"),
+    valid = {"application/pdf": documents and data.startswith(b"%PDF-"),
+             "image/png": data.startswith(b"\x89PNG\r\n\x1a\n"),
              "image/jpeg": data.startswith(b"\xff\xd8\xff"),
              "image/webp": data.startswith(b"RIFF") and data[8:12] == b"WEBP"}
     if len(data) > 4194304 or not valid.get(mime):
         raise ValueError()
     key = "v1/" + hashlib.sha256(f"{owner}:{source}:".encode() + data).hexdigest()
     try:
-        previous = get(key)
+        previous = None if documents else get(key)
         if previous and 0 <= time.time() - previous["time"] < 600:
             return dict(document=previous["document"], status="completed", cached=True)
     except Exception:
         print("ocr_cache_read_unavailable", flush=True)
 
     best = None
-    for layout in ("6", "11"):
+    for layout in (("6",) if mime == "application/pdf" else ("6", "11")):
         try:
             candidate = scan(data, mime, source, layout)
         except subprocess.SubprocessError:
             continue
         if quality(candidate) > (quality(best) if best else 0):
             best = candidate
-        if best and quality(best) >= .8:
+        if best and quality(best) >= .8 and all(
+                o["confidence"] >= .6 for p in best["pages"] for o in p["observations"]):
             break
     if not best:
         return dict(status="unreadable")
     confident = quality(best) >= .8 and all(
         o["confidence"] >= .6 for p in best["pages"] for o in p["observations"])
-    if confident:
+    if confident and not documents:
         try:
             put(key, dict(time=time.time(), document=best))
         except Exception:
@@ -108,7 +110,8 @@ def runtime():
         if invocation.status != 200 or not request_id:
             raise RuntimeError("Runtime polling failed")
         try:
-            result = process(json.loads(invocation.read()), recognize, get, put)
+            result = process(json.loads(invocation.read()), recognize, get, put,
+                             documents=not os.environ.get("OCR_RESULT_BUCKET"))
         except Exception:
             result = {"status": "unavailable"}
         print(json.dumps({"status": result["status"], "cached": result.get("cached", False)}),

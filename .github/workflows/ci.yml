@@ -44,7 +44,7 @@ jobs:
           terraform test
       - run: |
           docker build --build-arg ROAMIE_API_IMAGE=debian:trixie-slim --target photo-ocr -f docker/aws.Dockerfile -t photo-ocr .
-          docker run --rm --network none --read-only --tmpfs /tmp --entrypoint python photo-ocr -c 'import worker; assert worker.storage()[0]("missing") is None'
+          docker run --rm --network none --read-only --tmpfs /tmp -i --entrypoint python photo-ocr -c 'import worker,sys; assert worker.recognize(sys.stdin.buffer.read(), "application/pdf", "en", "6")["pages"][0]["observations"]' < services/api/testdata/statement.pdf
 
   media:
     runs-on: ubuntu-24.04

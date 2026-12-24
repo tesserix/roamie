@@ -28,17 +28,17 @@ pub async fn invoke(
         .ok()?
         .into();
     let signable =
-        SignableRequest::new("POST", url, std::iter::empty(), SignableBody::Bytes(&body))
-            .ok()?;
+        SignableRequest::new("POST", url, std::iter::empty(), SignableBody::Bytes(&body)).ok()?;
     let (instructions, _) = sign(signable, &params).ok()?.into_parts();
-    let mut req = http.post(url).header("content-type", "application/json").body(body);
+    let mut req = http
+        .post(url)
+        .header("content-type", "application/json")
+        .body(body);
     for (name, value) in instructions.headers() {
         req = req.header(name, value);
     }
     let mut response = req.send().await.ok()?;
-    if !response.status().is_success()
-        || response.headers().contains_key("x-amz-function-error")
-    {
+    if !response.status().is_success() || response.headers().contains_key("x-amz-function-error") {
         return None;
     }
     let mut bytes = Vec::new();

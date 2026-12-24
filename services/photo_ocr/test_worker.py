@@ -48,3 +48,10 @@ class WorkerTests(unittest.TestCase):
     def test_cache_outage_does_not_prevent_recognition(self):
         failed = Mock(side_effect=OSError)
         self.assertEqual(process(EVENT, Mock(return_value=GOOD), failed, failed)["document"], GOOD)
+
+    def test_pdf_only_for_stateless_document_worker(self):
+        event = EVENT | dict(mime="application/pdf", data=base64.b64encode(b"%PDF-1.5").decode())
+        with self.assertRaises(ValueError):
+            process(event, Mock(return_value=GOOD), Mock(), Mock())
+        never = Mock(side_effect=AssertionError)
+        self.assertEqual(process(event, Mock(return_value=GOOD), never, never, documents=True)["document"], GOOD)

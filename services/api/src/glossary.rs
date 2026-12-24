@@ -3,11 +3,7 @@ use crate::{cache, lang::Lang, phrasebook};
 use serde::Deserialize;
 use serde_json::json;
 use sqlx::PgPool;
-use std::{
-    collections::BTreeMap,
-    sync::LazyLock,
-    time::Duration,
-};
+use std::{collections::BTreeMap, sync::LazyLock, time::Duration};
 
 const MODEL: &str =
     "intfloat/multilingual-e5-small@614241f622f53c4eeff9890bdc4f31cfecc418b3:mean-v1";

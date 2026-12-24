@@ -261,7 +261,8 @@ impl Ocr {
                 owner: Some(owner),
                 worker,
             } => {
-                if let (Some(http), Some(language), true) = (worker, source, bytes.len() <= 4194304) {
+                if let (Some(http), Some(language), true) = (worker, source, bytes.len() <= 4194304)
+                {
                     let task = private_photo(http, owner, language, mime, &bytes);
                     match tokio::time::timeout(Duration::from_secs(11), task).await {
                         Ok(Some(result)) => return Ok(result),
