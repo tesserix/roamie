@@ -49,6 +49,13 @@ class MediaTests(unittest.TestCase):
                 for point in line["polygon"]["points"]:
                     self.assertTrue(0 <= point["x"] <= 1 and 0 <= point["y"] <= 1)
 
+    def test_photo_source_hints_select_installed_recognizers(self):
+        for language, model in [("or", "ori"), ("vi", "vie"), ("mr", "mar")]:
+            self.assertIn(model, subprocess.check_output(["tesseract", "--list-langs"], text=True).splitlines())
+            result = run("ocr", "image/png", language, data=(ROOT / "testdata/sign.png").read_bytes())
+            self.assertEqual(result.returncode, 0)
+            self.assertIn("STATION", result.stdout.decode())
+
     def test_bad_input_never_returns_data(self):
         for args in [
             ("speech", "xyz", "male"),

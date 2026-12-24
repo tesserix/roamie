@@ -3647,3 +3647,25 @@ async fn marathi_retries_wrong_script_and_never_reuses_a_bad_answer() {
     assert_eq!(attempts.load(Ordering::SeqCst), 2);
     task.abort();
 }
+
+#[tokio::test]
+async fn photo_descriptions_are_not_translations() {
+    let ocr = ocr_service("accepted", json!([observation("ନମସ୍କାର", 0)])).await;
+    let (ai, calls) = upstream(
+        StatusCode::OK,
+        model_reply(json!({
+            "language":"or","gist":"A greeting",
+            "lines":[{"index":0,"translation":"Random characters and symbols","romanized":""}]
+        })),
+    )
+    .await;
+    let (status, _) = call(
+        with_ocr(state(&ai, "http://unused", None), &ocr),
+        "POST",
+        "/v1/signs/translate",
+        Some(sign_photo()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+}

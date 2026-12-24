@@ -44,3 +44,27 @@ test('the Original chip swaps the translated overlay for the photo itself', asyn
   expect(screen.getAllByText('Chicken pho')).toHaveLength(1);
   expect(screen.getByRole('button', { name: 'New photo' })).toBeTruthy();
 });
+
+jest.mock('../../components/language-picker', () => {
+  const { Pressable, Text, View } = jest.requireActual<typeof import('react-native')>('react-native');
+  return { LanguagePicker: ({ visible, onPick, onClose }: { visible: boolean; onPick: (code: string) => void; onClose: () => void }) =>
+    visible ? <View>{['en', 'vi', 'hi', 'or'].map(code =>
+      <Pressable key={code} accessibilityRole="button" accessibilityLabel={code} onPress={() => { onPick(code); onClose(); }}><Text>{code}</Text></Pressable>
+    )}</View> : null };
+});
+
+test('one Vietnamese photo can be read in English, Hindi and Odia without recapture', async () => {
+  const press = (name: string) => fireEvent.press(screen.getByRole('button', { name }));
+  await render(<CameraTranslate mine="en" bottom={0} />);
+  await press('From · Detect language');
+  await press('vi');
+  await press('Choose from photos');
+  await screen.findByText('Exit');
+  expect(translateSign).toHaveBeenLastCalledWith('/9j/JPEG', 'image/jpeg', 'en', 'vi', expect.any(AbortSignal));
+  for (const [before, next] of [['English', 'hi'], ['Hindi', 'or']]) {
+    await press('To · ' + before);
+    await press(next);
+    await screen.findByText('Exit');
+    expect(translateSign).toHaveBeenLastCalledWith('/9j/JPEG', 'image/jpeg', next, 'vi', expect.any(AbortSignal));
+  }
+});
