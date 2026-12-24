@@ -26,7 +26,7 @@ ENTRYPOINT ["/app/roamie-api"]
 # Talk turns require ffmpeg for bounded decoding and MP3 normalization.
 FROM python:3.13-slim-trixie@sha256:608ead88b4be5e5f73e861b3fc7cc07076c9565a907051140a252e4d7be36534 AS production
 RUN apt-get update && apt-get upgrade -y \
-    && apt-get install --no-install-recommends -y libstdc++6 libbrotli1 ffmpeg espeak-ng poppler-utils tesseract-ocr tesseract-ocr-hin tesseract-ocr-jpn tesseract-ocr-tha \
+    && apt-get install --no-install-recommends -y libstdc++6 libbrotli1 ffmpeg espeak-ng poppler-utils tesseract-ocr tesseract-ocr-osd tesseract-ocr-ara tesseract-ocr-ben tesseract-ocr-deu tesseract-ocr-ell tesseract-ocr-eng tesseract-ocr-spa tesseract-ocr-fas tesseract-ocr-fil tesseract-ocr-fra tesseract-ocr-heb tesseract-ocr-hin tesseract-ocr-ind tesseract-ocr-ita tesseract-ocr-jpn tesseract-ocr-khm tesseract-ocr-kor tesseract-ocr-lao tesseract-ocr-mar tesseract-ocr-msa tesseract-ocr-mya tesseract-ocr-nep tesseract-ocr-nld tesseract-ocr-ori tesseract-ocr-pol tesseract-ocr-por tesseract-ocr-rus tesseract-ocr-sin tesseract-ocr-swe tesseract-ocr-swa tesseract-ocr-tam tesseract-ocr-tha tesseract-ocr-tur tesseract-ocr-ukr tesseract-ocr-urd tesseract-ocr-vie tesseract-ocr-chi-sim \
     && rm -rf /var/lib/apt/lists/*
 RUN ffmpeg -version >/dev/null && ffmpeg -loglevel error -f lavfi -i anullsrc=r=16000:cl=mono -t 0.1 -c:a libmp3lame -f mp3 - >/dev/null
 COPY --chmod=644 services/api/local_media.py /app/local_media.py

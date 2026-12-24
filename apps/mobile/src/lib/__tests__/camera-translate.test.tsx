@@ -1,8 +1,9 @@
 import { expect, jest, test } from '@jest/globals';
-import { fireEvent, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { CameraTranslate } from '../../components/camera-translate';
 import { translateSign } from '../api';
 
+jest.mock('../voice', () => ({ stopSpeaking: jest.fn() }));
 jest.mock('expo-image', () => ({ Image: () => null }));
 jest.mock('expo-image-picker', () => ({ launchImageLibraryAsync: jest.fn(async () => ({ canceled: false, assets: [{ uri: 'file:///IMG_0001.HEIC', width: 3024, height: 4032, mimeType: 'image/heic' }] })) }));
 jest.mock('expo-image-manipulator', () => {
@@ -28,7 +29,7 @@ test('an iPhone HEIC photo is read as an upright JPEG', async () => {
   await render(<CameraTranslate mine="en" bottom={0} />);
   await fireEvent.press(screen.getByRole('button', { name: 'Choose from photos' }));
   expect(await screen.findByText('Exit')).toBeTruthy();
-  expect(translateSign).toHaveBeenCalledWith('/9j/JPEG', 'image/jpeg', 'en');
+  expect(translateSign).toHaveBeenCalledWith('/9j/JPEG', 'image/jpeg', 'en', undefined, expect.any(AbortSignal));
 });
 
 test('the Original chip swaps the translated overlay for the photo itself', async () => {
@@ -43,4 +44,44 @@ test('the Original chip swaps the translated overlay for the photo itself', asyn
   await fireEvent.press(screen.getByRole('button', { name: 'Original' }));
   expect(screen.getAllByText('Chicken pho')).toHaveLength(1);
   expect(screen.getByRole('button', { name: 'New photo' })).toBeTruthy();
+});
+
+jest.mock('../../components/language-picker', () => {
+  const { Pressable, Text, View } = jest.requireActual<typeof import('react-native')>('react-native');
+  return { LanguagePicker: ({ visible, onPick, onClose }: { visible: boolean; onPick: (code: string) => void; onClose: () => void }) =>
+    visible ? <View>{['en', 'vi', 'hi', 'or'].map(code =>
+      <Pressable key={code} accessibilityRole="button" accessibilityLabel={code} onPress={() => { onPick(code); onClose(); }}><Text>{code}</Text></Pressable>
+    )}</View> : null };
+});
+
+test('one Vietnamese photo can be read in English, Hindi and Odia without recapture', async () => {
+  const press = (name: string) => fireEvent.press(screen.getByRole('button', { name }));
+  await render(<CameraTranslate mine="en" bottom={0} />);
+  await press('From · Detect language');
+  await press('vi');
+  await press('Choose from photos');
+  await screen.findByText('Exit');
+  expect(translateSign).toHaveBeenLastCalledWith('/9j/JPEG', 'image/jpeg', 'en', 'vi', expect.any(AbortSignal));
+  for (const [before, next] of [['English', 'hi'], ['Hindi', 'or']]) {
+    await press('To · ' + before);
+    await press(next);
+    await screen.findByText('Exit');
+    expect(translateSign).toHaveBeenLastCalledWith('/9j/JPEG', 'image/jpeg', next, 'vi', expect.any(AbortSignal));
+  }
+});
+
+test('a delayed result never replaces a newer language selection', async () => {
+  let finish!: (answer: Awaited<ReturnType<typeof translateSign>>) => void;
+  jest.mocked(translateSign).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+    .mockResolvedValueOnce({ detected: 'vi', gist: 'निकास', lines: [] });
+  await render(<CameraTranslate mine="en" bottom={0} />);
+  const press = (name: string) => fireEvent.press(screen.getByRole('button', { name }));
+  await press('Choose from photos');
+  await screen.findByText('Reading the text…');
+  await press('To · English');
+  await press('hi');
+  await screen.findByText('निकास');
+  await act(async () => { finish({ detected: 'vi', gist: 'Exit', lines: [] }); });
+  expect(screen.queryByText('Exit')).toBeNull();
+  expect(screen.getByText('निकास')).toBeTruthy();
 });

@@ -237,6 +237,15 @@ impl Ocr {
 
     /// Runs one photo through upload, inspection and extraction, bounded by `deadline`.
     pub async fn read(&self, bytes: Vec<u8>, mime: &str) -> Result<Extraction> {
+        self.read_with_source(bytes, mime, None).await
+    }
+
+    pub async fn read_with_source(
+        &self,
+        bytes: Vec<u8>,
+        mime: &str,
+        source: Option<&str>,
+    ) -> Result<Extraction> {
         match self {
             Self::Shared(client) => {
                 tokio::time::timeout(client.deadline, client.extract(bytes, mime))
@@ -245,7 +254,11 @@ impl Ocr {
             }
             Self::Local { scoped: false } => Err(Error::Unavailable("Document owner")),
             Self::Local { scoped: true } => {
-                let raw = crate::local_media::run(&["ocr", mime], &bytes).await?;
+                let mut args = vec!["ocr", mime];
+                if let Some(language) = source {
+                    args.push(language);
+                }
+                let raw = crate::local_media::run(&args, &bytes).await?;
                 Ok(Extraction {
                     job_id: uuid::Uuid::now_v7().to_string(),
                     status: "completed".into(),

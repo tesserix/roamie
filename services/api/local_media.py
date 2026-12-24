@@ -68,14 +68,51 @@ def speech(data, language, gender):
     )
 
 
-def scan(image):
+# Keep source hints separate from the output language. Only load the selected
+# model and English for mixed signs, never every installed model at once.
+MODELS = {
+    "ar": "ara", "bn": "ben", "de": "deu", "el": "ell", "en": "eng", "es": "spa",
+    "fa": "fas", "fil": "fil", "fr": "fra", "he": "heb", "hi": "hin", "id": "ind",
+    "it": "ita", "ja": "jpn", "km": "khm", "ko": "kor", "lo": "lao", "mr": "mar",
+    "ms": "msa", "my": "mya", "ne": "nep", "nl": "nld", "or": "ori", "pl": "pol",
+    "pt": "por", "ru": "rus", "si": "sin", "sv": "swe", "sw": "swa", "ta": "tam",
+    "th": "tha", "tr": "tur", "uk": "ukr", "ur": "urd", "vi": "vie", "zh": "chi_sim",
+}
+
+SCRIPTS = {
+    "Arabic": "ara", "Bengali": "ben", "Cyrillic": "rus+ukr", "Devanagari": "hin+mar",
+    "Greek": "ell", "Han": "chi_sim+jpn", "Hangul": "kor", "Hebrew": "heb",
+    "Hiragana": "jpn", "Japanese": "jpn", "Katakana": "jpn", "Khmer": "khm",
+    "Lao": "lao", "Myanmar": "mya", "Oriya": "ori", "Odia": "ori",
+    "Sinhala": "sin", "Tamil": "tam", "Thai": "tha",
+}
+
+
+def photo_languages(image, source):
+    if source != "auto":
+        if source not in MODELS:
+            raise ValueError()
+        return "eng" if source == "en" else MODELS[source] + "+eng"
+    # Orientation/script detection needs enough characters. Small signs and
+    # mixed screenshots fall back to a bounded multilingual recognizer.
+    try:
+        raw = execute(["tesseract", "stdin", "stdout", "--psm", "0", "-c", "min_characters_to_try=12"], image, 4096)
+        script = re.search(rb"(?m)^Script: (\w+)", raw)
+        if script and script[1].decode() in SCRIPTS:
+            return SCRIPTS[script[1].decode()] + "+eng"
+    except subprocess.CalledProcessError:
+        pass
+    return "eng+vie+ori+hin+jpn+tha"
+
+
+def scan(image, languages=None):
     tsv = execute(
         [
             "tesseract",
             "stdin",
             "stdout",
             "-l",
-            os.environ.get("OCR_LANGS", "eng"),
+            languages or os.environ.get("OCR_LANGS", "eng"),
             "--psm",
             "6",
             "tsv",
@@ -117,7 +154,7 @@ def scan(image):
     return dict(observations=observations)
 
 
-def ocr(data, mime):
+def ocr(data, mime, source=None):
     if mime == "application/pdf" and data.startswith(b"%PDF-"):
         info = execute(["pdfinfo", "-"], data, 65536)
         count = int(re.search(rb"^Pages:\s+(\d+)", info, re.M)[1])
@@ -148,7 +185,7 @@ def ocr(data, mime):
     elif data.startswith((b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff")) or (
         data[:4] == b"RIFF" and data[8:12] == b"WEBP"
     ):
-        pages = [scan(data)]
+        pages = [scan(data, photo_languages(data, source) if source else None)]
     else:
         raise ValueError()
     return json.dumps(dict(pages=pages), ensure_ascii=False).encode()

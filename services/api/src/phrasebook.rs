@@ -9,12 +9,12 @@ use crate::error::Result;
 use crate::lang::Lang;
 use crate::translate::TextResponse;
 
-/// Only requests affected by the glossary need a fresh translation.
+/// Older prompts could return the wrong language even for the right pair.
 fn prompt_version(surface: Surface, from: &Lang, to: &Lang, source: &str) -> i16 {
     if surface == Surface::Text && crate::glossary::eligible(from, to, source) {
-        2
+        4
     } else {
-        1
+        3
     }
 }
 
@@ -606,10 +606,10 @@ mod tests {
 
 #[cfg(test)]
 #[test]
-fn unchanged_prompts_retain_existing_translations() {
+fn language_prompt_change_excludes_legacy_answers() {
     let en = Lang::parse("en").unwrap();
     let fr = Lang::parse("fr").unwrap();
-    assert_eq!(prompt_version(Surface::Text, &en, &fr, "Coffee please"), 1);
-    assert_eq!(prompt_version(Surface::Talk, &en, &fr, "train station"), 1);
-    assert_eq!(prompt_version(Surface::Text, &en, &fr, "train station"), 2);
+    assert_eq!(prompt_version(Surface::Text, &en, &fr, "Coffee please"), 3);
+    assert_eq!(prompt_version(Surface::Talk, &en, &fr, "train station"), 3);
+    assert_eq!(prompt_version(Surface::Text, &en, &fr, "train station"), 4);
 }

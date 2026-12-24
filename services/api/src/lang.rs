@@ -20,6 +20,82 @@ impl Lang {
         valid.then_some(Self(primary))
     }
 
+    /// Name the selected language explicitly. Short tags can also be ordinary words.
+    pub fn name(&self) -> &str {
+        match self.as_str() {
+            "ar" => "Arabic",
+            "bn" => "Bengali",
+            "de" => "German",
+            "el" => "Greek",
+            "en" => "English",
+            "es" => "Spanish",
+            "fa" => "Persian",
+            "fil" => "Filipino",
+            "fr" => "French",
+            "he" => "Hebrew",
+            "hi" => "Hindi",
+            "id" => "Indonesian",
+            "it" => "Italian",
+            "ja" => "Japanese",
+            "km" => "Khmer",
+            "ko" => "Korean",
+            "lo" => "Lao",
+            "mr" => "Marathi",
+            "ms" => "Malay",
+            "my" => "Burmese",
+            "ne" => "Nepali",
+            "nl" => "Dutch",
+            "or" => "Odia",
+            "pl" => "Polish",
+            "pt" => "Portuguese",
+            "ru" => "Russian",
+            "si" => "Sinhala",
+            "sv" => "Swedish",
+            "sw" => "Swahili",
+            "ta" => "Tamil",
+            "th" => "Thai",
+            "tr" => "Turkish",
+            "uk" => "Ukrainian",
+            "ur" => "Urdu",
+            "vi" => "Vietnamese",
+            "zh" => "Chinese",
+            other => other,
+        }
+    }
+
+    /// A strong script conflict is evidence of a wrong translation. Script alone
+    /// cannot distinguish languages like Hindi and Marathi, or English and French.
+    pub fn conflicts(&self, text: &str) -> bool {
+        let mut letters = 0;
+        let mut foreign = 0;
+        for ch in text.chars().filter(|ch| ch.is_alphabetic()) {
+            letters += 1;
+            let allowed = match ch as u32 {
+                0x0b00..=0x0b7f => "or",
+                0x0900..=0x097f => "hi mr ne",
+                0x0980..=0x09ff => "bn as",
+                0x0b80..=0x0bff => "ta",
+                0x0d80..=0x0dff => "si",
+                0x0e00..=0x0e7f => "th",
+                0x0e80..=0x0eff => "lo",
+                0x1000..=0x109f => "my",
+                0x1780..=0x17ff => "km",
+                0x3040..=0x30ff => "ja",
+                0x3400..=0x9fff => "zh ja ko",
+                0xac00..=0xd7af => "ko",
+                0x0370..=0x03ff => "el",
+                0x0400..=0x052f => "ru uk bg sr mk be kk",
+                0x0590..=0x05ff => "he yi",
+                0x0600..=0x06ff => "ar fa ur ps",
+                _ => continue,
+            };
+            if !allowed.split_whitespace().any(|code| code == self.as_str()) {
+                foreign += 1;
+            }
+        }
+        foreign >= 2 && foreign * 4 >= letters * 3
+    }
+
     pub fn as_str(&self) -> &str {
         &self.0
     }

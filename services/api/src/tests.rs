@@ -28,6 +28,13 @@ impl TokenProvider for FakeToken {
 
 /// A stand-in for a third-party API: answers every request with one fixed reply and counts hits.
 async fn upstream(status: StatusCode, body: Value) -> (String, Arc<AtomicUsize>) {
+    responding(status, move |_| body.clone()).await
+}
+
+async fn responding(
+    status: StatusCode,
+    reply: impl Fn(&Value) -> Value + Clone + Send + Sync + 'static,
+) -> (String, Arc<AtomicUsize>) {
     let hits = Arc::new(AtomicUsize::new(0));
     let counter = hits.clone();
     let targets = Arc::new(std::sync::Mutex::new(Value::Null));
@@ -35,9 +42,10 @@ async fn upstream(status: StatusCode, body: Value) -> (String, Arc<AtomicUsize>)
         move |uri: axum::http::Uri, request: Option<axum::Json<Value>>| {
             let targets = targets.clone();
             let counter = counter.clone();
-            let body = body.clone();
+            let reply = reply.clone();
             async move {
                 let request = request.map(|v| v.0).unwrap_or(Value::Null);
+                let body = reply(&request);
                 if uri.path().starts_with("/nmt:") {
                     let answer: Value = serde_json::from_str(
                         body["candidates"][0]["content"]["parts"][0]["text"]
@@ -2739,7 +2747,17 @@ async fn planning_rejects_oversized_or_control_character_interests() {
 #[tokio::test]
 #[cfg(media_tests)]
 async fn repeated_typed_requests_reuse_the_answer_but_new_context_or_recordings_do_not() {
-    let (model, hits) = upstream(StatusCode::OK, model_reply(json!({"language":"en","confidence":0.99,"transcript":"Where is the toilet?","to_mine":"Where is the toilet?","to_partner":"ห้องน้ำอยู่ที่ไหน","translation":"ห้องน้ำอยู่ที่ไหน","romanized":"hong nam yu thi nai"}))).await;
+    let (model, hits) = responding(StatusCode::OK, |request| {
+        let lao = request["targetLanguageCode"] == "lo"
+            || request["contents"].to_string().contains("Lao (lo)");
+        let text = if lao {
+            "ຫ້ອງນ້ຳຢູ່ໃສ?"
+        } else {
+            "ห้องน้ำอยู่ที่ไหน"
+        };
+        model_reply(json!({"language":"en","confidence":0.99,"transcript":"Where is the toilet?","to_mine":"Where is the toilet?","to_partner":text,"translation":text}))
+    })
+    .await;
     let s = state(&model, "http://unused", None);
     let typed = json!({"mine":"en","partner":"th","text":"Where is the toilet?"});
     let cases = [
@@ -2808,7 +2826,11 @@ async fn repeated_typed_requests_reuse_the_answer_but_new_context_or_recordings_
             model_calls,
             "case {name}"
         );
-        assert_eq!(body["translation"], "ห้องน้ำอยู่ที่ไหน", "case {name}");
+        let expected = match name {
+            "other target" | "other partner" => "ຫ້ອງນ້ຳຢູ່ໃສ?",
+            _ => "ห้องน้ำอยู่ที่ไหน",
+        };
+        assert_eq!(body["translation"], expected, "case {name}");
     }
 }
 
@@ -3609,4 +3631,125 @@ async fn talk_save_is_committed_before_lambda_can_freeze() {
         saved,
         "the response finished before the phrase and ownership link committed"
     );
+}
+
+#[tokio::test]
+async fn marathi_retries_wrong_script_and_never_reuses_a_bad_answer() {
+    use axum::{Json, Router};
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let counter = attempts.clone();
+    let app = Router::new().fallback(move |Json(body): Json<Value>| {
+        let counter = counter.clone();
+        async move {
+            let attempt = counter.fetch_add(1, Ordering::SeqCst);
+            let answer = if attempt == 0 {
+                json!({"translation":"ନମସ୍କାର। ଆପଣ କେମିତି ଅଛନ୍ତି?"})
+            } else {
+                assert!(body.to_string().contains("Marathi"));
+                json!({"translation":"नमस्कार. तुम्ही कसे आहात?"})
+            };
+            Json(model_reply(answer))
+        }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let state = state(&url, "http://unused", None);
+    for _ in 0..2 {
+        let (status, body) = call(
+            state.clone(),
+            "POST",
+            "/v1/translate/text",
+            Some(json!({"text":"Hello. How are you?","from":"en","to":"mr"})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["translation"], "नमस्कार. तुम्ही कसे आहात?");
+    }
+    assert_eq!(attempts.load(Ordering::SeqCst), 2);
+    task.abort();
+}
+
+#[tokio::test]
+async fn photo_descriptions_are_not_translations() {
+    let ocr = ocr_service("accepted", json!([observation("ନମସ୍କାର", 0)])).await;
+    let (ai, calls) = upstream(
+        StatusCode::OK,
+        model_reply(json!({
+            "language":"or","gist":"A greeting",
+            "lines":[{"index":0,"translation":"Random characters and symbols","romanized":""}]
+        })),
+    )
+    .await;
+    let (status, _) = call(
+        with_ocr(state(&ai, "http://unused", None), &ocr),
+        "POST",
+        "/v1/signs/translate",
+        Some(sign_photo()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn dense_photo_keeps_line_order_across_translation_batches() {
+    let rows: Vec<_> = (0..17).map(|i| observation("Lối ra", i)).collect();
+    let ocr = ocr_service("accepted", json!(rows)).await;
+    let (ai, attempts) = responding(StatusCode::OK, |body| {
+        let input = body["contents"][0]["parts"][1]["text"].as_str().unwrap();
+        let count = input.lines().filter(|s| s.contains("Lối ra")).count();
+        assert!((1..=16).contains(&count));
+        let lines: Vec<_> = (0..count)
+            .rev()
+            .map(|i| json!({"index":i,"translation":"Exit","romanized":""}))
+            .collect();
+        model_reply(json!({"language":"vi","gist":"Exits","lines":lines}))
+    })
+    .await;
+    let (status, body) = call(
+        with_ocr(state(&ai, "http://unused", None), &ocr),
+        "POST",
+        "/v1/signs/translate",
+        Some(sign_photo()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(attempts.load(Ordering::SeqCst), 2);
+    assert_eq!(body["lines"].as_array().unwrap().len(), 17);
+    assert_eq!(body["lines"][16]["translation"], "Exit");
+}
+
+#[tokio::test]
+async fn vietnamese_photo_uses_the_requested_output_language() {
+    for (target, name, translation) in [
+        ("en", "English", "Exit"),
+        ("hi", "Hindi", "निकास"),
+        ("or", "Odia", "ପ୍ରସ୍ଥାନ"),
+    ] {
+        let ocr = ocr_service("accepted", json!([observation("Lối ra", 0)])).await;
+        let (ai, calls) = responding(StatusCode::OK, move |request| {
+            let contents = request["contents"].to_string();
+            assert!(contents.contains("Vietnamese"));
+            assert!(contents.contains(name));
+            model_reply(json!({
+                "language":"vi","gist":translation,
+                "lines":[{"index":0,"translation":translation,"romanized":"Loi ra"}]
+            }))
+        })
+        .await;
+        let mut photo = sign_photo();
+        photo["from"] = json!("vi");
+        photo["to"] = json!(target);
+        let (status, body) = call(
+            with_ocr(state(&ai, "http://unused", None), &ocr),
+            "POST",
+            "/v1/signs/translate",
+            Some(photo),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["lines"][0]["translation"], translation);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
 }
