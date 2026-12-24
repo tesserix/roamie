@@ -5,6 +5,7 @@ mod admin;
 #[cfg(test)]
 mod admin_tests;
 mod api_docs;
+mod apple;
 mod audio;
 #[cfg(test)]
 mod audit_tests;

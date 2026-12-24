@@ -6,7 +6,7 @@ locals {
       { Action = ["s3:ListBucket"], Resource = [aws_s3_bucket.cards.arn], Condition = { StringLike = { "s3:prefix" = "postcards/*" } } },
       { Action = ["cognito-idp:ListUsers", "cognito-idp:AdminDeleteUser"], Resource = ["arn:aws:cognito-idp:ap-south-1:838547582458:userpool/${local.settings.pool}"] },
       { Action = ["sts:AssumeRole"], Resource = ["arn:aws:iam::916521377677:role/roamie-production-gateway-reader"] },
-      { Action = ["ssm:GetParameter"], Resource = ["${local.param}/runtime-password", "arn:aws:ssm:ap-south-1:838547582458:parameter/roamie/production/places/api-key"] },
+      { Action = ["ssm:GetParameter"], Resource = ["${local.param}/runtime-password", "arn:aws:ssm:ap-south-1:838547582458:parameter/roamie/production/places/api-key", "arn:aws:ssm:ap-south-1:838547582458:parameter/roamie/production/auth/apple/*"] },
       { Action = ["ec2:CreateNetworkInterface", "ec2:DescribeNetworkInterfaces", "ec2:DescribeSubnets", "ec2:DeleteNetworkInterface", "ec2:AssignPrivateIpAddresses", "ec2:UnassignPrivateIpAddresses"], Resource = ["*"] },
       { Action = ["logs:CreateLogStream", "logs:PutLogEvents"], Resource = ["${aws_cloudwatch_log_group.logs["api"].arn}:*"] }
     ]

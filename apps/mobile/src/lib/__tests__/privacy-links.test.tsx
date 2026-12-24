@@ -1,5 +1,5 @@
 import { expect, jest, test, beforeEach } from '@jest/globals';
-import { Linking } from 'react-native';
+import { Alert, Linking } from 'react-native';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react-native';
 import { PrivacyLinks } from '../../components/privacy-links';
 import { fetch } from 'expo/fetch';
@@ -11,6 +11,9 @@ jest.mock('../auth-client', () => ({API_BASE:'https://roamie-api.tesserix.app',s
 const mockClearAll = jest.fn(async () => {}), mockSignOut = jest.fn(async () => {});
 jest.mock('../store', () => ({useStore:()=>({clearAll:mockClearAll})}));
 jest.mock('../sign-out', () => ({signOut:()=>mockSignOut()}));
+
+const mockAppleCode = jest.fn(async (): Promise<string | undefined> => undefined);
+jest.mock('../apple-revocation', () => ({appleDeletionCode:()=>mockAppleCode()}));
 
 beforeEach(() => { mockClearAll.mockClear(); mockSignOut.mockClear();  jest.restoreAllMocks(); jest.mocked(fetch).mockReset(); });
 const deleted = () => ({ok:true,status:200,json:async()=>({deleted:true})}) as Awaited<ReturnType<typeof fetch>>;
@@ -27,6 +30,16 @@ test('the account is deleted in the app only after confirmation', async () => {
  await waitFor(()=>expect(mockSignOut).toHaveBeenCalled());
  expect(mockClearAll).toHaveBeenCalled();
  expect(fetch).toHaveBeenCalledWith('https://roamie-api.tesserix.app/v1/auth/account',expect.objectContaining({method:'DELETE',headers:expect.objectContaining({Authorization:'Bearer token'})}));
+});
+test('an Apple code is sent and an unrevoked sign-in is explained', async () => {
+ const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+ mockAppleCode.mockResolvedValueOnce('one-time');
+ jest.mocked(fetch).mockResolvedValue({ok:true,status:200,json:async()=>({deleted:true,appleRevoked:false})} as Awaited<ReturnType<typeof fetch>>);
+ await render(<PrivacyLinks />);
+ await confirmDeletion();
+ await waitFor(()=>expect(mockSignOut).toHaveBeenCalled());
+ expect(fetch).toHaveBeenCalledWith(expect.any(String),expect.objectContaining({body:JSON.stringify({appleAuthorizationCode:'one-time'})}));
+ expect(alert).toHaveBeenCalledWith('Account deleted',expect.stringContaining('Sign in with Apple'));
 });
 test('a failed link gives a usable support fallback without claiming a deletion happened', async () => {
  jest.spyOn(Linking, 'openURL').mockRejectedValue(new Error('unavailable'));

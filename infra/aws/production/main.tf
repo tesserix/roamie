@@ -106,7 +106,7 @@ resource "aws_lambda_function" "api" {
   }
   environment {
     variables = merge(local.base, {
-      PGUSER                 = "roamie_app", SSM_PARAMETERS = jsonencode({ PGPASSWORD = "${local.db_path}/runtime-password", PLACES_API_KEY = "/roamie/production/places/api-key" })
+      PGUSER                 = "roamie_app", SSM_PARAMETERS = jsonencode({ PGPASSWORD = "${local.db_path}/runtime-password", PLACES_API_KEY = "/roamie/production/places/api-key", APPLE_TEAM_ID = "/roamie/production/auth/apple/team-id", APPLE_KEY_ID = "/roamie/production/auth/apple/key-id", APPLE_PRIVATE_KEY = "/roamie/production/auth/apple/private-key" })
       AI_GATEWAY_ORIGIN      = "https://agentgateway.tesserix.app"
       PHRASEBOOK_RECALL_MS   = "100"
       ROAMIE_GLOSSARY        = "enabled"

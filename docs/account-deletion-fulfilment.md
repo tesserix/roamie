@@ -14,8 +14,8 @@ Queue outages or failed writes must not show a successful acknowledgement.
 The app's **Delete permanently** removes stored postcards, database records
 (`erase_account`) and the Cognito user at once. Each erasure leaves a row in
 `erasure_followups`; within 30 days delete that ID's PostHog person and events,
-then set `analytics_removed_at`. Apple sign-in tokens are held by Cognito and are
-not revoked by Roamie. The queue below covers emails and older app versions.
+then set `analytics_removed_at`. On iOS, Apple users confirm with Apple so the API can
+revoke their sign-in; otherwise the app tells them to remove it in Apple settings. The queue below covers emails and older app versions.
 
 ## Daily queue
 

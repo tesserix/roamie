@@ -219,3 +219,24 @@ def test_console_role_reads_only_its_own_password() -> None:
         other = ssm_mapping(name)
         with pytest.raises(ValueError):
             resolve_environment({**env, "SSM_PARAMETERS": other}, prod)
+
+
+@pytest.mark.parametrize(
+    ("key", "path"),
+    [
+        ("APPLE_TEAM_ID", "team-id"),
+        ("APPLE_KEY_ID", "key-id"),
+        ("APPLE_PRIVATE_KEY", "private-key"),
+    ],
+)
+def test_production_loads_the_apple_revocation_key(key: str, path: str) -> None:
+    boundary = Boundary("838547582458")
+    env = {
+        "ROAMIE_STAGE": "production",
+        "AWS_REGION": "ap-south-1",
+        "PGHOST": "prod-postgres.cp20a0gocbpb.ap-south-1.rds.amazonaws.com",
+        "PGDATABASE": "roamie_production",
+        "PGUSER": "roamie_app",
+        "SSM_PARAMETERS": json.dumps({key: f"/roamie/production/auth/apple/{path}"}),
+    }
+    assert resolve_environment(env, boundary)[key] == "synthetic-not-a-real-secret"
