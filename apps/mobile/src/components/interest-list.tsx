@@ -31,7 +31,7 @@ export function InterestList({ label, value, draft, changeDraft, change, placeho
   return <View style={{ gap: 8 }}>
     <Text style={[font.caption, { color: c.muted }]}>{label}</Text>
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-    <TextInput accessibilityLabel={label} accessibilityHint="Press return or tap Add to add it to your list" value={draft} onChangeText={text => { changeDraft(text); setError(''); }} onSubmitEditing={add} onBlur={add} submitBehavior="submit" returnKeyType="done" placeholder={placeholder} placeholderTextColor={c.faint} maxLength={160} style={{ flex: 1, minHeight: 48, borderWidth: 1, borderColor: c.border, borderRadius: 12, padding: 12, color: c.text, backgroundColor: c.surface }} />
+    <TextInput accessibilityLabel={label} accessibilityHint="Press return or tap Add to add it to your list" value={draft} onChangeText={text => { changeDraft(text); setError(''); }} onSubmitEditing={add} onBlur={add} submitBehavior="submit" returnKeyType="done" placeholder={placeholder} placeholderTextColor={c.faint} maxLength={160} style={{ flex: 1, minHeight: 48, borderWidth: 1, borderColor: c.borderStrong, borderRadius: 12, padding: 12, color: c.text, backgroundColor: c.surface }} />
     <Pressable accessibilityRole="button" accessibilityLabel="Add interest" disabled={!draft.trim()} accessibilityState={{ disabled: !draft.trim() }} onPress={add}
       style={({ pressed }) => ({ minHeight: 48, paddingHorizontal: 16, justifyContent: 'center', borderRadius: 12, backgroundColor: c.accentSoft, opacity: !draft.trim() ? 0.4 : pressed ? 0.7 : 1 })}>
       <Text style={[font.body, { color: c.accent, fontWeight: '600' }]}>Add</Text>

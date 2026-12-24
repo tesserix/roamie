@@ -22,7 +22,7 @@ export function GroupField({
             minHeight: 52,
             padding: 14,
             borderWidth: 1,
-            borderColor: c.border,
+            borderColor: c.borderStrong,
             borderRadius: radius.md,
             backgroundColor: c.surface,
             color: c.text,

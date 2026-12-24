@@ -45,7 +45,7 @@ export function CommunicationCards({ disabled = false, compact = false, iconOnly
             {action('Write my own message', () => { setMessage(''); setPage('edit'); })}
           </> : page === 'edit' ? <>
             <Text style={[font.body, { color: c.muted }]}>Edit in English. Your message is only spoken if you choose Read aloud. Edits clear when you close the cards.</Text>
-            <TextInput accessibilityLabel="Card message in English" accessibilityLanguage="en" multiline maxLength={500} value={message} onChangeText={setMessage} placeholder="What would you like someone to know?" placeholderTextColor={c.faint} style={[font.title, { color: c.text, minHeight: 180, textAlignVertical: 'top', padding: 16, backgroundColor: c.surface, borderRadius: 16, borderWidth: 1, borderColor: c.border }]} />
+            <TextInput accessibilityLabel="Card message in English" accessibilityLanguage="en" multiline maxLength={500} value={message} onChangeText={setMessage} placeholder="What would you like someone to know?" placeholderTextColor={c.faint} style={[font.title, { color: c.text, minHeight: 180, textAlignVertical: 'top', padding: 16, backgroundColor: c.surface, borderRadius: 16, borderWidth: 1, borderColor: c.borderStrong }]} />
             {action('Show message', () => setPage('show'), true, !valid)}
             {action('Choose another card', () => { stopSpeaking(); setPage('list'); })}
           </> : <>

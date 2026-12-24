@@ -25,7 +25,7 @@ export function SearchPicker({ title, value, options, onChange }: {
           <Pressable accessibilityRole="button" onPress={close} style={{ minHeight: 48, justifyContent: 'center', padding: 12 }}><Text style={[font.headline, { color: c.accent }]}>Close</Text></Pressable>
         </View>
         <TextInput accessibilityLabel={'Search ' + title} value={query} onChangeText={setQuery} placeholder="Search name or code" placeholderTextColor={c.muted} autoCorrect={false}
-          style={{ minHeight: 52, padding: 14, marginVertical: 12, borderRadius: 14, backgroundColor: c.surface, color: c.text, borderColor: c.border, borderWidth: 1 }} />
+          style={{ minHeight: 52, padding: 14, marginVertical: 12, borderRadius: 14, backgroundColor: c.surface, color: c.text, borderColor: c.borderStrong, borderWidth: 1 }} />
         <FlatList data={results} keyExtractor={item => item.value} keyboardShouldPersistTaps="handled"
           ListEmptyComponent={<Text style={[font.body, { color: c.muted }]}>No matches. Try another name.</Text>}
           renderItem={({ item }) => <Pressable accessibilityRole="button" accessibilityLabel={item.label} accessibilityState={{ selected: value === item.value }}

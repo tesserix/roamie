@@ -6,7 +6,7 @@ import { AccessibilityInfo, Animated, Easing, ScrollView, StyleSheet, View } fro
 import { Text } from '@/components/typography';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { font, useColors } from '@/constants/theme';
+import { font, radius, useColors } from '@/constants/theme';
 import { useAccessibility } from '@/lib/accessibility';
 
 
@@ -37,7 +37,7 @@ export function TravelHero() {
     <View style={styles.earthScene} accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
       <View style={[styles.orbit, { borderColor: c.accent }]} />
       <Image source={require('../../assets/brand/earth.jpg')} contentFit="cover" style={styles.earth} />
-      <View style={styles.plane}><FontAwesome name="plane" size={25} color="#115E59" /></View>
+      <View style={[styles.plane, { backgroundColor: c.sun }]}><FontAwesome name="plane" size={25} color={c.onSun} /></View>
     </View>
   </View>;
 }
@@ -79,12 +79,12 @@ export function TravelLoading({ children }: { children?: ReactNode }) {
 
 const styles = StyleSheet.create({
   wordmark: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  hero: { borderRadius: 26, padding: 20, flexDirection: 'row', alignItems: 'center', overflow: 'hidden', gap: 8 },
+  hero: { borderRadius: radius.lg, padding: 20, flexDirection: 'row', alignItems: 'center', overflow: 'hidden', gap: 8 },
   heroCopy: { flex: 1, gap: 14 },
   earthScene: { width: 132, height: 164, justifyContent: 'center', alignItems: 'center' },
   earth: { width: 130, height: 130, borderRadius: 65 },
   orbit: { position: 'absolute', width: 164, height: 164, borderRadius: 82, borderWidth: 1, borderStyle: 'dashed', opacity: 0.35 },
-  plane: { position: 'absolute', top: 0, right: -3, backgroundColor: '#F4C76B', width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center', transform: [{ rotate: '-15deg' }] },
+  plane: { position: 'absolute', top: 0, right: -3, width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center', transform: [{ rotate: '-15deg' }] },
   loading: { flexGrow: 1, paddingHorizontal: 28 },
   loadingCenter: { flex: 1, minHeight: 320, alignItems: 'center', justifyContent: 'center', gap: 22 },
   transport: { marginTop: 12, padding: 20, flexDirection: 'row', gap: 34, borderBottomWidth: 1 },
