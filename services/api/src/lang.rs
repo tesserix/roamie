@@ -59,6 +59,35 @@ impl Lang {
             "ur" => "Urdu",
             "vi" => "Vietnamese",
             "zh" => "Chinese",
+            "af" => "Afrikaans",
+            "sq" => "Albanian",
+            "be" => "Belarusian",
+            "bg" => "Bulgarian",
+            "ca" => "Catalan",
+            "hr" => "Croatian",
+            "cs" => "Czech",
+            "da" => "Danish",
+            "eo" => "Esperanto",
+            "et" => "Estonian",
+            "fi" => "Finnish",
+            "gl" => "Galician",
+            "ka" => "Georgian",
+            "gu" => "Gujarati",
+            "ht" => "Haitian Creole",
+            "hu" => "Hungarian",
+            "is" => "Icelandic",
+            "ga" => "Irish",
+            "kn" => "Kannada",
+            "lv" => "Latvian",
+            "lt" => "Lithuanian",
+            "mk" => "Macedonian",
+            "mt" => "Maltese",
+            "no" => "Norwegian",
+            "ro" => "Romanian",
+            "sk" => "Slovak",
+            "sl" => "Slovenian",
+            "te" => "Telugu",
+            "cy" => "Welsh",
             other => other,
         }
     }
@@ -141,5 +170,21 @@ mod tests {
                 "case {raw:?}"
             );
         }
+    }
+
+    #[test]
+    fn every_language_the_app_offers_has_a_name() {
+        let picker = include_str!("../../../apps/mobile/src/lib/languages.ts");
+        let mut seen = 0;
+        for marker in ["export const LANGUAGES", "const OFFLINE_NAMES"] {
+            let block = picker.split(marker).nth(1).unwrap();
+            let block = block.split('{').nth(1).unwrap().split('}').next().unwrap();
+            for (code, name) in block.split(',').filter_map(|e| e.trim().split_once(": '")) {
+                let lang = Lang::parse(code).unwrap();
+                assert_eq!(lang.name(), name.trim_end_matches('\''), "case {code}");
+                seen += 1;
+            }
+        }
+        assert!(seen > 60, "only {seen} languages read");
     }
 }
