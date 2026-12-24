@@ -120,7 +120,7 @@ def process(event, scan, get, put, *, documents=False):
 def prepare(data, mime, layout):
     # Normalize monitor photos before script detection. Keep normalized boxes
     # aligned with the original and constrain decoding to one supported frame.
-    command = ["/usr/bin/python3", "-I", "/app/decode_photo.py", mime, layout]
+    command = [sys.executable, "-I", "/app/decode_photo.py", mime, layout]
     raw = subprocess.run(command, input=data, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                          env={"PATH": "/usr/bin:/bin"}, timeout=2.5 if layout == "6" else .65, check=True).stdout
     magic, dimensions, depth, pixels = raw.split(b"\n", 3)
