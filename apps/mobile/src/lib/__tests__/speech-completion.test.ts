@@ -221,3 +221,47 @@ test('stopping during lookahead cancels the download and never plays a stale con
   expect(player.play).toHaveBeenCalledTimes(1);
   expect(player.remove).toHaveBeenCalledTimes(1);
 });
+
+test('prefetches only one approved phrase per clip and completes in order',async()=>{
+ const callbacks: ((s:{didJustFinish:boolean})=>void)[]=[];
+ const play=jest.fn();
+ jest.mocked(createAudioPlayer).mockImplementation(()=>({addListener:(_e:string,cb:typeof callbacks[number])=>{callbacks.push(cb);return {remove:jest.fn()};},play,pause:jest.fn(),remove:jest.fn()}) as never);
+ const audio={data:'UklGRg==',mimeType:'audio/wav' as const};
+ jest.mocked(synthesizeSpeech).mockResolvedValue(audio);
+ const result=speak('पहला। दूसरा। तीसरा।','hi',undefined,'female',true,{text:'पहला।',voice:'female',audio,continuations:[' दूसरा।',' तीसरा।']},'trace');
+ const flush=async()=>{for(let i=0;i<15;i++)await Promise.resolve();};
+ await flush();
+ expect(jest.mocked(synthesizeSpeech).mock.calls.map(c=>c[0])).toEqual(['दूसरा।']);
+ callbacks[0]({didJustFinish:true});
+ await flush();
+ expect(synthesizeSpeech).toHaveBeenLastCalledWith('तीसरा।','hi','female',expect.any(AbortSignal),'trace');
+ callbacks[1]({didJustFinish:true});
+ await flush();
+ expect(play).toHaveBeenCalledTimes(3);
+ callbacks[2]({didJustFinish:true});
+ expect(await result).toBe(true);
+});
+
+test('ignores mismatched continuation text',async()=>{
+ const audio={data:'UklGRg==',mimeType:'audio/wav' as const};
+ jest.mocked(synthesizeSpeech).mockResolvedValue(audio);
+ const result=speak('One. Two.', 'en',undefined,'female',true,{text:'One.',voice:'female',audio,continuations:[' Different.']});
+ for(let i=0;i<15;i++)await Promise.resolve();
+ expect(synthesizeSpeech).toHaveBeenCalledWith('Two.','en','female',expect.any(AbortSignal));
+ stopSpeaking();
+ expect(await result).toBe(false);
+});
+
+test('a failed continuation never replays a spoken phrase or requests later phrases',async()=>{
+ let finish!: (status:{didJustFinish:boolean})=>void;
+ const play=jest.fn();
+ jest.mocked(createAudioPlayer).mockImplementation(()=>({addListener:(_e:string,cb:typeof finish)=>{finish=cb;return {remove:jest.fn()};},play,pause:jest.fn(),remove:jest.fn()}) as never);
+ jest.mocked(synthesizeSpeech).mockRejectedValueOnce(new Error('unavailable'));
+ const result=speak('One. Two. Three.', 'en',undefined,'female',true,{text:'One.',voice:'female',audio:{data:'UklGRg==',mimeType:'audio/wav'},continuations:[' Two.',' Three.']});
+ for(let i=0;i<15;i++)await Promise.resolve();
+ finish({didJustFinish:true});
+ expect(await result).toBe(false);
+ expect(synthesizeSpeech).toHaveBeenCalledTimes(1);
+ expect(play).toHaveBeenCalledTimes(1);
+ expect(Speech.speak).not.toHaveBeenCalled();
+});

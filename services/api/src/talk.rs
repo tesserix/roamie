@@ -213,6 +213,8 @@ pub enum Playback {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Prepared {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    continuations: Vec<String>,
     text: String,
     voice: crate::speech::Voice,
     audio: crate::speech::Audio,
@@ -239,23 +241,76 @@ async fn verified<T>(
     }
 }
 
+// Prefer a complete sentence. Use a clause only when the first sentence
+// is long. Never cut an unpunctuated word, a decimal or a grouped number.
 fn opening(text: &str) -> &str {
-    if text.chars().count() < 90 {
+    let length = text.chars().count();
+    if length < 68 {
         return text;
     }
+    let mut clause = None;
     let mut chars = text.char_indices().enumerate().peekable();
     while let Some((n, (i, c))) = chars.next() {
-        if n >= 24
-            && (matches!(c, '。' | '！' | '？' | '।' | '؟')
-                || (matches!(c, '.' | '!' | '?')
-                    && chars
-                        .peek()
-                        .is_some_and(|(_, (_, next))| next.is_whitespace())))
+        if n < 24 {
+            continue;
+        }
+        if n >= 84 && clause.is_some() {
+            break;
+        }
+        let end = i + c.len_utf8();
+        let spaced = chars
+            .peek()
+            .is_some_and(|(_, (_, next))| next.is_whitespace());
+        let sentence =
+            matches!(c, '。' | '！' | '？' | '।' | '؟') || (spaced && matches!(c, '.' | '!' | '?'));
+        if sentence {
+            if length - n < 17 {
+                break;
+            }
+            return &text[..end];
+        }
+        if length >= 110
+            && n >= 40
+            && length - n >= 32
+            && clause.is_none()
+            && (matches!(c, '，' | '；' | '،' | '؛') || (spaced && matches!(c, ',' | ';' | '—')))
         {
-            return &text[..i + c.len_utf8()];
+            clause = Some(end);
         }
     }
-    text
+    clause.map_or(text, |end| &text[..end])
+}
+
+// Keep exact whitespace for client validation. Longer follow-ups amortize
+// synthesis overhead while the preceding clip is already playing.
+fn phrases(mut text: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    while parts.len() < 3 {
+        let first = opening(text);
+        if first.len() == text.len() {
+            break;
+        }
+        let mut end = first.len();
+        if !parts.is_empty() {
+            while text[..end].chars().count() < 90 {
+                let more = opening(&text[end..]);
+                if more.chars().count() > 120 {
+                    break;
+                }
+                end += more.len();
+                if end == text.len() {
+                    break;
+                }
+            }
+        }
+        parts.push(&text[..end]);
+        text = &text[end..];
+        if text.is_empty() {
+            return parts;
+        }
+    }
+    parts.push(text);
+    parts
 }
 
 fn odia_script(text: &str) -> bool {
@@ -469,7 +524,8 @@ pub async fn interpret(
                     Playback::Female => Voice::Female,
                     Playback::Male => Voice::Male,
                 };
-                let text = opening(&translation);
+                let parts = phrases(&translation);
+                let text = parts[0];
                 let audio = tokio::time::timeout(
                     std::time::Duration::from_secs(6),
                     crate::speech::render(ai, text, &direction.target, selected),
@@ -478,6 +534,7 @@ pub async fn interpret(
                 .ok()?
                 .ok()?;
                 Some(Prepared {
+                    continuations: parts[1..].iter().map(|s| s.to_string()).collect(),
                     text: text.to_owned(),
                     voice: selected,
                     audio,
@@ -801,6 +858,23 @@ mod segment_tests {
             first
         );
         assert_eq!(opening("Hello! How are you?"), "Hello! How are you?");
+    }
+
+    #[test]
+    fn natural_phrases_preserve_numbers_and_bound_requests() {
+        let start = "Your fare is 1,250.50 rupees for the whole journey,";
+        let text = format!(
+            "{start} {}",
+            "then collect your ticket at the station. ".repeat(16)
+        );
+        let parts = phrases(&text);
+        assert_eq!(parts[0], start);
+        assert_eq!(parts.concat(), text);
+        assert_eq!(parts.len(), 4);
+        let plain = "यह एक वाक्य है ".repeat(20);
+        assert_eq!(phrases(&plain), vec![plain.as_str()]);
+        let short = "Please come to the main reception. We will meet you there in ten minutes.";
+        assert_eq!(opening(short), "Please come to the main reception.");
     }
 
     #[tokio::test]
