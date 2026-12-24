@@ -152,6 +152,8 @@ class WorkerTests(unittest.TestCase):
         raw = b"P5\n2 1\n255\n\x00\xff"
         with patch.object(worker.subprocess, "run", return_value=Mock(stdout=raw)) as run:
             worker.prepare(PHOTO, "image/png", "6")
+            import sys
+            self.assertEqual(run.call_args.args[0][:2], [sys.executable, "-I"])
             self.assertIn("/app/decode_photo.py", run.call_args.args[0])
             self.assertLessEqual(run.call_args.kwargs["timeout"], 2.5)
             self.assertEqual(run.call_args.kwargs["env"], {"PATH": "/usr/bin:/bin"})
