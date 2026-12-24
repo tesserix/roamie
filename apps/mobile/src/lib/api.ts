@@ -102,6 +102,7 @@ export const synthesizeSpeech = (text: string, language: string, voice: VoiceGen
   call<{ data: string; mimeType: 'audio/wav' }>('/v1/talk/speech', { text, language, voice }, signal, undefined, traceId);
 
 export type TextTranslation = {
+  travelTerm?: boolean;
   studioVoice?: boolean;
   offline?: boolean;
   detected: string;

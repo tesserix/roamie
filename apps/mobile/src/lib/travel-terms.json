@@ -1,0 +1,82 @@
+[
+  {
+    "en": "train station",
+    "fr": "gare",
+    "es": "estación de tren",
+    "de": "Bahnhof",
+    "hi": "रेलवे स्टेशन",
+    "ja": "駅",
+    "zh": "火车站",
+    "th": "สถานีรถไฟ"
+  },
+  {
+    "en": "platform",
+    "fr": "quai",
+    "es": "andén",
+    "de": "Bahnsteig",
+    "hi": "प्लेटफ़ॉर्म",
+    "ja": "ホーム",
+    "zh": "站台",
+    "th": "ชานชาลา"
+  },
+  {
+    "en": "ticket office",
+    "fr": "guichet",
+    "es": "taquilla",
+    "de": "Fahrkartenschalter",
+    "hi": "टिकट खिड़की",
+    "ja": "切符売り場",
+    "zh": "售票处",
+    "th": "ห้องขายตั๋ว"
+  },
+  {
+    "en": "departure gate",
+    "fr": "porte d’embarquement",
+    "es": "puerta de embarque",
+    "de": "Flugsteig",
+    "hi": "प्रस्थान द्वार",
+    "ja": "搭乗口",
+    "zh": "登机口",
+    "th": "ประตูขึ้นเครื่อง"
+  },
+  {
+    "en": "baggage claim",
+    "fr": "livraison des bagages",
+    "es": "recogida de equipaje",
+    "de": "Gepäckausgabe",
+    "hi": "सामान प्राप्ति क्षेत्र",
+    "ja": "手荷物受取所",
+    "zh": "行李提取处",
+    "th": "จุดรับสัมภาระ"
+  },
+  {
+    "en": "bus stop",
+    "fr": "arrêt de bus",
+    "es": "parada de autobús",
+    "de": "Bushaltestelle",
+    "hi": "बस स्टॉप",
+    "ja": "バス停",
+    "zh": "公交车站",
+    "th": "ป้ายรถเมล์"
+  },
+  {
+    "en": "boarding pass",
+    "fr": "carte d’embarquement",
+    "es": "tarjeta de embarque",
+    "de": "Bordkarte",
+    "hi": "बोर्डिंग पास",
+    "ja": "搭乗券",
+    "zh": "登机牌",
+    "th": "บัตรขึ้นเครื่อง"
+  },
+  {
+    "en": "lost and found",
+    "fr": "objets trouvés",
+    "es": "objetos perdidos",
+    "de": "Fundbüro",
+    "hi": "खोया-पाया केंद्र",
+    "ja": "遺失物取扱所",
+    "zh": "失物招领处",
+    "th": "แผนกของหาย"
+  }
+]

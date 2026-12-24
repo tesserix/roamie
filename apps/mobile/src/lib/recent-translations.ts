@@ -14,6 +14,8 @@ function keyFor(text: string, from: string | null, to: string) {
 export class RecentTranslations {
   private entries = new Map<string, { saved: number; json: string }>();
 
+  clear() { this.entries.clear(); }
+
   find(text: string, from: string | null, to: string, now = Date.now()): TextTranslation | undefined {
     const key = keyFor(text, from, to);
     if (!key) return;

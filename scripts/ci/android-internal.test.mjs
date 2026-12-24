@@ -14,3 +14,8 @@ test('Android internal testing builds on GitHub and submits only this signed bun
   assert.match(workflow, /submit --platform android --profile production --path "\$aab" --non-interactive --wait/);
   assert.doesNotMatch(workflow, /--latest|--auto-submit|upload-artifact/);
 });
+
+test('the two store test tracks can ship concurrently with separate release locks', () => {
+  const lock = file => readFileSync(new URL('../../.github/workflows/' + file, import.meta.url), 'utf8').match(/group: (.+)/)[1];
+  assert.notEqual(lock('android-internal.yml'), lock('testflight.yml'));
+});

@@ -28,3 +28,10 @@ test('sensitive, oversized and offline results are skipped', () => {
     expect(cache.find('Hello', null, 'fr')).toBeUndefined();
   }
 });
+
+test('memory pressure discards recent results', () => {
+  const cache = new RecentTranslations();
+  cache.save('Hello', null, 'fr', answer);
+  cache.clear();
+  expect(cache.find('Hello', null, 'fr')).toBeUndefined();
+});

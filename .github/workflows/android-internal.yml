@@ -7,7 +7,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: mobile-release
+  group: mobile-release-android
   cancel-in-progress: false
 
 jobs:

@@ -5,6 +5,7 @@ import { File, Paths } from 'expo-file-system';
 import { useSyncExternalStore } from 'react';
 import { synthesizeSpeech, type VoiceGender, type PreparedSpeech } from './api';
 import type { VoicePreference } from './accessibility';
+import { publicVoice } from './public-voice';
 import { isOnline } from './offline-translation';
 import { speakOffline, stopOfflineSpeech } from './offline-speech';
 
@@ -80,6 +81,7 @@ export function speak(text: string, lang: string, key = text, gender?: VoiceGend
     const preferStudio = studioVoice && canSynthesize;
     const first = preferStudio && prepared?.voice === (gender ?? 'female') &&
       prepared.text.length && text.startsWith(prepared.text) ? prepared : undefined;
+    const replay = preferStudio && (!first || first.text === text) ? publicVoice(text, lang, gender) : undefined;
     let audible = false;
     const studioFailed = () => {
       if (finished || !generated) return;
@@ -109,7 +111,7 @@ export function speak(text: string, lang: string, key = text, gender?: VoiceGend
       const queue = Array.isArray(parts) && parts.length <= 3 &&
         parts.every(part => typeof part === 'string' && part.trim()) && parts.join('') === rest
         ? parts.map(part => part.trim()) : rest.trim() ? [rest.trim()] : [];
-      const initial = first?.audio ?? await synthesizeSpeech(text, lang, gender, controller.signal, ...(traceId ? [traceId] as const : []));
+      const initial = replay?.hit ? undefined : first?.audio ?? await synthesizeSpeech(text, lang, gender, controller.signal, ...(traceId ? [traceId] as const : []));
       if (finished || !generated || revision !== speechRevision) return;
       clearTimeout(startup);
       await activate();
@@ -117,15 +119,17 @@ export function speak(text: string, lang: string, key = text, gender?: VoiceGend
 
       // At most one lookahead request. A stopped turn never starts the next
       // clip, and failure after playback starts never replays the first part.
-      const playClip = (audio: PreparedSpeech['audio'], index: number) => {
+      const playClip = (audio: PreparedSpeech['audio'] | undefined, index: number) => {
         if (finished || !generated || revision !== speechRevision) return;
         const phrase = queue[index];
         const next = phrase ? synthesizeSpeech(phrase, lang, gender, controller.signal,
           ...(traceId ? [traceId] as const : [])).catch(() => null) : undefined;
-        const file = new File(Paths.cache, `roamie-speech-${Date.now()}-${revision}-${index}.wav`);
-        const remove = () => { if (file.exists) file.delete(); };
+        const cached = index === 0 ? replay?.hit : undefined;
+        let retained = false;
+        const file = cached ?? new File(Paths.cache, `roamie-speech-${Date.now()}-${revision}-${index}.wav`);
+        const remove = () => { if (!retained && file.exists) file.delete(); };
         cleanup = () => { controller.abort(); remove(); };
-        file.write(audio.data, { encoding: 'base64' });
+        if (audio) file.write(audio.data, { encoding: 'base64' });
         const player = createAudioPlayer(file.uri);
         let released = false;
         const release = () => {
@@ -134,13 +138,14 @@ export function speak(text: string, lang: string, key = text, gender?: VoiceGend
           subscription.remove();
           player.pause();
           player.remove();
+          if (retained && !cached) retained = Boolean(replay?.retain?.(file));
           remove();
         };
         const subscription = player.addListener('playbackStatusUpdate', status => {
           if (released || finished || !generated) return;
           if (status.error) { studioFailed(); return; }
           if (status.didJustFinish) {
-            if (!next) { done(true); return; }
+            if (!next) { retained = index === 0 && Boolean(replay); done(true); return; }
             audible = true;
             clearTimeout(startup);
             release();
@@ -160,7 +165,7 @@ export function speak(text: string, lang: string, key = text, gender?: VoiceGend
       playClip(initial, 0);
     };
     const play = async () => {
-      const online = first?.text === text || await isOnline();
+      const online = Boolean(replay?.hit) || first?.text === text || await isOnline();
       if (finished || revision !== speechRevision) return;
       if (!online) {
         await activate();
