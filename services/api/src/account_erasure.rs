@@ -1,5 +1,6 @@
 //! Self-service account deletion: stored files, then records, then the sign-in.
 use crate::{
+    apple::Apple,
     auth::Customer,
     error::{Error, Result},
     AppState,
@@ -148,7 +149,7 @@ impl Cloud {
         serde_json::from_str(&body).map_err(|_| unavailable())
     }
 
-    pub async fn remove_sign_in(&self, subject: &str) -> Result<()> {
+    async fn username(&self, subject: &str) -> Result<Option<String>> {
         if subject.contains(['"', '\\']) {
             return Err(unavailable());
         }
@@ -158,7 +159,11 @@ impl Cloud {
                 json!({"UserPoolId": self.pool, "Filter": format!("sub = \"{subject}\""), "Limit": 1}),
             )
             .await?;
-        if let Some(username) = found["Users"][0]["Username"].as_str() {
+        Ok(found["Users"][0]["Username"].as_str().map(str::to_owned))
+    }
+
+    pub async fn remove_sign_in(&self, subject: &str) -> Result<()> {
+        if let Some(username) = self.username(subject).await? {
             self.cognito(
                 "AdminDeleteUser",
                 json!({"UserPoolId": self.pool, "Username": username}),
@@ -167,6 +172,20 @@ impl Cloud {
         }
         Ok(())
     }
+}
+
+// Cognito names federated users "<provider>_<provider's id>".
+fn apple_subject(username: &str) -> Option<&str> {
+    let (provider, subject) = username.split_once('_')?;
+    provider
+        .eq_ignore_ascii_case("SignInWithApple")
+        .then_some(subject)
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Erase {
+    apple_authorization_code: Option<String>,
 }
 
 async fn erase_records(pool: &sqlx::PgPool, subject: &str) -> Result<()> {
@@ -186,16 +205,27 @@ async fn erase_records(pool: &sqlx::PgPool, subject: &str) -> Result<()> {
 pub async fn erase(
     State(state): State<Arc<AppState>>,
     Extension(customer): Extension<Customer>,
+    body: Option<Json<Erase>>,
 ) -> Result<impl axum::response::IntoResponse> {
     let db = state.database.as_ref().ok_or_else(unavailable)?;
     let cloud = Cloud::from_env()?;
+    let mut reply = json!({"deleted": true});
+    let username = cloud.username(&customer.sub).await?;
+    if let Some(subject) = username.as_deref().and_then(apple_subject) {
+        let code = body.and_then(|Json(erase)| erase.apple_authorization_code);
+        let revoked = match (Apple::from_env(), code) {
+            (Some(apple), Some(code)) => apple.revoke(&code, subject).await.is_ok(),
+            _ => false,
+        };
+        if !revoked {
+            tracing::warn!("account deleted without revoking Apple sign-in");
+        }
+        reply["appleRevoked"] = revoked.into();
+    }
     cloud.remove_postcards(&customer.sub).await?;
     erase_records(&db.pool, &customer.sub).await?;
     cloud.remove_sign_in(&customer.sub).await?;
-    Ok((
-        [(header::CACHE_CONTROL, "no-store")],
-        Json(json!({"deleted": true})),
-    ))
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(reply)))
 }
 
 #[cfg(test)]
@@ -254,6 +284,13 @@ mod tests {
             *calls.lock().unwrap(),
             ["GET /", &file, "GET /", "ListUsers", "AdminDeleteUser"]
         );
+    }
+
+    #[test]
+    fn only_apple_usernames_carry_an_apple_subject() {
+        assert_eq!(apple_subject("SignInWithApple_000.abc"), Some("000.abc"));
+        assert_eq!(apple_subject("signinwithapple_000.abc"), Some("000.abc"));
+        assert_eq!(apple_subject("Google_123"), None);
     }
 
     #[tokio::test]

@@ -11,5 +11,8 @@ Each step is repeatable, so a failure is retried by the same request.
 - Audit rows are pseudonymised, the one permitted change to them.
 - `erasure_followups` blocks re-creation and lists PostHog removals for support.
 
-Limits: PostHog removal is manual, Apple tokens are not revoked, and group
+Apple sign-in is revoked with a fresh authorisation code from the device, since
+Cognito never exposes its Apple tokens. A failed revocation never blocks deletion.
+
+Limits: PostHog removal is manual and group
 itinerary free text is not rewritten.

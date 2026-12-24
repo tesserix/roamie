@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Alert, Pressable, View } from 'react-native';
 import { Text } from '@/components/typography';
 import { font, useColors } from '@/constants/theme';
+import { appleDeletionCode } from '@/lib/apple-revocation';
 import { signOut } from '@/lib/sign-out';
 import { useStore } from '@/lib/store';
 import { apiRequest } from '@/lib/trip-api';
@@ -12,10 +13,12 @@ export function AccountDeletion() {
   async function erase() {
     setBusy(true); setError('');
     try {
-      const result = await apiRequest<{ deleted?: boolean }>('/v1/auth/account', {}, res => res.json(), 30000, undefined, 'DELETE');
+      const appleAuthorizationCode = await appleDeletionCode();
+      const result = await apiRequest<{ deleted?: boolean; appleRevoked?: boolean }>('/v1/auth/account', { appleAuthorizationCode }, res => res.json(), 30000, undefined, 'DELETE');
       if (!result.deleted) throw new Error('Could not confirm deletion. Please retry.');
       await clearAll();
-      Alert.alert('Account deleted', 'Your Roamie account and data have been deleted.');
+      const apple = result.appleRevoked === false ? ' To end Sign in with Apple too, remove Roamie in Settings → your name → Sign in with Apple.' : '';
+      Alert.alert('Account deleted', `Your Roamie account and data have been deleted.${apple}`);
       await signOut();
     } catch (problem) { setError(problem instanceof Error ? problem.message : 'Could not delete your account. Please retry.'); }
     finally { setBusy(false); }
