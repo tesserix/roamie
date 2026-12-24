@@ -422,23 +422,29 @@ async fn verified_short_reply_reaches_studio_in_the_translated_language() {
     use serde_json::{json, Value};
     use tower::ServiceExt;
 
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let counts = Arc::new([const { AtomicUsize::new(0) }; 3]);
+    let requests = counts.clone();
     let provider = Router::new()
         .route("/oauth2/token",post(|| async {Json(json!({"access_token":"fixture-machine","token_type":"Bearer","expires_in":1800}))}))
-        .route("/v1/chat/completions",post(|Json(body):Json<Value>| async move {
+        .route("/v1/chat/completions",post(move |Json(body):Json<Value>| {let requests=requests.clone();async move {
             let properties=&body["response_format"]["json_schema"]["schema"]["properties"];
             let answer=if properties.get("speaker_voice").is_some() {
+                requests[0].fetch_add(1,Ordering::SeqCst);
                 let audio=&body["messages"][1]["content"][0]["input_audio"];
                 assert_eq!(audio["format"],"mp3");
                 assert!(audio["data"].as_str().unwrap().starts_with("SUQz"));
                 json!({"language":"en","transcript":"Yes","confidence":0.99,"speaker_voice":"higher"})
             } else if properties.get("translation").is_some() {
+                requests[1].fetch_add(1,Ordering::SeqCst);
                 json!({"translation":"हाँ","romanized":"haan","source_romanized":"","alternatives":[]})
             } else {
+                let index=requests[2].fetch_add(1,Ordering::SeqCst);
                 assert!(properties.get("choice").is_some());
-                json!({"choice":"accept"})
+                json!({"choice":if index==2 {"review"} else {"accept"}})
             };
             Json(json!({"choices":[{"message":{"content":answer.to_string()}}]}))
-        }))
+        }}))
         .route("/v1/speech",post(|Json(body):Json<Value>|async move{
             assert_eq!(body,json!({"text":"हाँ","voice":"Sulafat"}));
             Json(json!({"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"audio/L16;codec=pcm;rate=24000","data":"AQD//w=="}}]}}]}))
@@ -531,20 +537,20 @@ async fn verified_short_reply_reaches_studio_in_the_translated_language() {
         flate2::Compression::fast(),
     );
     gz.write_all(&wav).unwrap();
-    let response = app
-        .clone()
-        .oneshot(
+    let packet = gz.finish().unwrap();
+    let replay = || {
+        app.clone().oneshot(
             Request::post("/v1/talk/turn")
                 .header(
                     "authorization",
                     format!("Bearer {}", crate::auth_tests::token(json!({}))),
                 )
                 .header("content-type", "application/octet-stream")
-                .body(Body::from(gz.finish().unwrap()))
+                .body(Body::from(packet.clone()))
                 .unwrap(),
         )
-        .await
-        .unwrap();
+    };
+    let response = replay().await.unwrap();
     assert_eq!(response.status(), 200);
     let fast: Value =
         serde_json::from_slice(&to_bytes(response.into_body(), 8192).await.unwrap()).unwrap();
@@ -552,6 +558,22 @@ async fn verified_short_reply_reaches_studio_in_the_translated_language() {
     assert_eq!(fast["prepared"]["voice"], "female");
     assert_eq!(fast["prepared"]["audio"], audio);
     assert!(turn.get("prepared").is_none());
+    assert_eq!(
+        counts.each_ref().map(|c| c.load(Ordering::SeqCst)),
+        [2, 1, 2],
+        "both recordings need recognition and review, only the first needs translation"
+    );
+    let flagged = replay().await.unwrap();
+    assert_eq!(flagged.status(), 200);
+    let flagged: Value =
+        serde_json::from_slice(&to_bytes(flagged.into_body(), 8192).await.unwrap()).unwrap();
+    assert!(flagged.get("prepared").is_none());
+    assert_eq!(replay().await.unwrap().status(), 200);
+    assert_eq!(
+        counts.each_ref().map(|c| c.load(Ordering::SeqCst)),
+        [4, 2, 4],
+        "after a failed review the next recording must get a fresh translation"
+    );
     server.abort();
 }
 

@@ -230,7 +230,8 @@ async fn translate(
             alternatives: answer.alternatives.clone(),
             confidence: None,
             review_required: false,
-        }]);
+        }])
+        .await;
     }
     Ok(answer)
 }
