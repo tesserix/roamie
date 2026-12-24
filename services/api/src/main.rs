@@ -17,6 +17,7 @@ mod error;
 mod fx;
 mod gateway;
 mod gemini;
+mod glossary;
 mod group_budget;
 mod group_budget_api;
 mod lang;
@@ -163,9 +164,14 @@ async fn main() -> anyhow::Result<()> {
         (1..=150).contains(&recall_ms),
         "PHRASEBOOK_RECALL_MS must be 1..=150"
     );
+    let retriever = (std::env::var("ROAMIE_GLOSSARY").as_deref() == Ok("enabled"))
+        .then(glossary::Retriever::new)
+        .transpose()?
+        .map(Arc::new);
     let phrasebook = database.as_ref().filter(|_| runtime.ai).map(|db| {
         phrasebook::Phrasebook::new(db.pool.clone(), model)
             .with_budget(Duration::from_millis(recall_ms))
+            .with_retriever(retriever)
     });
     let audio = audio::Gate::new();
     audio
@@ -385,6 +391,7 @@ fn router(state: Arc<AppState>) -> Router {
         .route("/docs/logout", post(docs_login::logout))
         .route("/healthz", get(|| async { "ok" }))
         .route("/readyz", get(readiness))
+        .route("/readyz/glossary", get(glossary_readiness))
         .route("/v1/auth/config", get(auth::configuration))
         .layer(timeout(60))
         .layer(RequestBodyLimitLayer::new(12 * 1024 * 1024))
@@ -589,6 +596,24 @@ async fn fx_latest(
     Query(q): Query<FxQuery>,
 ) -> Result<Json<fx::Rates>> {
     Ok(Json(s.fx.latest(&s.http, q.base).await?))
+}
+
+// IAM-only Lambda probe in production. API Gateway exposes only /v1.
+async fn glossary_readiness(State(state): State<Arc<AppState>>) -> StatusCode {
+    let Some(book) = &state.phrasebook else {
+        return StatusCode::SERVICE_UNAVAILABLE;
+    };
+    let source = lang::Lang::parse("en").expect("en");
+    let target = lang::Lang::parse("fr").expect("fr");
+    let result = book
+        .for_customer("internal-glossary-probe")
+        .glossary_hint(&source, &target, "Where is the train station?")
+        .await;
+    if result.is_some_and(|hint| hint.contains("gare")) {
+        StatusCode::OK
+    } else {
+        StatusCode::SERVICE_UNAVAILABLE
+    }
 }
 
 async fn readiness(State(state): State<Arc<AppState>>) -> StatusCode {

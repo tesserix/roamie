@@ -1,3 +1,6 @@
+variables {
+  embedding_image = "838547582458.dkr.ecr.ap-south-1.amazonaws.com/roamie-production-api@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+}
 mock_provider "aws" {
   mock_data "aws_ssm_parameter" {
     defaults = { value = "subnet-a,subnet-b" }
@@ -63,4 +66,31 @@ run "private_postcards" {
     condition     = aws_s3_bucket_public_access_block.cards.block_public_acls && aws_s3_bucket_public_access_block.cards.block_public_policy && aws_s3_bucket_public_access_block.cards.ignore_public_acls && aws_s3_bucket_public_access_block.cards.restrict_public_buckets && aws_lambda_function.api.environment[0].variables["POSTCARD_BUCKET"] == aws_s3_bucket.cards.bucket && one(aws_s3_bucket_lifecycle_configuration.cards.rule[0].expiration).days == 30
     error_message = "Postcards must be private and expire after 30 days."
   }
+}
+
+run "private_glossary" {
+  command = plan
+  variables { image = "838547582458.dkr.ecr.ap-south-1.amazonaws.com/roamie-production-api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+  assert {
+    condition     = lookup(aws_lambda_function.api.environment[0].variables, "ROAMIE_GLOSSARY", "") == "enabled" && contains(flatten([for grant in local.permissions.api : grant.Resource]), "arn:aws:lambda:ap-south-1:838547582458:function:roamie-production-embeddings")
+    error_message = "Only invoke the designated private embedding function."
+  }
+}
+
+run "bounded_embedding_role" {
+  command = plan
+  variables { image = "838547582458.dkr.ecr.ap-south-1.amazonaws.com/roamie-production-api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+  assert {
+    condition     = aws_lambda_function.embeddings.reserved_concurrent_executions == 2 && length(aws_lambda_function.embeddings.environment) == 0 && length(aws_lambda_function.embeddings.vpc_config) == 0 && can(regex("@sha256:[0-9a-f]{64}$", var.embedding_image))
+    error_message = "Use a pinned model image with no database network or injected credentials."
+  }
+}
+
+run "reject_mutable_encoder" {
+  command = plan
+  variables {
+    image           = "838547582458.dkr.ecr.ap-south-1.amazonaws.com/roamie-production-api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    embedding_image = "roamie:latest"
+  }
+  expect_failures = [var.embedding_image]
 }

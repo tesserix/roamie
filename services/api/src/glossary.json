@@ -1,0 +1,47 @@
+{
+  "station": {
+    "en": ["train station", "railway station", "station", "train"],
+    "fr": ["gare", "gare ferroviaire"], "es": ["estación de tren", "estación"],
+    "de": ["Bahnhof", "Hauptbahnhof"], "hi": ["रेलवे स्टेशन", "स्टेशन"],
+    "ja": ["駅"], "zh": ["火车站", "火車站"], "th": ["สถานีรถไฟ"]
+  },
+  "platform": {
+    "en": ["platform", "train platform"], "fr": ["quai"], "es": ["andén"],
+    "de": ["Bahnsteig", "Gleis"], "hi": ["प्लेटफ़ॉर्म", "प्लेटफॉर्म"],
+    "ja": ["ホーム", "乗り場"], "zh": ["站台", "月台"], "th": ["ชานชาลา"]
+  },
+  "ticket-office": {
+    "en": ["ticket office", "ticket counter", "tickets"], "fr": ["guichet", "billetterie"],
+    "es": ["taquilla", "boletería"], "de": ["Fahrkartenschalter", "Ticketschalter"],
+    "hi": ["टिकट खिड़की", "टिकट काउंटर"], "ja": ["切符売り場", "きっぷ売り場"],
+    "zh": ["售票处", "售票處"], "th": ["ห้องขายตั๋ว", "ช่องขายตั๋ว"]
+  },
+  "gate": {
+    "en": ["departure gate", "boarding gate", "gate"], "fr": ["porte d’embarquement", "porte d'embarquement"],
+    "es": ["puerta de embarque"], "de": ["Flugsteig", "Abfluggate"],
+    "hi": ["प्रस्थान द्वार", "बोर्डिंग गेट"], "ja": ["搭乗口"],
+    "zh": ["登机口", "登機口"], "th": ["ประตูขึ้นเครื่อง"]
+  },
+  "baggage": {
+    "en": ["baggage claim", "baggage", "luggage", "bags"],
+    "fr": ["livraison des bagages", "bagages"], "es": ["recogida de equipaje", "equipaje"],
+    "de": ["Gepäckausgabe", "Gepäckband"], "hi": ["सामान प्राप्ति क्षेत्र", "सामान"],
+    "ja": ["手荷物受取所", "荷物受取"], "zh": ["行李提取处", "行李提領處"], "th": ["จุดรับสัมภาระ", "กระเป๋า"]
+  },
+  "bus-stop": {
+    "en": ["bus stop", "bus stops"], "fr": ["arrêt de bus", "arrêt d’autobus"],
+    "es": ["parada de autobús", "parada de bus"], "de": ["Bushaltestelle"],
+    "hi": ["बस स्टॉप", "बस अड्डा"], "ja": ["バス停"], "zh": ["公交车站", "公車站"], "th": ["ป้ายรถเมล์"]
+  },
+  "boarding-pass": {
+    "en": ["boarding pass", "boarding passes"], "fr": ["carte d’embarquement", "carte d'embarquement"],
+    "es": ["tarjeta de embarque", "pase de abordar"], "de": ["Bordkarte"],
+    "hi": ["बोर्डिंग पास"], "ja": ["搭乗券"], "zh": ["登机牌", "登機證"], "th": ["บัตรขึ้นเครื่อง"]
+  },
+  "lost-found": {
+    "en": ["lost and found", "lost property", "lost & found"],
+    "fr": ["objets trouvés"], "es": ["objetos perdidos"], "de": ["Fundbüro"],
+    "hi": ["खोया-पाया केंद्र", "खोया पाया"], "ja": ["遺失物取扱所", "忘れ物"],
+    "zh": ["失物招领处", "失物招領處"], "th": ["แผนกของหาย", "ของหาย"]
+  }
+}
