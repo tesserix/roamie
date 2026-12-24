@@ -7,6 +7,7 @@ import { Text } from '@/components/typography';
 import { useAnalyticsAccount, useScreenTracking } from '@/lib/analytics';
 import { AccessibilityProvider, useAppColorScheme } from '@/lib/accessibility';
 import AppTabs from '@/components/app-tabs';
+import { DeletionGate } from '@/components/deletion-gate';
 import { TravelLoading } from '@/components/travel-brand';
 import Welcome from '@/components/welcome';
 import SignIn from '@/components/sign-in';
@@ -42,7 +43,7 @@ function Account() {
   useEffect(() => { if (ready) void SplashScreen.hideAsync(); }, [ready]);
   if (!ready) return <TravelLoading><OfflineLanguages variant="shortcut" label="Offline translator" /></TravelLoading>;
   if (!customer) return <SignIn />;
-  return <StoreProvider key={customer.sub} accountId={customer.sub}><TripsProvider accountId={customer.sub}><RemindersProvider><Root /></RemindersProvider></TripsProvider></StoreProvider>;
+  return <StoreProvider key={customer.sub} accountId={customer.sub}><DeletionGate><TripsProvider accountId={customer.sub}><RemindersProvider><Root /></RemindersProvider></TripsProvider></DeletionGate></StoreProvider>;
 }
 
 function AppAppearance() {

@@ -502,6 +502,20 @@ pub async fn require_customer(
         .trim_start_matches("/v1/")
         .trim_start_matches('/')
         .to_owned();
+    // Sign-in, status, delete-now and restore stay open during the 30 days.
+    if !matches!(
+        capability.as_str(),
+        "auth/me" | "auth/account" | "auth/account/restore"
+    ) {
+        if let Some(database) = state.database.as_ref() {
+            let due = crate::scheduled_erasure::due_date(&database.pool, &customer.sub)
+                .await
+                .map_err(|_| AuthError::Unavailable)?;
+            if let Some(erase_after) = due {
+                return Ok(private_response(scheduled_response(erase_after)));
+            }
+        }
+    }
     let trace = request
         .headers()
         .get("x-roamie-trace")
@@ -519,6 +533,15 @@ pub async fn require_customer(
         }
     }
     Ok(private_response(response))
+}
+
+fn scheduled_response(erase_after: String) -> Response {
+    let body = serde_json::json!({
+        "error": "account_deletion_scheduled",
+        "message": "This account is scheduled for deletion. Restore it to keep using Roamie.",
+        "eraseAfter": erase_after,
+    });
+    (axum::http::StatusCode::FORBIDDEN, Json(body)).into_response()
 }
 
 fn private_response(mut response: Response) -> Response {

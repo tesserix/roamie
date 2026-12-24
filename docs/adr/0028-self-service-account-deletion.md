@@ -14,5 +14,14 @@ Each step is repeatable, so a failure is retried by the same request.
 Apple sign-in is revoked with a fresh authorisation code from the device, since
 Cognito never exposes its Apple tokens. A failed revocation never blocks deletion.
 
+## 30-day grace period
+
+With `afterGracePeriod`, the API only records a row in `scheduled_erasures`.
+While it exists the account can sign in, check it, restore it or delete now;
+other requests get 403. An EventBridge timer posts to `/events` on the API
+function every six hours and erases overdue accounts, retrying failed ones.
+`/events` rejects HTTP callers. Requests without the flag, from older app
+builds that promise immediate deletion, are still erased at once.
+
 Limits: PostHog removal is manual and group
 itinerary free text is not rewritten.

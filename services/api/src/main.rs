@@ -43,6 +43,7 @@ mod rate_limit;
 mod receipts;
 mod regional_manager;
 mod runtime;
+mod scheduled_erasure;
 mod signs;
 mod speech;
 mod statements;
@@ -324,8 +325,9 @@ fn router(state: Arc<AppState>) -> Router {
         .route("/auth/audit", get(accounts::audit))
         .route(
             "/auth/account",
-            axum::routing::delete(account_erasure::erase),
+            get(scheduled_erasure::status).delete(account_erasure::erase),
         )
+        .route("/auth/account/restore", post(scheduled_erasure::restore))
         .route(
             "/auth/deletion-request",
             get(account_deletion::get)
@@ -438,6 +440,8 @@ fn router(state: Arc<AppState>) -> Router {
             state.clone(),
             rate_limit::source,
         ))
+        // Outside the source limiter: the timer's event has no source address.
+        .route("/events", post(scheduled_erasure::timer))
         .with_state(state)
         .layer(TraceLayer::new_for_http().make_span_with(|request: &axum::http::Request<axum::body::Body>| {
             tracing::debug_span!("request", method = %request.method(), path = request.uri().path(), version = ?request.version())

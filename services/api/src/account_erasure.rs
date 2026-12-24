@@ -1,9 +1,9 @@
-//! Self-service account deletion: stored files, then records, then the sign-in.
+//! Self-service deletion: stored files, records, then sign-in, now or after 30 days.
 use crate::{
     apple::Apple,
     auth::Customer,
     error::{Error, Result},
-    AppState,
+    scheduled_erasure, AppState,
 };
 use aws_sigv4::{
     http_request::{sign, PayloadChecksumKind, SignableBody, SignableRequest, SigningSettings},
@@ -18,7 +18,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-fn unavailable() -> Error {
+pub(crate) fn unavailable() -> Error {
     Error::Unavailable("Account deletion")
 }
 
@@ -32,7 +32,7 @@ pub struct Cloud {
 }
 
 impl Cloud {
-    fn from_env() -> Result<Self> {
+    pub(crate) fn from_env() -> Result<Self> {
         let env = |name: &str| std::env::var(name).map_err(|_| unavailable());
         Ok(Self {
             bucket_url: format!(
@@ -45,6 +45,18 @@ impl Cloud {
             secret: env("AWS_SECRET_ACCESS_KEY")?,
             token: env("AWS_SESSION_TOKEN")?,
         })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test(url: &str) -> Self {
+        Self {
+            bucket_url: url.into(),
+            cognito_url: format!("{url}/"),
+            pool: "pool".into(),
+            key: "key".into(),
+            secret: "secret".into(),
+            token: "token".into(),
+        }
     }
 
     async fn send(
@@ -189,9 +201,12 @@ fn apple_subject(username: &str) -> Option<&str> {
 #[serde(rename_all = "camelCase")]
 pub struct Erase {
     apple_authorization_code: Option<String>,
+    // Older app builds promise immediate deletion, so the wait is opt-in.
+    #[serde(default)]
+    after_grace_period: bool,
 }
 
-async fn erase_records(pool: &sqlx::PgPool, subject: &str) -> Result<()> {
+pub(crate) async fn erase_records(pool: &sqlx::PgPool, subject: &str) -> Result<()> {
     let mut tx = pool.begin().await?;
     sqlx::query("SELECT set_config('roamie.actor',$1,true)")
         .bind(subject)
@@ -212,10 +227,14 @@ pub async fn erase(
 ) -> Result<impl axum::response::IntoResponse> {
     let db = state.database.as_ref().ok_or_else(unavailable)?;
     let cloud = Cloud::from_env()?;
-    let mut reply = json!({"deleted": true});
+    let request = body.map(|Json(erase)| erase);
+    let later = request
+        .as_ref()
+        .is_some_and(|erase| erase.after_grace_period);
+    let mut reply = json!({"deleted": !later});
     let username = cloud.username(&customer.sub).await?;
     if let Some(subject) = username.as_deref().and_then(apple_subject) {
-        let code = body.and_then(|Json(erase)| erase.apple_authorization_code);
+        let code = request.and_then(|erase| erase.apple_authorization_code);
         let revoked = match (Apple::from_env(), code) {
             (Some(apple), Some(code)) => apple.revoke(&code, subject).await.is_ok(),
             _ => false,
@@ -225,9 +244,16 @@ pub async fn erase(
         }
         reply["appleRevoked"] = revoked.into();
     }
-    cloud.remove_postcards(&customer.sub).await?;
-    erase_records(&db.pool, &customer.sub).await?;
-    cloud.remove_sign_in(&customer.sub).await?;
+    if later {
+        reply["eraseAfter"] = scheduled_erasure::schedule(&db.pool, &customer.sub)
+            .await?
+            .into();
+    } else {
+        cloud.remove_postcards(&customer.sub).await?;
+        erase_records(&db.pool, &customer.sub).await?;
+        cloud.remove_sign_in(&customer.sub).await?;
+        scheduled_erasure::forget(&db.pool, &customer.sub).await?;
+    }
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(reply)))
 }
 
@@ -235,17 +261,6 @@ pub async fn erase(
 mod tests {
     use super::*;
     use std::sync::Mutex;
-
-    fn cloud(url: &str) -> Cloud {
-        Cloud {
-            bucket_url: url.into(),
-            cognito_url: format!("{url}/"),
-            pool: "pool".into(),
-            key: "key".into(),
-            secret: "secret".into(),
-            token: "token".into(),
-        }
-    }
 
     async fn fake(owner: &'static str) -> (String, Arc<Mutex<Vec<String>>>) {
         let calls = Arc::new(Mutex::new(Vec::new()));
@@ -282,8 +297,8 @@ mod tests {
     #[tokio::test]
     async fn removes_only_this_customers_files_and_sign_in() {
         let (url, calls) = fake("alice").await;
-        cloud(&url).remove_postcards("alice").await.unwrap();
-        cloud(&url).remove_sign_in("alice").await.unwrap();
+        Cloud::test(&url).remove_postcards("alice").await.unwrap();
+        Cloud::test(&url).remove_sign_in("alice").await.unwrap();
         let file = format!("DELETE /postcards/{:x}/a.jpg", Sha256::digest("alice"));
         assert_eq!(
             *calls.lock().unwrap(),
@@ -301,7 +316,7 @@ mod tests {
     #[tokio::test]
     async fn refuses_files_outside_the_customers_folder() {
         let (url, calls) = fake("bob").await;
-        assert!(cloud(&url).remove_postcards("alice").await.is_err());
+        assert!(Cloud::test(&url).remove_postcards("alice").await.is_err());
         assert_eq!(*calls.lock().unwrap(), ["GET /"]);
     }
 }
