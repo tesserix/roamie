@@ -205,6 +205,8 @@ pub async fn customer(
             "/memories/render" | "/trips/plan" | "/trips/{trip}/planning" | "/trip-manager",
         ) => Policy("jobs", 4, 10000),
         (&Method::POST, "/talk/turn" | "/translate/text") => Policy("translation", 12, 1500),
+        (&Method::PUT, "/trips/{trip}/postcard") => Policy("postcard", 4, 15000),
+        (&Method::POST, "/memories/caption") => Policy("jobs", 4, 10000),
         (&Method::POST, "/talk/live") => Policy("streaming", 6, 4000),
         (&Method::POST, "/talk/speech") => SPEECH,
         (&Method::POST, "/signs/translate" | "/receipts/extract" | "/statements/extract") => {

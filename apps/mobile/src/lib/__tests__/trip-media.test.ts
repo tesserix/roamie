@@ -1,6 +1,6 @@
 import { beforeEach, expect, jest, test } from '@jest/globals';
 import { Platform } from 'react-native';
-import { photoData, suggestPhotos, saveToPhotos, deletePhotos, discardVideo, chooseMusic, exportTrip } from '../trip-media';
+import { shareFile, photoData, suggestPhotos, saveToPhotos, deletePhotos, discardVideo, chooseMusic, exportTrip } from '../trip-media';
 import { createTrip } from '../trips';
 const mockPick = jest.fn<() => Promise<unknown>>();
 let mockSize = 100;
@@ -19,7 +19,7 @@ const mockMediaPermission = jest.fn(async () => ({granted:false}));
 const mockSaveAsset = jest.fn(async (_uri: string) => ({}));
 jest.mock('expo-media-library', () => ({requestPermissionsAsync: () => mockMediaPermission(),Asset:{create:(uri:string)=>mockSaveAsset(uri)}}));
 jest.mock('expo-print', () => ({printToFileAsync: (options: unknown) => mockPrint(options)}));
-jest.mock('expo-sharing', () => ({}));
+const mockShare=jest.fn(); jest.mock('expo-sharing', () => ({isAvailableAsync:async()=>true,shareAsync:(...args:unknown[])=>mockShare(...args)}));
 const trip = createTrip({title:'Trip',destination:'Hanoi',startDate:'2026-10-02',endDate:'2026-10-03',currency:'USD',budgetMinor:0,travellers:1,diet:'none',interests:''});
 const photo = {id:'photo-1',uri:`file:///app/Documents/roamie-trips/alice/${trip.id}/photo-1.jpg`,width:10,height:10,caption:'A memory',creationTime:0};
 beforeEach(() => {mockDelete.mockClear(); mockPrint.mockClear();});
@@ -77,4 +77,8 @@ test('modern Android saves an app-created memory without asking to read the libr
   expect(mockMediaPermission).not.toHaveBeenCalled();
   expect(mockSaveAsset).toHaveBeenCalledWith('file:///app/Documents/memory.mp4');
  } finally {Object.defineProperties(Platform,previous);}
+});
+test('iOS shares the actual postcard format',async()=>{
+ await shareFile('file:///postcard.jpg','image/jpeg');
+ expect(mockShare).toHaveBeenCalledWith('file:///postcard.jpg',expect.objectContaining({UTI:'public.jpeg'}));
 });

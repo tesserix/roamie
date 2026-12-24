@@ -133,3 +133,8 @@ test('withdrawal cannot be overwritten by a previously opened disclosure', async
   await outcome;
   expect(stored.get(aiConsentKey(account))).toBe('denied');
 });
+
+test('writing a postcard line needs AI consent but viewing a private card does not',()=>{
+ expect(usesAI('/v1/memories/caption','POST')).toBe(true);
+ expect(usesAI('/v1/trips/example/postcard','GET')).toBe(false);
+});

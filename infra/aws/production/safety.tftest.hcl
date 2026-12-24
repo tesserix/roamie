@@ -51,3 +51,12 @@ run "api_release_does_not_revise_bootstrap_jobs" {
     error_message = "Keep initialization and migration on their independently reviewed images across API releases."
   }
 }
+
+run "private_postcards" {
+  command = plan
+  variables { image = "838547582458.dkr.ecr.ap-south-1.amazonaws.com/roamie-production-api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+  assert {
+    condition     = aws_s3_bucket_public_access_block.cards.block_public_acls && aws_s3_bucket_public_access_block.cards.block_public_policy && aws_s3_bucket_public_access_block.cards.ignore_public_acls && aws_s3_bucket_public_access_block.cards.restrict_public_buckets && aws_lambda_function.api.environment[0].variables["POSTCARD_BUCKET"] == aws_s3_bucket.cards.bucket && one(aws_s3_bucket_lifecycle_configuration.cards.rule[0].expiration).days == 30
+    error_message = "Postcards must be private and expire after 30 days."
+  }
+}

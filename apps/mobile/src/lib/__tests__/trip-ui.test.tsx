@@ -1,5 +1,6 @@
 import { afterEach, expect, jest, test } from '@jest/globals';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import {cardSize, destinationArtwork, postcardPhotos} from "../../components/trip-postcard";
 import { fetch } from 'expo/fetch';
 import { Alert } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -55,11 +56,14 @@ test('traveller creates a trip, adds a timed meal and reopens the saved calendar
  await fireEvent.press(screen.getByRole('button', { name: 'Create my trip' }));
  expect(await screen.findByRole('header', { name: 'Kyoto memories' })).toBeTruthy();
  expect(screen.getByText('Kyoto → Osaka')).toBeTruthy();
+ expect(screen.getByRole('button',{name:'Plan my days'})).toBeTruthy();
+ expect(screen.getByRole('button',{name:'Find a destination photo'})).toBeTruthy();
  const secondDay = screen.getByRole('button', { name: /^Day 2,/ });
  await fireEvent.press(secondDay);
  expect(secondDay.props.accessibilityState.selected).toBe(true);
  await fireEvent.press(screen.getByRole('button', { name: /^Day 1,/ }));
  await fireEvent.press(screen.getByRole('tab', { name: 'Memories' }));
+ expect(screen.getByRole('header',{name:'Make a postcard'})).toBeTruthy();
  expect(await screen.findByRole('button', { name: 'Choose photos' })).toBeTruthy();
  jest.spyOn(media, 'choosePhotos').mockResolvedValue([{id:'photo-1',uri:'file:///photo.jpg',width:100,height:100,caption:'A memory',creationTime:0}]);
  jest.spyOn(media, 'photoData').mockResolvedValue([{data:'YWJj',caption:'A memory'}]);
@@ -182,4 +186,22 @@ test('selects a sight for the active destination day and clears its map data whe
  await fireEvent.changeText(screen.getByLabelText('Place or activity'),'A picnic elsewhere');
  await fireEvent.press(screen.getByRole('button',{name:'Save stop'}));
  expect(saved().days[1].stops[0].place).toBeNull();
+});
+
+test('destination artwork uses only Wikimedia Commons and preserves the source link',()=>{
+ const photo={thumbnail:{source:'https://thumb.wikimedia.org/wikipedia/commons/thumb/b/b1/Lake.jpg/960px-Lake.jpg'},pageimage:'Lake.jpg'};
+ expect(destinationArtwork(photo)?.credit).toBe('https://commons.wikimedia.org/wiki/File:Lake.jpg');
+ expect(destinationArtwork({...photo,thumbnail:{source:'https://thumb.wikimedia.org.bad.example/a.jpg'}})).toBeNull();
+});
+
+test('only reusable public photos from the known image service become postcard choices',()=>{
+ const image={id:'70e60f18-e1fe-43a5-8664-d3596edd68cc',license:'cc0',mature:false};
+ const result=postcardPhotos([image,{...image,license:'by'},{...image,mature:true},{...image,id:'../invalid'}]);
+ expect(result).toHaveLength(1);
+ expect(result[0].uri).toBe('https://api.openverse.org/v1/images/'+image.id+'/thumb/');
+});
+
+test('postcard capture preserves aspect and bounds both pixel dimensions',()=>{
+ expect(cardSize(320,480,3)).toEqual({width:320,height:480});
+ expect(cardSize(400,1200,1)).toEqual({width:600,height:1800});
 });

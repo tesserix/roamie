@@ -3252,7 +3252,7 @@ async fn regional_advice_requires_two_reviews_and_keeps_private_fields_off_the_w
             async move {
                 assert!(!body.to_string().contains("sensitive-photo-id"));
                 let text = match calls.fetch_add(1, Ordering::SeqCst) {
-                    0 => json!({"order":[1,2,0]}),
+                    0 => json!({"order":[1,2,0,4,5,3]}),
                     1 => json!({"approved":allowed}),
                     _ => panic!("unexpected call"),
                 };

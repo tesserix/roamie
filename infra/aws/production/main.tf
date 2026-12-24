@@ -108,6 +108,7 @@ resource "aws_lambda_function" "api" {
     variables = merge(local.base, {
       PGUSER                 = "roamie_app", SSM_PARAMETERS = jsonencode({ PGPASSWORD = "${local.db_path}/runtime-password", PLACES_API_KEY = "/roamie/production/places/api-key" })
       AI_GATEWAY_ORIGIN      = "https://agentgateway.tesserix.app"
+      POSTCARD_BUCKET        = aws_s3_bucket.cards.bucket
       AUTH_PROVIDER          = "cognito", COGNITO_USER_POOL_ID = local.settings.pool, COGNITO_HOSTED_ORIGIN = local.settings.origin
       COGNITO_IOS_CLIENT_ID  = local.settings.ios, COGNITO_ANDROID_CLIENT_ID = local.settings.android
       COGNITO_GOOGLE_ENABLED = "true", COGNITO_APPLE_ENABLED = local.settings.apple
