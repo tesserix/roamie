@@ -6,7 +6,7 @@ on:
       operation:
         description: Verify OIDC, publish the first image, or update the existing API
         type: choice
-        options: [verify, publish, deploy]
+        options: [verify, publish, deploy, publish-embeddings]
         required: true
         default: verify
 permissions: {}
@@ -31,8 +31,14 @@ jobs:
         if: inputs.operation != 'verify'
         with:
           persist-credentials: false
+      - name: Build and test the private embedding image
+        if: inputs.operation == 'publish-embeddings'
+        run: |
+          set -euo pipefail
+          docker build --platform linux/amd64 --provenance=false --sbom=false -t roamie:production services/embeddings
+          docker run --rm --network none --read-only --tmpfs /tmp --user 10001:10001 --entrypoint python roamie:production -m unittest -v test_encoder
       - name: Build and smoke-test the Lambda image
-        if: inputs.operation != 'verify'
+        if: inputs.operation == 'publish' || inputs.operation == 'deploy'
         run: |
           set -euo pipefail
           docker build --platform linux/amd64 -f docker/api.Dockerfile -t roamie:base .
@@ -62,6 +68,7 @@ jobs:
           registry="$AWS_ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com"
           repository="$registry/$API"
           tag="$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          if [[ "${{ inputs.operation }}" == "publish-embeddings" ]]; then tag="embeddings-$tag"; fi
           test "$(aws ecr describe-repositories --repository-names "$API" --query 'repositories[0].imageTagMutability' --output text)" = IMMUTABLE
           aws ecr get-login-password | docker login "$registry" -u AWS --password-stdin
           trap 'docker logout "$registry" >/dev/null' EXIT
