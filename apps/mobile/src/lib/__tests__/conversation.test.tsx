@@ -535,6 +535,11 @@ test('clearing keeps a manually chosen partner language locked', async () => {
   await fireEvent.press(screen.getByRole('button', { name: 'Translate' }));
   await screen.findByText('Hello');
   expect(JSON.parse(fetch.mock.calls[1][1]?.body as string)).toMatchObject({ mine: 'en', partner: 'ja', partnerLocked: true });
+  await fireEvent.press(screen.getByRole('button', { name: 'Their language: Japanese. Change' }));
+  await fireEvent.changeText(screen.getByLabelText('Search languages'), 'Marathi');
+  await fireEvent.press(screen.getByRole('button', { name: 'Marathi' }));
+  expect(screen.getByText('Them · Japanese → English')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Their language: Marathi. Change' })).toBeTruthy();
 });
 
 test('a partner saved by an older version opens on auto-detect', async () => {

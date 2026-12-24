@@ -3610,3 +3610,40 @@ async fn talk_save_is_committed_before_lambda_can_freeze() {
         "the response finished before the phrase and ownership link committed"
     );
 }
+
+#[tokio::test]
+async fn marathi_retries_wrong_script_and_never_reuses_a_bad_answer() {
+    use axum::{Json, Router};
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let counter = attempts.clone();
+    let app = Router::new().fallback(move |Json(body): Json<Value>| {
+        let counter = counter.clone();
+        async move {
+            let attempt = counter.fetch_add(1, Ordering::SeqCst);
+            let answer = if attempt == 0 {
+                json!({"translation":"ନମସ୍କାର। ଆପଣ କେମିତି ଅଛନ୍ତି?"})
+            } else {
+                assert!(body.to_string().contains("Marathi"));
+                json!({"translation":"नमस्कार. तुम्ही कसे आहात?"})
+            };
+            Json(model_reply(answer))
+        }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let state = state(&url, "http://unused", None);
+    for _ in 0..2 {
+        let (status, body) = call(
+            state.clone(),
+            "POST",
+            "/v1/translate/text",
+            Some(json!({"text":"Hello. How are you?","from":"en","to":"mr"})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["translation"], "नमस्कार. तुम्ही कसे आहात?");
+    }
+    assert_eq!(attempts.load(Ordering::SeqCst), 2);
+    task.abort();
+}

@@ -993,3 +993,14 @@ fn odia_speech_uses_the_other_language_even_when_label_is_wrong() {
     assert!(!valid_talk_output("ନମସ୍କାର ମୋ ସାଙ୍ଗ", &or, &hi));
     assert!(valid_talk_output("नमस्ते दोस्त", &or, &hi));
 }
+
+#[test]
+fn wrong_script_never_reaches_playback_for_an_unrelated_pair() {
+    let en = Lang::parse("en").unwrap();
+    let mr = Lang::parse("mr").unwrap();
+    assert!(!valid_talk_output("ନମସ୍କାର ଆପଣ କେମିତି ଅଛନ୍ତି", &en, &mr));
+    assert!(valid_talk_output("नमस्कार. तुम्ही कसे आहात?", &en, &mr));
+    assert!(!valid_talk_output("नमस्कार. तुम्ही कसे आहात?", &mr, &en));
+    assert!(valid_talk_output("Gate 12", &mr, &en));
+    assert!(valid_talk_output("123", &en, &mr));
+}
