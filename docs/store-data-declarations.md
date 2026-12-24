@@ -10,6 +10,7 @@ the code. Update this file in the same change that alters what the app sends.
 | Privacy policy (both stores) | https://roamie-api.tesserix.app/privacy |
 | Account deletion URL (Play) | https://roamie-api.tesserix.app/account-deletion |
 | In-app deletion | Profile & settings → Delete my account |
+| Retention after request | Deleted immediately, or after a 30-day restore window the user chooses |
 
 `.github/workflows/store-pages.yml` checks both pages daily.
 

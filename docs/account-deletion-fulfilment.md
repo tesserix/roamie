@@ -11,8 +11,10 @@ Queue outages or failed writes must not show a successful acknowledgement.
 
 ## Self-service deletion
 
-The app's **Delete permanently** removes stored postcards, database records
-(`erase_account`) and the Cognito user at once. Each erasure leaves a row in
+The app offers deletion now or in 30 days. A waiting account has a row in
+`scheduled_erasures`; to stop it at the customer's request, remove that row
+before it is due. Erasure removes stored postcards, database records
+(`erase_account`) and the Cognito user. Each erasure leaves a row in
 `erasure_followups`; within 30 days delete that ID's PostHog person and events,
 then set `analytics_removed_at`. On iOS, Apple users confirm with Apple so the API can
 revoke their sign-in; otherwise the app tells them to remove it in Apple settings. The queue below covers emails and older app versions.
