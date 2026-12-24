@@ -1,5 +1,6 @@
 # syntax=docker/dockerfile:1.18
 FROM public.ecr.aws/lambda/python:3.12@sha256:9935ca3dbb043ffd9655914870cb24ee6700649cb69782761c630a5c4d490eb6
+RUN dnf -y --releasever=latest upgrade && dnf clean all
 ENV TOKENIZERS_PARALLELISM=false OMP_NUM_THREADS=1
 COPY requirements.txt /tmp/
 RUN python -m pip install --disable-pip-version-check --no-cache-dir --require-hashes --only-binary=:all: --target /var/task -r /tmp/requirements.txt
