@@ -45,7 +45,7 @@ run "bootstrap_repository_before_image_exists" {
 }
 run "reject_missing_runtime_digest" {
   command         = plan
-  expect_failures = [aws_lambda_function.api, aws_ecs_task_definition.job]
+  expect_failures = [aws_lambda_function.api, aws_lambda_function.admin, aws_ecs_task_definition.job]
 }
 
 run "api_release_does_not_revise_bootstrap_jobs" {
@@ -101,5 +101,22 @@ run "private_encoder_warmup" {
   assert {
     condition     = aws_lambda_function.embeddings.timeout == 90 && aws_cloudwatch_event_rule.warm.schedule_expression == "rate(5 minutes)" && jsondecode(aws_cloudwatch_event_target.warm.input).text == "train station" && aws_lambda_permission.warm.principal == "events.amazonaws.com"
     error_message = "Allow initialization to complete on a cold filesystem."
+  }
+}
+
+run "console_admin_reads_behind_iam" {
+  command = plan
+  variables { image = "838547582458.dkr.ecr.ap-south-1.amazonaws.com/roamie-production-api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+  assert {
+    condition     = aws_lambda_function_url.admin.authorization_type == "AWS_IAM" && toset([aws_lambda_permission.admin_url.principal, aws_lambda_permission.admin_invoke.principal]) == toset(["arn:aws:iam::916521377677:role/tesserix-platform-api"]) && aws_lambda_permission.admin_invoke.invoked_via_function_url
+    error_message = "Only the platform API may reach the admin function, and only through its signed URL."
+  }
+  assert {
+    condition     = aws_lambda_function.admin.environment[0].variables["PGUSER"] == "roamie_console" && jsondecode(aws_lambda_function.admin.environment[0].variables["SSM_PARAMETERS"]) == { PGPASSWORD = "/roamie/production/db/console-password" } && aws_lambda_function.admin.environment[0].variables["AI_ENABLED"] == "false" && aws_lambda_function.admin.reserved_concurrent_executions == 1 && aws_lambda_function.admin.image_config[0].command == tolist(["admin"])
+    error_message = "The admin function reads as the console role, holds no AI access and takes one connection pool."
+  }
+  assert {
+    condition     = toset(flatten([for grant in local.permissions.admin : grant.Resource if contains(grant.Action, "ssm:GetParameter")])) == toset(["arn:aws:ssm:ap-south-1:838547582458:parameter/roamie/production/db/console-password"]) && !anytrue([for grant in local.permissions.admin : contains(grant.Action, "sts:AssumeRole")])
+    error_message = "The admin role reads only its own database password."
   }
 }

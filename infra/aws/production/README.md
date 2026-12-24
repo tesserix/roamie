@@ -86,6 +86,22 @@ Lambda has no background worker. Check completion through the saved-job GET.
 Allergy safety, live transport directions and private photo analysis are outside
 this mode. The separate manager service, if configured, retains its own controls.
 
+## Console admin function
+
+`roamie-production-admin` runs the same image with `admin`. It serves read-only
+`/admin/*` routes to the Platform API role over IAM and connects as
+`roamie_console`, which cannot read trips, locations, phrasebook text or
+expenses. Enable it in this order, each step approved:
+
+1. Apply the saved plan with `TF_VAR_image` set to an image that has `admin`.
+2. Advance both digests in `local.database_job_images` to that image.
+3. Run `roamie-production-init-db` to create the role and its password, then
+   `roamie-production-migrate`. Migrating first skips the grants silently.
+4. Give `terraform output admin_function` to the console's federation settings.
+
+The release workflow updates only the API function. Apply Terraform to move
+the admin function to a newer image.
+
 ## GitHub Actions releases
 
 Run **Roamie production API** from main. The production environment requires

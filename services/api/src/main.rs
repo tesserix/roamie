@@ -1,5 +1,8 @@
 mod account_deletion;
 mod accounts;
+mod admin;
+#[cfg(test)]
+mod admin_tests;
 mod api_docs;
 mod audio;
 #[cfg(test)]
@@ -98,6 +101,19 @@ async fn main() -> anyhow::Result<()> {
             tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
         )
         .init();
+
+    // Admin mode reads no auth, gateway or provider configuration.
+    if std::env::args().nth(1).as_deref() == Some("admin") {
+        let database = database::Database::from_env(false)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("database configuration required"))?;
+        let listener =
+            tokio::net::TcpListener::bind(format!("0.0.0.0:{}", env_or("PORT", "8080"))).await?;
+        axum::serve(listener, admin::router(database))
+            .with_graceful_shutdown(shutdown())
+            .await?;
+        return Ok(());
+    }
 
     let runtime = runtime::Runtime::from_env()?;
 

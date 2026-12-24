@@ -198,3 +198,24 @@ def test_platform_credentials_only_for_production_runtime() -> None:
     assert resolved["ROAMIE_GATEWAY_CLIENT_ID"] == "synthetic"
     assert resolved["ROAMIE_GATEWAY_CLIENT_SECRET"] == "fixture"
     assert boundary.reads == ["gateway"]
+
+
+def ssm_mapping(parameter: str) -> str:
+    return json.dumps({"PGPASSWORD": f"/roamie/production/db/{parameter}"})
+
+
+def test_console_role_reads_only_its_own_password() -> None:
+    env = {
+        **config(),
+        "ROAMIE_STAGE": "production",
+        "PGHOST": "prod-postgres.cp20a0gocbpb.ap-south-1.rds.amazonaws.com",
+        "PGDATABASE": "roamie_production",
+        "PGUSER": "roamie_console",
+        "SSM_PARAMETERS": ssm_mapping("console-password"),
+    }
+    prod = Boundary("838547582458")
+    assert resolve_environment(env, prod)["PGPASSWORD"] == "synthetic-not-a-real-secret"
+    for name in ("runtime-password", "migration-password"):
+        other = ssm_mapping(name)
+        with pytest.raises(ValueError):
+            resolve_environment({**env, "SSM_PARAMETERS": other}, prod)
