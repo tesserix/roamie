@@ -336,7 +336,7 @@ fn speech_language(text: &str, label: &str, mine: &Lang, partner: &Lang) -> Opti
 }
 
 fn valid_talk_output(text: &str, source: &Lang, target: &Lang) -> bool {
-    !(source.as_str() == "or" && target != source && odia_script(text))
+    target == source || target.as_str() == "or" || !odia_script(text)
 }
 
 pub struct Memory<'a> {
@@ -527,7 +527,9 @@ pub async fn interpret(
             // One corrective attempt before verification or speculative playback.
             result = crate::translate::text(ai, None, &request).await?;
             if !valid_talk_output(&result.translation, &detected, &direction.target) {
-                return Err(Error::Invalid("The translation stayed in Odia. Please confirm the other language and try again.".into()));
+                return Err(Error::Invalid(
+                    "We could not translate into the chosen language. Please try again.".into(),
+                ));
             }
         }
         if result.translation.trim().is_empty() {
@@ -606,10 +608,16 @@ pub async fn interpret(
             crate::decisions::Decision::Accept => {}
             crate::decisions::Decision::Review => review_required = true,
             crate::decisions::Decision::Retake => {
+                tracing::warn!(
+                    source = detected.as_str(),
+                    target = direction.target.as_str(),
+                    translation_source = source,
+                    "conversation turn rejected by review"
+                );
                 return Err(Error::Invalid(
                     "We could not interpret that clearly. Please repeat or type a simpler phrase."
                         .into(),
-                ))
+                ));
             }
         }
         Some(model)
@@ -992,4 +1000,7 @@ fn odia_speech_uses_the_other_language_even_when_label_is_wrong() {
     );
     assert!(!valid_talk_output("ନମସ୍କାର ମୋ ସାଙ୍ଗ", &or, &hi));
     assert!(valid_talk_output("नमस्ते दोस्त", &or, &hi));
+    let en = Lang::parse("en").unwrap();
+    assert!(!valid_talk_output("ଟ୍ରେନ୍ କେଉଁଠାରେ ଅଛି", &en, &hi));
+    assert!(valid_talk_output("ଟ୍ରେନ୍ କେଉଁଠାରେ ଅଛି", &en, &or));
 }

@@ -2244,6 +2244,34 @@ async fn typed_conversation_preserves_the_input_and_reviews_a_rewritten_transcri
 }
 
 #[tokio::test]
+async fn conversation_translation_names_only_the_requested_languages() {
+    use axum::{Json, Router};
+    let app = Router::new().fallback(|Json(body): Json<Value>| async move {
+        let prompt = body.to_string();
+        assert!(
+            prompt.contains("Source language: English (en). Target language: Hindi (hi)."),
+            "{prompt}"
+        );
+        assert!(!prompt.contains("Odia"), "{prompt}");
+        Json(model_reply(
+            json!({"translation":"ट्रेन स्टेशन कहाँ है?","romanized":""}),
+        ))
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let state = state(&url, "http://unused", None);
+    let request = crate::translate::TextRequest {
+        text: "Where is the train station?".into(),
+        from: crate::lang::Lang::parse("en"),
+        to: crate::lang::Lang::parse("hi").unwrap(),
+    };
+    let answer = crate::translate::conversation(state.ai.as_ref().unwrap(), &request).await;
+    assert_eq!(answer.unwrap().translation, "ट्रेन स्टेशन कहाँ है?");
+    task.abort();
+}
+
+#[tokio::test]
 async fn automatic_text_detects_source_without_target_language_bias() {
     use axum::{Json, Router};
     let app = Router::new().fallback(|Json(body): Json<Value>| async move {
