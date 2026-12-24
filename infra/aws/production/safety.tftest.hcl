@@ -136,3 +136,15 @@ run "photo_ocr_is_private_and_optional" {
     error_message = "Private OCR needs a bounded deadline and private expiring cache."
   }
 }
+
+run "private_photo_operations" {
+  command = plan
+  variables {
+    image     = "838547582458.dkr.ecr.ap-south-1.amazonaws.com/roamie-production-api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ocr_image = "838547582458.dkr.ecr.ap-south-1.amazonaws.com/roamie-production-api@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  }
+  assert {
+    condition     = length(aws_cloudwatch_metric_alarm.photo) == 3 && aws_lambda_permission.photo_smoke[0].principal == "arn:aws:iam::838547582458:role/roamie-production-deploy" && aws_lambda_permission.photo_smoke[0].action == "lambda:InvokeFunction"
+    error_message = "Limit hosted smoke tests to the production role and monitor errors, saturation and duration."
+  }
+}
