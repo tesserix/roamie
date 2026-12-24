@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, Share, StyleSheet, View } from 'react-native';
 import { Text, TextInput } from '@/components/typography';
 
@@ -10,13 +10,23 @@ import { ApiError, type TextTranslation, translateText } from '@/lib/api';
 import { signalFeedback } from '@/lib/feedback';
 import { useAccessibility } from '@/lib/accessibility';
 import { languageName } from '@/lib/languages';
+import { session } from '@/lib/auth-client';
+import { RecentTranslations } from '@/lib/recent-translations';
 
 const DEBOUNCE_MS = 700;
 const MAX = 5000;
 
 type Pick = 'from' | 'to' | null;
 
-export function TextTranslate({ mine, partner, bottom }: { mine: string; partner: string | null; bottom: number }) {
+type Props = { mine: string; partner: string | null; bottom: number };
+
+export function TextTranslate(props: Props) {
+  const revision = useSyncExternalStore(session.subscribe, session.revision, session.revision);
+  return <TranslationScreen key={revision} {...props} />;
+}
+
+function TranslationScreen({ mine, partner, bottom }: Props) {
+  const [recent] = useState(() => new RecentTranslations());
   const c = useColors();
   const { vibration } = useAccessibility();
   const feedback = useRef(vibration);
@@ -36,15 +46,17 @@ export function TextTranslate({ mine, partner, bottom }: { mine: string; partner
   const error = failure?.query === query && failure.from === from && failure.to === to && failure.attempt === attempt ? failure.message : null;
   useEffect(() => {
     if (!query) return;
+    const hit = recent.find(query, from, to);
     let live = true;
     const controller = new AbortController();
     const t = setTimeout(async () => {
-      setPending({ query, from, to, attempt });
+      if (!hit) setPending({ query, from, to, attempt });
       try {
-        const res = await translateText(query, to, from ?? undefined, controller.signal);
+        const res = hit ?? await translateText(query, to, from ?? undefined, controller.signal);
         if (live) {
+          if (!hit) recent.save(query, from, to, res);
           setResult({ query, from, to, value: res });
-          signalFeedback(feedback.current);
+          if (!hit) signalFeedback(feedback.current);
           setFailure(null);
         }
       } catch (e) {
@@ -52,13 +64,13 @@ export function TextTranslate({ mine, partner, bottom }: { mine: string; partner
       } finally {
         if (live) setPending(null);
       }
-    }, DEBOUNCE_MS);
+    }, hit ? 0 : DEBOUNCE_MS);
     return () => {
       live = false;
       controller.abort();
       clearTimeout(t);
     };
-  }, [query, from, to, attempt]);
+  }, [query, from, to, attempt, recent]);
 
   const shownResult = result?.query === query && result.from === from && result.to === to ? result.value : null;
   const source = from ?? shownResult?.detected ?? null;

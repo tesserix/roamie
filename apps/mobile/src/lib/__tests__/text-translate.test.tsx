@@ -39,3 +39,31 @@ test('a failed translation can be retried without editing the text', async () =>
   expect(screen.getByText('Bonjour')).toBeTruthy();
   expect(screen.queryByText('Connection lost.')).toBeNull();
 });
+
+let mockRevision = 1;
+jest.mock('../auth-client', () => ({
+  session: { revision: () => mockRevision, subscribe: () => () => {} },
+}));
+
+test('a repeat skips debounce and the gateway until the session changes', async () => {
+  jest.useFakeTimers();
+  jest.mocked(translateText).mockResolvedValue({ detected: 'en', translation: 'Bonjour', romanized: '', sourceRomanized: '', alternatives: [] });
+  const view = await render(<TextTranslate mine="en" partner="fr" bottom={0} />);
+  const type = (text: string) => fireEvent.changeText(screen.getByLabelText('Text to translate'), text);
+  const wait = () => act(async () => { await jest.advanceTimersByTimeAsync(701); });
+  await type('Hello');
+  await wait();
+  await type('Hi');
+  await wait();
+  await type('Hello');
+  await act(async () => { await jest.advanceTimersByTimeAsync(0); });
+  expect(screen.getByText('Bonjour')).toBeTruthy();
+  await wait();
+  expect(translateText).toHaveBeenCalledTimes(2);
+  mockRevision++;
+  await view.rerender(<TextTranslate mine="en" partner="fr" bottom={0} />);
+  expect(screen.queryByText('Bonjour')).toBeNull();
+  await type('Hello');
+  await wait();
+  expect(translateText).toHaveBeenCalledTimes(3);
+});
