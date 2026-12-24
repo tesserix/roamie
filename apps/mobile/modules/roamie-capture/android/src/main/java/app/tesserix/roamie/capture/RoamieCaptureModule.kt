@@ -31,6 +31,7 @@ class RoamieCaptureModule : Module() {
     Name("RoamieCapture")
     Constants("speechDetection" to true)
     Events("pcm")
+    AsyncFunction("startStreamingCapture") { id: String -> synchronized(this@RoamieCaptureModule) { start(id, true) } }
     AsyncFunction("startCapture") { id: String -> synchronized(this@RoamieCaptureModule) { start(id) } }
     AsyncFunction("stopCapture") {
       synchronized(this@RoamieCaptureModule) {
@@ -52,7 +53,7 @@ class RoamieCaptureModule : Module() {
     OnDestroy { synchronized(this@RoamieCaptureModule) { stop(); tail = ByteArray(0) } }
   }
 
-  private fun start(id: String) {
+  private fun start(id: String, streaming: Boolean = false) {
     stop()
     check(foreground) { "Return to Roamie before recording" }
     val context = appContext.reactContext ?: error("Microphone context unavailable")
@@ -87,7 +88,7 @@ class RoamieCaptureModule : Module() {
               val value = sample.toDouble() / 32768
               sum += value * value
             }
-            sendEvent("pcm", mapOf("id" to id, "speech" to speech, "metering" to 20 * log10(maxOf(sqrt(sum / 1600), 0.00000001))))
+            sendEvent("pcm", mapOf("id" to id, "data" to if (streaming) android.util.Base64.encodeToString(frame, 0, 3200, android.util.Base64.NO_WRAP) else "", "speech" to speech, "metering" to 20 * log10(maxOf(sqrt(sum / 1600), 0.00000001))))
             filled = 0
           }
         }

@@ -13,6 +13,7 @@ type Recorder = {
   getStatus: () => { endSilenceMs?: number; isRecording: boolean; durationMillis: number; metering?: number; speech?: boolean; turn?: SpeechTurn; mediaServicesDidReset: boolean };
 };
 type Callbacks = {
+  onCancel?: () => void;
   onTurn: (uri: string, active: () => boolean) => Promise<void>;
   onPhase: (phase: 'idle' | 'starting' | 'listening' | 'thinking') => void;
   onActive: (active: boolean) => void;
@@ -32,6 +33,7 @@ export class HandsFreeConversation {
   constructor(private recorder: Recorder, private callbacks: Callbacks) {}
 
   stop() {
+    this.callbacks.onCancel?.();
     this.active = false;
     this.revision++;
     this.wake?.();

@@ -2,7 +2,7 @@ import { gunzipSync } from "fflate";
 import { beforeEach, expect, jest, test } from '@jest/globals';
 import { fetch as mockExpoFetch } from 'expo/fetch';
 import { session } from '../auth-client';
-import { ApiError, talkTurn, translateText } from '../api';
+import { ApiError, talkTurn, translateText, synthesizeSpeech } from '../api';
 
 jest.mock('@react-native-async-storage/async-storage', () => ({getItem:jest.fn(async (key: string)=>key.startsWith('roamie.ai-consent.') ? 'allowed' : null),setItem:jest.fn(async()=>{})}));
 jest.mock('expo/fetch', () => ({ fetch: jest.fn() }));
@@ -148,4 +148,16 @@ test('native turns send a bounded binary recording without history or base64', a
   expect(data.length).toBe(32044);
   expect(data[44]).toBe(123);
   expect(new DataView(data.buffer,data.byteOffset).getUint32(40,true)).toBe(32000);
+});
+
+test('live turn and follow-up speech share a trace header only', async () => {
+  const traceId='01914673-814c-7123-9c4d-84189569fcde';
+  const success={ok:true,json:async()=>({})} as Awaited<ReturnType<typeof mockExpoFetch>>;
+  jest.mocked(mockExpoFetch).mockResolvedValueOnce(success).mockResolvedValueOnce(success);
+  await talkTurn({mine:'en',partner:'hi',text:'hello',history:[],traceId});
+  await synthesizeSpeech('hello','en','female',undefined,traceId);
+  for(const [,init] of jest.mocked(mockExpoFetch).mock.calls){
+    expect(init?.headers).toMatchObject({'x-roamie-trace':traceId});
+    expect(init?.body).not.toContain(traceId);
+  }
 });

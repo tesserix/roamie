@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 export const features = {
   'Login and privacy': ['auth', 'auth-resume', 'sign-in-ui', 'sign-out', 'logout-http', 'production-auth', 'dev-auth', 'profile-privacy', 'privacy-links', 'ai-consent', 'account-store', 'analytics'],
   'App and accessibility': ['api', 'api-origin', 'accessibility', 'app-tabs', 'icons', 'typography', 'feedback', 'search-picker'],
-  'Talk and recording': ['conversation', 'conversation-pair', 'hands-free', 'voice', 'record-button', 'speech-completion', 'speech-recorder'],
+  'Talk and recording': ['conversation', 'conversation-pair', 'hands-free', 'live-speech', 'voice', 'record-button', 'speech-completion', 'speech-recorder'],
   'Translation and camera': ['text-translate', 'camera-translate', 'sign-layout', 'show-them', 'photo'],
   'Offline and SOS': ['communication-cards', 'offline-language-picker', 'offline-languages', 'offline-playback', 'offline-routing', 'offline-speech', 'offline-translation', 'sos'],
   'Nearby and location': ['location', 'nearby', 'nearby-places', 'interest-list', 'destination-lookup', 'stop-place-lookup'],

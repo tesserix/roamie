@@ -3,24 +3,63 @@
 The single shared gateway belongs to [aws-foundation](https://github.com/tesserix/aws-foundation)
 in platform account `916521377677`, Mumbai `ap-south-1`. Neither development
 nor production product stacks should deploy a gateway, own provider credentials
-or change its capacity. Multiple replicas behind the same endpoint provide availability.
+or change its capacity. The gateway runs one task at idle and scales to six. A single idle task does not provide redundancy.
 
-The intended origin is `https://agentgateway.tesserix.app/`. Model traffic must
-stay in Mumbai, using Bedrock in `ap-south-1` and Vertex in `asia-south1`.
-Use distinct allowlisted machine identities for each environment. The mobile app
-must never receive these credentials. Do not send customer data until the platform
-team confirms authenticated acceptance, budgets and telemetry for that client.
+## Cloud routing
 
-## Development
+Production uses `https://agentgateway.tesserix.app` for all cloud model requests.
+The API exchanges its own machine identity for gateway access. The app never
+receives machine credentials. In development, leave `AI_ENABLED=false` unless an
+approved gateway is configured. Startup fails if AI is enabled without one.
+There is no direct provider fallback. Offline recognition and playback run locally.
 
-Keep `AI_ENABLED=false` while the bridge is incomplete. The existing Rust private
-origin checks must be extended deliberately for verified HTTPS and the platform
-identity contract. A working chat endpoint alone does not validate image, speech,
-structured responses, decision review, A2A or MCP support.
+The Mumbai gateway routes structured calls to Vertex in `asia-south1`. The
+`vertex-chat` alias uses Gemini 3.5 Flash-Lite and can retry once on selected
+server errors with `vertex-flash` (Flash). Policy and quota denials do not
+trigger that retry. Speech synthesis uses the existing **global** Vertex
+endpoint for Gemini 3.8 Flash TTS and Flash-Lite TTS. This route does not
+guarantee Mumbai residency. The gateway can prefer Lite via
+`ROAMIE_SPEECH_TIER=economy`. Bedrock speech is not enabled.
 
-Before enabling the first journey, validate profile signatures, per-user isolation,
-provider timeouts, concurrent MCP callbacks, evidence checks and bounded spend.
-No product should call providers directly on gateway failure.
+## Live hands-free transcription
+
+Select two supported languages and enable live hands-free transcription with
+both speakers’ permission. The native app opens a WebSocket to
+`wss://agentgateway.tesserix.app/v1/roamie/live` after detecting speech.
+The gateway checks the customer bearer token and quota with the production
+API before streaming to Amazon Transcribe in Mumbai. It rechecks on each
+subsequent turn. Audio is 16 kHz mono PCM in 100 ms frames. Drafts are for
+display only. A missing final, timeout or low confidence falls back to the
+recording through the usual API. Voice preparation can overlap verification.
+Playback waits for approval and uses complete segments.
+
+## Audit and cost
+
+Open **Roamie-Mumbai** in CloudWatch in the platform account. To inspect one
+turn, select `/ecs/agentgateway-mumbai` in Logs Insights and replace the
+placeholder with its opaque trace ID. A trace ID is correlation metadata,
+never proof of identity. Each request has its own request ID.
+
+```
+fields @timestamp, traceId, requestId, operation, model, attempt, status, durationMs, inputTokens, outputTokens, billableSeconds, estimatedUsd
+| filter actor = "roamie-api-production" and traceId = "REPLACE_WITH_UUID"
+| sort @timestamp asc
+```
+
+Count speech synthesis costs from `gateway_usage` attempts only. The parent
+speech request is a summary. Missing token usage or unknown rates mean
+unpriced activity. Recognition estimates use a 15 second minimum per stream.
+Compare estimates against provider billing before changing defaults. They
+exclude infrastructure, discounts and credits. Keep tokens, prompts, audio,
+transcripts and customer identifiers out of diagnostic output.
+
+## Device check
+
+Use a consenting test account and synthetic phrases. Check partial text,
+speaker changes, verified playback, background cancellation, and fallback
+with a slow connection. Compare end-of-speech to first audible playback for
+short and long turns with streaming enabled and disabled. A successful
+gateway request alone does not measure this latency.
 
 ## Shutdown
 

@@ -18,7 +18,10 @@ public class RoamieCaptureModule: Module {
     Constants(["speechDetection": true])
     Events("pcm")
     AsyncFunction("startCapture") { (id: String) in
-      try self.queue.sync { try self.start(id) }
+      try self.queue.sync { self.streaming = false; try self.start(id) }
+    }
+    AsyncFunction("startStreamingCapture") { (id: String) in
+      try self.queue.sync { self.streaming = true; try self.start(id) }
     }
     AsyncFunction("stopCapture") { () -> [String: String] in
       try self.queue.sync {
@@ -34,6 +37,8 @@ public class RoamieCaptureModule: Module {
     OnAppEntersForeground { self.queue.async { self.foreground = true } }
     OnDestroy { self.queue.sync { self.stop(); self.pending.removeAll() } }
   }
+
+  private var streaming = false
 
   private func start(_ id: String) throws {
     stop()
@@ -89,7 +94,9 @@ public class RoamieCaptureModule: Module {
       pending.removeFirst(9600)
       let result = clean(frame)
       audio.append(result.data)
-      sendEvent("pcm", ["id": id, "speech": result.speech, "metering": result.level])
+      var event: [String: Any] = ["id": id, "speech": result.speech, "metering": result.level]
+      if streaming { event["data"] = result.data.base64EncodedString() }
+      sendEvent("pcm", event)
     }
     if total >= 2880000 { stop() }
   }

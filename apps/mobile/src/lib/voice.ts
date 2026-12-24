@@ -53,7 +53,7 @@ function setCurrent(key: string | null) {
 let speechRevision = 0;
 let finishSpeech: ((completed: boolean) => void) | null = null;
 
-export function speak(text: string, lang: string, key = text, gender?: VoiceGender, studioVoice = false, prepared?: PreparedSpeech): Promise<boolean> {
+export function speak(text: string, lang: string, key = text, gender?: VoiceGender, studioVoice = false, prepared?: PreparedSpeech, traceId?:string): Promise<boolean> {
   stopSpeaking();
   const revision = speechRevision;
   return new Promise(resolve => {
@@ -103,7 +103,7 @@ export function speak(text: string, lang: string, key = text, gender?: VoiceGend
       const first = preferStudio && prepared?.voice === (gender ?? 'female') &&
         prepared.text.length && text.startsWith(prepared.text) ? prepared : undefined;
       const rest = first ? text.slice(first.text.length).trim() : '';
-      const initial = first?.audio ?? await synthesizeSpeech(text, lang, gender, controller.signal);
+      const initial = first?.audio ?? await synthesizeSpeech(text, lang, gender, controller.signal, ...(traceId ? [traceId] as const : []));
       if (finished || !generated || revision !== speechRevision) return;
       clearTimeout(startup);
       await activate();
@@ -150,7 +150,7 @@ export function speak(text: string, lang: string, key = text, gender?: VoiceGend
         startup = setTimeout(studioFailed, 4000);
         player.play();
       };
-      if (rest) next = synthesizeSpeech(rest, lang, gender, controller.signal).catch(() => null);
+      if (rest) next = synthesizeSpeech(rest, lang, gender, controller.signal, ...(traceId ? [traceId] as const : [])).catch(() => null);
       playClip(initial, 0);
     };
     const play = async () => {

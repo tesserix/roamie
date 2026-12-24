@@ -8,7 +8,10 @@ import {
 } from 'expo-audio';
 import { File } from 'expo-file-system';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, AppState, ActivityIndicator, FlatList, Keyboard, KeyboardAvoidingView, Platform, Pressable, StyleSheet, View, useWindowDimensions } from 'react-native';
+import { LiveSpeech, supportsPair } from '@/lib/live-speech';
+import { API_BASE, session } from '@/lib/auth-client';
+import { assertAIConsent, requireAIConsent, sharingBlocked } from '@/lib/ai-consent';
+import { Alert, AccessibilityInfo, AppState, ActivityIndicator, FlatList, Keyboard, KeyboardAvoidingView, Platform, Pressable, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { Text, TextInput } from '@/components/typography';
 import { CommunicationCards } from '@/components/communication-cards';
 import { HandsFreeConversation } from '@/lib/hands-free';
@@ -129,18 +132,42 @@ export default function Talk() {
   const [draft, setDraft] = useState('');
   const [showing, setShowing] = useState<Shown | null>(null);
   const [mode, setMode] = useState<Mode>('talk');
+  const [streamFor, setStreamFor] = useState<string | null>(null);
+  const streamOwner = useRef<string | null>(null);
+  streamOwner.current = streamFor;
   const [handsFree, setHandsFree] = useState(false);
   const conversation = useRef<HandsFreeConversation | null>(null);
   const sendRef = useRef(send);
   useEffect(() => { sendRef.current = send; });
   useEffect(() => {
+    const disconnect = () => { recorder.live?.close(); recorder.live = undefined; };
     const loop = new HandsFreeConversation(recorder, {
-      onActive: active => { setHandsFree(active); if (!active) setRecoveryNotice(null); },
+      onCancel: disconnect,
+      onActive: active => {
+        setHandsFree(active);
+        if (!active) { disconnect(); setRecoveryNotice(null); return; }
+        const {mine,partner,autoMine,autoPartner}=languages.current;
+        const owner=streamOwner.current;
+        if (!owner || !partner || autoMine || autoPartner || !supportsPair(mine,partner)) return;
+        const revision=session.revision();
+        const allowed=()=>focusedRef.current && AppState.currentState==='active' && !sharingBlocked(owner)
+          && session.current()?.sub===owner && session.revision()===revision && streamOwner.current===owner
+          && languages.current.mine===mine && languages.current.partner===partner;
+        recorder.live=new LiveSpeech({mine,partner},setPartial,async()=>{
+          await assertAIConsent(owner);
+          return session.accessToken();
+        },allowed);
+      },
       isForeground: () => focusedRef.current && AppState.currentState === 'active',
       onPhase: setPhase,
       onError: setError,
       onRecovery: setRecoveryNotice,
       onTurn: async (uri, active) => {
+        if (recorder.live) {
+          const final = await recorder.live.finish();
+          if (!active()) return;
+          if (final) return sendRef.current(final, active);
+        }
         const audio = await recordedAudio(recorder, uri);
         if (active()) await sendRef.current({ audio }, active);
       },
@@ -180,7 +207,7 @@ export default function Talk() {
     };
   }, []);
 
-  async function send(input: Pick<TurnRequest, 'audio' | 'text' | 'expectedSpeaker'>, automatic?: () => boolean) {
+  async function send(input: Pick<TurnRequest, 'traceId' | 'audio' | 'text' | 'expectedSpeaker'>, automatic?: () => boolean) {
     if (sending.current) return;
     sending.current = true;
     const controller = new AbortController();
@@ -197,9 +224,10 @@ export default function Talk() {
         throw new ApiError('Choose two different conversation languages above, then try again.', 422, 'language_mismatch');
       }
       const prefs = accessibilityRef.current;
-      const spoken = input.audio || input.expectedSpeaker;
+      const spoken = input.audio || input.expectedSpeaker || Boolean(automatic);
       const playback = spoken && !prefs.quiet && (!prefs.screenReader || automatic) ? prefs.voice : undefined;
-      const res = await talkTurn({ playback, mine: current.mine, partner: current.partner ?? current.mine, autoMine: current.autoMine, partnerLocked: !current.autoPartner, expectedSpeaker: offlineMode ? offlineSpeaker : current.autoPartner ? expectedSpeaker.current : 'mine', history: spoken ? [] : history.current, ...input }, controller.signal, () => setRecoveryNotice('Connection interrupted. Retrying…'));
+      const traceId=input.traceId ?? globalThis.crypto?.randomUUID?.();
+      const res = await talkTurn({ traceId, playback, mine: current.mine, partner: current.partner ?? current.mine, autoMine: current.autoMine, partnerLocked: !current.autoPartner, expectedSpeaker: offlineMode ? offlineSpeaker : current.autoPartner ? expectedSpeaker.current : 'mine', history: spoken ? [] : history.current, ...input }, controller.signal, () => setRecoveryNotice('Connection interrupted. Retrying…'));
       if (controller.signal.aborted || (automatic && !automatic())) return;
       const fromMe = !current.autoPartner && current.autoMine ? res.detected !== current.partner : res.fromMe ?? res.detected === current.mine;
       const turnMine = current.autoMine && fromMe ? res.detected : current.mine;
@@ -244,7 +272,7 @@ export default function Talk() {
       if (focusedRef.current && !res.sameLanguage && !accessibilityRef.current.quiet && (!accessibilityRef.current.screenReader || automatic)) {
         playbackCanceled.current = false;
         setPhase('speaking');
-        const playing = speak(res.translation, res.target, undefined, playbackVoice(accessibilityRef.current.voice, res.voice), res.studioVoice, res.prepared);
+        const playing = speak(res.translation, res.target, undefined, playbackVoice(accessibilityRef.current.voice, res.voice), res.studioVoice, res.prepared,traceId);
         const played = await playing;
         if (!played && automatic?.()) setRecoveryNotice('Translation is on screen. Still listening.');
         if (!played && !automatic && focusedRef.current && !playbackCanceled.current) {
@@ -594,6 +622,24 @@ export default function Talk() {
             style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
             <Icon name={liveInput ? 'checkmark.circle.fill' : 'circle'} size={18} color={c.accent} />
             <Text style={[font.caption, { color: c.accent }]}>Live input · {liveInput ? 'On' : 'Off'}</Text>
+          </Pressable>
+        ) : null}
+        {Platform.OS !== 'web' && API_BASE === 'https://roamie-api.tesserix.app' && !offlineMode && !handsFree && !typing && !autoMine && !autoPartner && partner && supportsPair(mine,partner) ? (
+          <Pressable accessibilityRole="switch" accessibilityLabel="Live hands-free transcription"
+            accessibilityState={{checked:Boolean(streamFor),disabled:busy}} disabled={busy}
+            style={{minHeight:44,alignItems:'center',justifyContent:'center'}}
+            onPress={()=>{
+              if(streamFor){setStreamFor(null);return;}
+              const owner=session.current()?.sub;
+              if(!owner)return;
+              Alert.alert('Live hands-free transcription','With both speakers’ permission, Roamie streams microphone audio through the Tesserix AI gateway to Amazon Transcribe in Mumbai while you speak. If the connection fails, Roamie uses the saved turn for translation. Stop hands-free to stop streaming.',[
+                {text:'Cancel',style:'cancel'},
+                {text:'Enable',onPress:()=>{void requireAIConsent(owner).then(()=>{
+                  if(session.current()?.sub===owner && focusedRef.current)setStreamFor(owner);
+                }).catch(()=>setError('Enable AI data sharing to use live transcription.'));}},
+              ]);
+            }}>
+            <Text style={[font.caption,{color:c.accent}]}>Live hands-free transcription · {streamFor?'On':'Off'}</Text>
           </Pressable>
         ) : null}
         {partial ? <Text numberOfLines={2} style={[font.body, {color:c.text}]}>{partial}</Text> : null}

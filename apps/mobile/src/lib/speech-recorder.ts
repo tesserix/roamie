@@ -4,11 +4,12 @@ import type {RecordingOptions} from 'expo-audio';
 export type SpeechTurn = { heard: boolean; silenceMs: number };
 type Status = {endSilenceMs?: number; turn?: SpeechTurn; isRecording: boolean; durationMillis: number; metering?: number; speech?: boolean; mediaServicesDidReset: boolean};
 type Recorder = {uri: string | null; prepareToRecordAsync(options: RecordingOptions): Promise<void>; record(): void; stop(): Promise<void>; getStatus(): Status};
-type Frame = {id: string; speech?: boolean; metering: number; error?: string};
-type NativeCapture = {speechDetection: boolean; startCapture(id: string): Promise<void>; stopCapture(): Promise<{uri: string}>; addListener(event: 'pcm', listener: (frame: Frame) => void): {remove(): void}};
+type Frame = {data?:string; id: string; speech?: boolean; metering: number; error?: string};
+type NativeCapture = {startStreamingCapture?(id:string):Promise<void>; speechDetection: boolean; startCapture(id: string): Promise<void>; stopCapture(): Promise<{uri: string}>; addListener(event: 'pcm', listener: (frame: Frame) => void): {remove(): void}};
 let sequence = 0;
 
 export class SpeechRecorder implements Recorder {
+  live?: import('./live-speech').LiveSpeech;
   private native: NativeCapture | null = null;
   private subscription: {remove(): void} | null = null;
   private starting: Promise<void> = Promise.resolve();
@@ -54,13 +55,15 @@ export class SpeechRecorder implements Recorder {
         this.turn.silenceMs += 100;
         if (this.turn.silenceMs >= 200) voicedFrames = 0;
       }
+      if (frame.data) this.live?.frame(frame.data, this.turn.heard);
     });
   }
 
   record() {
     if (!this.native) { this.legacy.record(); return; }
     this.recording = true; this.started = Date.now();
-    this.starting = this.native.startCapture(this.id).catch(() => { this.failed = true; });
+    this.live?.begin();
+    this.starting = (this.live && this.native.startStreamingCapture ? this.native.startStreamingCapture(this.id) : this.native.startCapture(this.id)).catch(() => { this.failed = true; });
     return this.starting.then(() => {
       if (this.failed) throw new Error('Microphone could not start. Please try again.');
     });

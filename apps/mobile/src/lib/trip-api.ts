@@ -9,7 +9,7 @@ export class ApiError extends Error {
   constructor(public readonly status: number, public readonly code: string, message: string) { super(message); }
 }
 
-export async function apiRequest<T>(path: string, payload: unknown, read: (response: Response) => Promise<T>, milliseconds: number, signal?: AbortSignal, method: 'GET' | 'PUT' | 'POST' | 'DELETE' = 'POST'): Promise<T> {
+export async function apiRequest<T>(path: string, payload: unknown, read: (response: Response) => Promise<T>, milliseconds: number, signal?: AbortSignal, method: 'GET' | 'PUT' | 'POST' | 'DELETE' = 'POST', traceId?:string): Promise<T> {
   if (!__DEV__ && !API_BASE.startsWith('https://')) throw new Error('A secure connection is required.');
   const customer = session.current()?.sub;
   const revision = session.revision?.();
@@ -28,7 +28,7 @@ export async function apiRequest<T>(path: string, payload: unknown, read: (respo
     if (!customer || changed()) throw new Error('The account changed. Please try again.');
     if (controller.signal.aborted) throw new Error('Request cancelled or timed out.');
     const binary = payload instanceof ArrayBuffer && path === '/v1/talk/turn';
-    const response = await fetch(`${API_BASE}${path}`, { method, headers: { 'Content-Type': binary ? 'application/octet-stream' : 'application/json', Authorization: `Bearer ${token}` }, body: method === 'GET' ? undefined : binary ? payload : JSON.stringify(payload), signal: controller.signal });
+    const response = await fetch(`${API_BASE}${path}`, { method, headers: { ...(['/v1/talk/turn','/v1/talk/speech'].includes(path) && traceId && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(traceId) ? {'x-roamie-trace':traceId}:{}), 'Content-Type': binary ? 'application/octet-stream' : 'application/json', Authorization: `Bearer ${token}` }, body: method === 'GET' ? undefined : binary ? payload : JSON.stringify(payload), signal: controller.signal });
     if (!customer || changed()) throw new Error('The account changed. Please try again.');
     if (response.status === 401) { if (!changed()) await session.clear(); throw new Error('Sign in again to continue.'); }
     if (!response.ok) {

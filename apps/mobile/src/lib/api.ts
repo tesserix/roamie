@@ -11,13 +11,13 @@ export class ApiError extends Error {
   }
 }
 
-async function call<T>(path: string, payload?: unknown, signal?: AbortSignal, milliseconds = 65000): Promise<T> {
+async function call<T>(path: string, payload?: unknown, signal?: AbortSignal, milliseconds = 65000, traceId?:string): Promise<T> {
   try {
     return await apiRequest<T>(path, payload, async response => {
       const body = await response.json();
       if (body === null) throw new ApiError('Roamie returned an unreadable response. Please try again.');
       return body as T;
-    }, milliseconds, signal, payload === undefined ? 'GET' : 'POST');
+    }, milliseconds, signal, payload === undefined ? 'GET' : 'POST', ...(traceId ? [traceId] as const : []));
   } catch (error) {
     if (signal?.aborted) throw new ApiError('Request cancelled.', undefined, 'cancelled');
     if (error instanceof ApiError) throw error;
@@ -52,6 +52,7 @@ export type TurnResponse = {
 };
 
 export type TurnRequest = {
+  traceId?:string;
   mine: string;
   partner: string;
   autoMine?: boolean;
@@ -73,12 +74,13 @@ export async function talkTurn(req: TurnRequest, signal?: AbortSignal, onRetry?:
     } catch (error) { throw new ApiError(error instanceof Error ? error.message : 'Offline translation could not finish.', undefined, 'offline'); }
   };
   if (!(await isOnline())) return local();
-  const input = req.audio ? turnUpload({ ...req, history: [] }) : req;
+  const {traceId,...payload}=req;
+  const input = req.audio ? turnUpload({ ...payload, history: [] }) : payload;
   const spoken = Boolean(req.audio || req.playback);
   const deadline = Date.now() + (spoken ? 38000 : 90000);
   for (let attempt = 0; ; attempt++) {
     try {
-      return await call<TurnResponse>('/v1/talk/turn', input, signal, Math.min(spoken ? 32000 : 65000, Math.max(1, deadline - Date.now())));
+      return await call<TurnResponse>('/v1/talk/turn', input, signal, Math.min(spoken ? 32000 : 65000, Math.max(1, deadline - Date.now())), traceId);
     } catch (error) {
       if (!signal?.aborted && error instanceof ApiError && ['network', 'timeout'].includes(error.code ?? '') && !(await isOnline())) return local();
       const temporary = error instanceof ApiError && error.retryable;
@@ -96,8 +98,8 @@ export async function talkTurn(req: TurnRequest, signal?: AbortSignal, onRetry?:
 
 export type VoiceGender = 'female' | 'male';
 
-export const synthesizeSpeech = (text: string, language: string, voice: VoiceGender | undefined, signal?: AbortSignal) =>
-  call<{ data: string; mimeType: 'audio/wav' }>('/v1/talk/speech', { text, language, voice }, signal);
+export const synthesizeSpeech = (text: string, language: string, voice: VoiceGender | undefined, signal?: AbortSignal, traceId?:string) =>
+  call<{ data: string; mimeType: 'audio/wav' }>('/v1/talk/speech', { text, language, voice }, signal, undefined, traceId);
 
 export type TextTranslation = {
   studioVoice?: boolean;

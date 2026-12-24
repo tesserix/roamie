@@ -9,6 +9,7 @@ export const AI_DISCLOSURE = 'With your permission, Roamie sends the text and re
 const pending = new Map<string, Promise<void>>();
 const withdrawals = new Map<string, number>();
 const blocked = new Set<string>();
+export const sharingBlocked = (subject:string) => blocked.has(subject);
 const denied = () => new Error('AI data sharing is off. Review AI data sharing in Profile & settings to continue.');
 
 export function usesAI(path: string, method: string) {
@@ -36,7 +37,7 @@ export async function reviewAIConsent(subject: string): Promise<void> {
     }
     trackEvent('ai_consent_answered', { granted: allowed });
     if (allowed) blocked.delete(subject);
-    if (!allowed) throw denied();
+    if (!allowed) { blocked.add(subject); throw denied(); }
   })();
   pending.set(subject, operation);
   try { await operation; } finally { if (pending.get(subject) === operation) pending.delete(subject); }
