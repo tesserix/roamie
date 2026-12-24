@@ -142,6 +142,17 @@ async fn shared_ledger_lifecycle_permissions_replay_and_concurrent_edits() {
         json!({"action":"invite","participantId":b}),
     )
     .await;
+    let repeated = command(
+        State(state.clone()),
+        Extension(who.clone()),
+        Path(group.id),
+        Json(command_input(
+            group.revision,
+            json!({"action":"invite","participantId":b}),
+        )),
+    )
+    .await;
+    assert!(matches!(repeated, Err(Error::RateLimited(_))));
     let joined = join(
         State(state.clone()),
         Extension(stranger.clone()),

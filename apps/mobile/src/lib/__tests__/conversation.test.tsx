@@ -141,7 +141,7 @@ test('Hindi is detected first and an English reply uses the remembered Hindi tar
   await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
   expect(JSON.parse(fetch.mock.calls[0][1]?.body as string)).toMatchObject({ mine: 'en', partner: 'en' });
   expect(JSON.parse(fetch.mock.calls[1][1]?.body as string)).toMatchObject({ mine: 'en', partner: 'hi' });
-  await waitFor(() => expect(Speech.speak).toHaveBeenCalledWith('धन्यवाद', expect.objectContaining({ language: 'hi' })));
+  await waitFor(() => expect(Speech.speak).toHaveBeenCalledWith('धन्यवाद', expect.objectContaining({ language: 'hi-IN', voice: 'hindi' })));
   const actions = screen.getAllByRole('button', { name: 'Show them' });
   expect(actions).toHaveLength(2);
   await fireEvent.press(actions[1]);
@@ -286,7 +286,7 @@ test('hands-free detects Hindi, waits for speech playback, then translates an En
     level = -60;
     await act(async () => { await jest.advanceTimersByTimeAsync(1300); });
     expect(fetch).toHaveBeenCalledTimes(1);
-    expect(Speech.speak).toHaveBeenLastCalledWith('Hello', expect.objectContaining({ language: 'en' }));
+    expect(Speech.speak).toHaveBeenLastCalledWith('Hello', expect.objectContaining({ language: 'en-US' }));
     expect(screen.queryByText('Finding the words…')).toBeNull();
     await act(async () => { await jest.advanceTimersByTimeAsync(3000); });
     expect(fetch).toHaveBeenCalledTimes(1);
@@ -297,7 +297,7 @@ test('hands-free detects Hindi, waits for speech playback, then translates an En
     await act(async () => { await jest.advanceTimersByTimeAsync(1300); });
     expect(fetch).toHaveBeenCalledTimes(2);
     expect(JSON.parse(fetch.mock.calls[1][1]?.body as string)).toMatchObject({ mine: 'en', partner: 'hi' });
-    expect(Speech.speak).toHaveBeenLastCalledWith('धन्यवाद', expect.objectContaining({ language: 'hi' }));
+    expect(Speech.speak).toHaveBeenLastCalledWith('धन्यवाद', expect.objectContaining({ language: 'hi-IN', voice: 'hindi' }));
     await fireEvent.press(screen.getByRole('button', { name: 'Stop hands-free conversation' }));
     await act(async () => { await jest.advanceTimersByTimeAsync(500); });
     expect(screen.getByRole('button', { name: 'Start hands-free conversation' })).toBeTruthy();
@@ -830,7 +830,7 @@ test.each([
       expect(sent).toMatchObject({ mine, audio: { data: 'YXVkaW8=', mimeType: 'audio/mp4' }, history: [] });
       if (index) expect(sent.partner).toBe(partner);
       expect(screen.getByText(translation)).toBeTruthy();
-      expect(Speech.speak).toHaveBeenLastCalledWith(translation, expect.objectContaining({ language: target }));
+      expect(Speech.speak).toHaveBeenLastCalledWith(translation, expect.objectContaining({ language: ({ en: 'en-US', hi: 'hi-IN', vi: 'vi-VN', th: 'th-TH' } as Record<string, string>)[target] }));
       await act(async () => { await jest.advanceTimersByTimeAsync(2000); });
       expect(recorder.record).toHaveBeenCalledTimes(index + 1);
       await act(async () => { jest.mocked(Speech.speak).mock.calls.at(-1)![1]?.onDone?.(); });

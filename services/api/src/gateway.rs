@@ -382,3 +382,95 @@ mod platform_tests {
         server.abort();
     }
 }
+
+#[cfg(all(test, media_tests))]
+#[tokio::test]
+async fn verified_short_reply_reaches_studio_in_the_translated_language() {
+    use axum::{
+        body::{to_bytes, Body},
+        http::Request,
+        routing::post,
+        Json, Router,
+    };
+    use base64::Engine;
+    use serde_json::{json, Value};
+    use tower::ServiceExt;
+
+    let provider = Router::new()
+        .route("/oauth2/token",post(|| async {Json(json!({"access_token":"fixture-machine","token_type":"Bearer","expires_in":1800}))}))
+        .route("/v1/chat/completions",post(|Json(body):Json<Value>| async move {
+            let properties=&body["response_format"]["json_schema"]["schema"]["properties"];
+            let answer=if properties.get("speaker_voice").is_some() {
+                let audio=&body["messages"][1]["content"][0]["input_audio"];
+                assert_eq!(audio["format"],"mp3");
+                assert!(audio["data"].as_str().unwrap().starts_with("SUQz"));
+                json!({"language":"en","transcript":"Yes","confidence":0.99,"speaker_voice":"higher"})
+            } else if properties.get("translation").is_some() {
+                json!({"translation":"हाँ","romanized":"haan","source_romanized":"","alternatives":[]})
+            } else {
+                assert!(properties.get("choice").is_some());
+                json!({"choice":"accept"})
+            };
+            Json(json!({"choices":[{"message":{"content":answer.to_string()}}]}))
+        }))
+        .route("/v1/speech",post(|Json(body):Json<Value>|async move{
+            assert_eq!(body,json!({"text":"हाँ","voice":"Sulafat"}));
+            Json(json!({"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"audio/L16;codec=pcm;rate=24000","data":"AQD//w=="}}]}}]}))
+        }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, provider).await.unwrap() });
+    let mut gateway = Gateway::for_test(origin.clone());
+    gateway.machine = Some(Arc::new(Machine::new(
+        format!("{origin}/oauth2/token"),
+        "fixture".into(),
+        "fixture-secret".into(),
+    )));
+    let mut state = crate::tests::state("http://unused", "http://unused", None);
+    let owner = Arc::get_mut(&mut state).unwrap();
+    owner.development_auth_disabled = false;
+    owner.auth = Some(crate::auth_tests::verifier(crate::auth_tests::profile()).0);
+    owner.ai = Some(crate::gemini::Gemini::with_gateway(gateway.clone()));
+    owner.jev = Some(crate::decisions::Jev::with_gateway(gateway));
+    let app = crate::router(state);
+    let send = |path: &str, payload: Value| {
+        app.clone().oneshot(
+            Request::post(path)
+                .header(
+                    "authorization",
+                    format!("Bearer {}", crate::auth_tests::token(json!({}))),
+                )
+                .header("content-type", "application/json")
+                .body(Body::from(payload.to_string()))
+                .unwrap(),
+        )
+    };
+    let base64 = base64::engine::general_purpose::STANDARD;
+    let recording = base64.encode(include_bytes!("../testdata/short-en.m4a"));
+    let response = send(
+        "/v1/talk/turn",
+        json!({"mine":"en","partner":"hi","audio":{"data":recording,"mimeType":"audio/mp4"}}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(response.status(), 200);
+    let turn: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 8192).await.unwrap()).unwrap();
+    assert_eq!(turn["studioVoice"], true);
+    assert_eq!(turn["reviewRequired"], false);
+    assert_eq!(turn["target"], "hi");
+    let response = send(
+        "/v1/talk/speech",
+        json!({"text":turn["translation"],"language":turn["target"],"voice":turn["voice"]}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(response.status(), 200);
+    let audio: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 8192).await.unwrap()).unwrap();
+    assert_eq!(audio["mimeType"], "audio/wav");
+    let bytes = base64.decode(audio["data"].as_str().unwrap()).unwrap();
+    assert_eq!(&bytes[24..28], &24000u32.to_le_bytes());
+    assert_eq!(&bytes[44..], &[1, 0, 255, 255]);
+    server.abort();
+}

@@ -70,21 +70,47 @@ pub async fn synthesize(
     let data = inline["data"]
         .as_str()
         .ok_or(Error::Unavailable("Speech playback"))?;
-    if inline["mimeType"] != "audio/wav" || data.len() > 2 * 1024 * 1024 * 4 / 3 + 4 {
+    const MAX_AUDIO: usize = 2 * 1024 * 1024;
+    if data.len() > MAX_AUDIO.div_ceil(3) * 4 {
         return Err(Error::Unavailable("Speech playback"));
     }
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(data)
         .map_err(|_| Error::Unavailable("Speech playback"))?;
-    if bytes.len() < 44
-        || bytes.len() > 2 * 1024 * 1024
-        || &bytes[..4] != b"RIFF"
-        || &bytes[8..12] != b"WAVE"
-    {
-        return Err(Error::Unavailable("Speech playback"));
-    }
+    let data = match inline["mimeType"].as_str() {
+        Some("audio/wav")
+            if (44..=MAX_AUDIO).contains(&bytes.len())
+                && &bytes[..4] == b"RIFF"
+                && &bytes[8..12] == b"WAVE" =>
+        {
+            data.to_owned()
+        }
+        // Vertex can return raw little-endian mono samples instead of a WAV.
+        Some("audio/L16;codec=pcm;rate=24000")
+            if !bytes.is_empty() && bytes.len() % 2 == 0 && bytes.len() <= MAX_AUDIO - 44 =>
+        {
+            let size = bytes.len() as u32;
+            let mut wav = Vec::with_capacity(bytes.len() + 44);
+            wav.extend_from_slice(b"RIFF");
+            wav.extend_from_slice(&(36 + size).to_le_bytes());
+            wav.extend_from_slice(b"WAVEfmt ");
+            wav.extend_from_slice(&16_u32.to_le_bytes());
+            wav.extend_from_slice(&1_u16.to_le_bytes());
+            wav.extend_from_slice(&1_u16.to_le_bytes());
+            wav.extend_from_slice(&24000_u32.to_le_bytes());
+            wav.extend_from_slice(&48000_u32.to_le_bytes());
+            wav.extend_from_slice(&2_u16.to_le_bytes());
+            wav.extend_from_slice(&16_u16.to_le_bytes());
+            wav.extend_from_slice(b"data");
+            wav.extend_from_slice(&size.to_le_bytes());
+            wav.extend_from_slice(&bytes);
+            base64::engine::general_purpose::STANDARD.encode(wav)
+        }
+        _ => return Err(Error::Unavailable("Speech playback")),
+    };
+
     Ok(Json(Audio {
-        data: data.to_owned(),
+        data,
         mime_type: "audio/wav",
     }))
 }

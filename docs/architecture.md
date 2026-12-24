@@ -17,6 +17,50 @@ The [historical delivery plan](archive/2026-09-25/delivery-plan.md) records the 
 release priorities. Bank linking and financial automation are independently gated;
 payments, transfers and booking execution remain deferred.
 
+## API abuse controls
+
+Apply `202612240001_request_limits.sql` before deploying the API. The migration
+adds an independent table. Older binaries can leave it in place. A missing
+table or unavailable database returns 503 on protected routes. Only local
+debug runs without a configured database keep customer counters in memory.
+
+The [API limiter](../services/api/src/rate_limit.rs) uses continuously refilling
+buckets. These are initial settings to review against observed 429 responses.
+Each row has independent capacity unless endpoints share a row.
+
+| Scope | Burst | Time to regain one request |
+| --- | ---: | ---: |
+| Source network per process, excluding health and readiness | 60 | 250 ms |
+| Docs login and public auth configuration per network per process | 15 | 2 s |
+| Failed or pending customer API authentication per network per process | 10 | 6 s |
+| Customer group joins across all groups | 5 | 12 s |
+| Customer group creation | 4 | 15 s |
+| Customer account deletion requests | 3 | 60 s |
+| Customer planning, trip manager and rendering | 4 | 10 s |
+| Customer Talk turns and text translation | 12 | 1.5 s |
+| Customer speech synthesis | 12 | 1.5 s |
+| Customer sign, receipt and statement scans | 6 | 5 s |
+| Other customer GET requests | 40 | 500 ms |
+| Other customer requests | 20 | 1 s |
+| Invitations per sender | 10 | 3 min |
+| Invitations per sender and recipient pair | 1 | 1 hour |
+| Invitations per recipient across senders | 5 | 1 hour |
+
+Network limits use the socket peer or Lambda Web Adapter's invocation context
+and group IPv6 addresses by /64. They reset with each process. API Gateway
+and Cognito retain their own controls. Roamie cannot count sign-in attempts
+that go directly to the identity provider.
+
+PostgreSQL shares verified customer and invitation limits across instances.
+Each row contains a scoped SHA-256 digest and refill time. Accepted requests
+periodically prune fully replenished rows older than an hour. Invitation
+counters commit with the group change. Replaying the same successful command
+does not send another invitation. Email reminders retain separate cooldowns.
+
+A rejected request returns HTTP 429 with `error=rate_limited`, `Cache-Control:
+no-store` and a conservative `Retry-After` in seconds. Wait before retrying.
+A spoken turn and its translated playback use separate buckets.
+
 ## Target shape
 
 ```

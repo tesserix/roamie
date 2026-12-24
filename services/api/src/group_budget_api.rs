@@ -636,6 +636,7 @@ pub async fn command(
                     "Add their email before inviting them to Roamie.".into(),
                 ));
             }
+            crate::rate_limit::invitation(&mut tx, &customer.sub, &p.email).await?;
             sqlx::query("UPDATE group_participants SET invited_until=now()+interval '7 days',updated_at=now() WHERE group_id=$1 AND id=$2").bind(id).bind(participant_id).execute(&mut *tx).await?;
         }
         Action::EmailReminder {

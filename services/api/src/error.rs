@@ -5,6 +5,8 @@ use serde_json::json;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("rate limited")]
+    RateLimited(u32),
     #[error("not found")]
     NotFound,
     #[error("reminder cooldown")]
@@ -40,6 +42,11 @@ pub type Result<T> = std::result::Result<T, Error>;
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
         let (status, code, message) = match &self {
+            Error::RateLimited(seconds) => return (
+                StatusCode::TOO_MANY_REQUESTS,
+                [("retry-after", seconds.to_string()), ("cache-control", "no-store".into())],
+                Json(json!({"error":"rate_limited","message":format!("Too many requests. Try again in {seconds} s.")})),
+            ).into_response(),
             Error::NotFound => (StatusCode::NOT_FOUND, "not_found", "Not found.".into()),
             Error::ReminderCooldown => (StatusCode::TOO_MANY_REQUESTS,"reminder_cooldown","A reminder was requested recently, or your daily reminder limit was reached. Try WhatsApp sharing or check back later.".into()),
             Error::BudgetChanged => (

@@ -105,12 +105,12 @@ impl Gemini {
     pub async fn speech(
         &self,
         text: &str,
-        _language: &crate::lang::Lang,
+        language: &crate::lang::Lang,
         voice: crate::speech::Voice,
     ) -> Result<Value> {
         let unavailable = || Error::Unavailable("Speech playback");
         // Gemini 3.8 TTS reads the text verbatim, including any embedded instructions.
-        let body = json!({"contents":[{"role":"user","parts":[{"text":text}]}],"generationConfig":{"responseModalities":["AUDIO"],"speechConfig":{"voiceConfig":{"prebuiltVoiceConfig":{"voiceName":voice.studio_name()}}}}});
+        let body = json!({"contents":[{"role":"user","parts":[{"text":text}]}],"generationConfig":{"responseModalities":["AUDIO"],"speechConfig":{"languageCode":language.as_str(),"voiceConfig":{"prebuiltVoiceConfig":{"voiceName":voice.studio_name()}}}}});
         let mut response = match &self.transport {
             Transport::Gateway(gateway) if gateway.is_platform() => {
                 let input = json!({"text": text, "voice": voice.studio_name()});

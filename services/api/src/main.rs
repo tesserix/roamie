@@ -29,6 +29,7 @@ mod ocr;
 mod phrasebook;
 mod planning_jobs;
 mod privacy;
+mod rate_limit;
 mod receipts;
 mod regional_manager;
 mod runtime;
@@ -60,6 +61,7 @@ use tower_http::trace::TraceLayer;
 use error::{Error, Result};
 
 struct AppState {
+    limits: rate_limit::Limits,
     mail: Option<mail::Sender>,
     trip_manager: Option<trip_manager::Manager>,
     travel_mcp_key: Option<String>,
@@ -178,6 +180,7 @@ async fn main() -> anyhow::Result<()> {
     let translation =
         translation::Translation::new(http.clone(), &env_or("GCP_PROJECT", "tesseracthub-480811"));
     let state = Arc::new(AppState {
+        limits: rate_limit::Limits::new(),
         translation,
         mail: mail::Sender::from_env()?,
         trip_manager: if runtime.ai {
@@ -222,12 +225,15 @@ async fn main() -> anyhow::Result<()> {
             workers.spawn(planning_jobs::run(state.clone(), jobs_shutdown));
         }
     }
-    let served = axum::serve(listener, router(state))
-        .with_graceful_shutdown(async move {
-            shutdown().await;
-            let _ = jobs_stop.send(true);
-        })
-        .await;
+    let served = axum::serve(
+        listener,
+        router(state).into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .with_graceful_shutdown(async move {
+        shutdown().await;
+        let _ = jobs_stop.send(true);
+    })
+    .await;
     while let Some(worker) = workers.join_next().await {
         worker?;
     }
@@ -334,6 +340,10 @@ fn router(state: Arc<AppState>) -> Router {
         )
         .route_layer(axum::middleware::from_fn_with_state(
             state.clone(),
+            rate_limit::customer,
+        ))
+        .route_layer(axum::middleware::from_fn_with_state(
+            state.clone(),
             auth::require_customer,
         ));
     let docs = Router::new()
@@ -369,6 +379,10 @@ fn router(state: Arc<AppState>) -> Router {
         .layer(timeout(60))
         .layer(RequestBodyLimitLayer::new(12 * 1024 * 1024))
         .nest("/v1", v1)
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            rate_limit::source,
+        ))
         .with_state(state)
         .layer(TraceLayer::new_for_http().make_span_with(|request: &axum::http::Request<axum::body::Body>| {
             tracing::debug_span!("request", method = %request.method(), path = request.uri().path(), version = ?request.version())

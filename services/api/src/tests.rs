@@ -94,6 +94,7 @@ fn model_reply(answer: Value) -> Value {
 pub(crate) fn state(gemini_url: &str, fx_url: &str, places: Option<&str>) -> Arc<AppState> {
     let http = reqwest::Client::new();
     Arc::new(AppState {
+        limits: Default::default(),
         translation: crate::translation::Translation::with_auth(
             http.clone(),
             format!("{gemini_url}/nmt"),
@@ -2054,8 +2055,10 @@ async fn speech_uses_a_warm_female_or_smooth_male_studio_voice() {
     ] {
         let data = data.clone();
         let transcript = request["text"].clone();
+        let language = request["language"].clone();
         let app = Router::new().route("/v1/speech", post(move |Json(body): Json<Value>| async move {
             assert_eq!(body["contents"], json!([{"role":"user","parts":[{"text":transcript}]}]));
+            assert_eq!(body["generationConfig"]["speechConfig"]["languageCode"], language);
             assert_eq!(body["generationConfig"]["speechConfig"]["voiceConfig"]["prebuiltVoiceConfig"]["voiceName"], want);
             Json(json!({"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"audio/wav","data":data}}]}}]}))
         }));
@@ -2169,6 +2172,8 @@ async fn speech_rejects_invalid_input_before_provider_and_malformed_audio() {
     assert_eq!(hits.load(Ordering::SeqCst), 0);
     for inline in [
         json!({"mimeType":"audio/mp3","data":"UklGRg=="}),
+        json!({"mimeType":"audio/L16;codec=pcm;rate=24000","data":"AQ=="}),
+        json!({"mimeType":"audio/L16;codec=pcm;rate=8000","data":"AQD//w=="}),
         json!({"mimeType":"audio/wav","data":"not base64"}),
         json!({"mimeType":"audio/wav","data":"UklGRg=="}),
         json!({"mimeType":"audio/wav","data":"A".repeat(3 * 1024 * 1024)}),
@@ -3275,5 +3280,98 @@ async fn regional_advice_requires_two_reviews_and_keeps_private_fields_off_the_w
             assert!(matches!(result, Err(crate::Error::Invalid(_))));
         }
         server.abort();
+    }
+}
+
+#[tokio::test]
+async fn rate_limit_joins_across_groups_without_blocking_talk() {
+    let s = state("http://unused", "http://unused", None);
+    let app = router(s);
+    for i in 0..=5 {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::post(format!("/v1/groups/{i}/join"))
+                    .header("x-forwarded-for", format!("192.0.2.{i}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        if i < 5 {
+            assert_ne!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+        } else {
+            assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+            assert!(
+                response.headers()["retry-after"]
+                    .to_str()
+                    .unwrap()
+                    .parse::<u64>()
+                    .unwrap()
+                    > 0
+            );
+            assert_eq!(response.headers()["cache-control"], "no-store");
+        }
+    }
+    let response = app
+        .oneshot(Request::post("/v1/talk/turn").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
+}
+
+#[tokio::test(start_paused = true)]
+async fn rate_limit_bounds_public_traffic_and_recovers_without_trusting_forwarding_headers() {
+    use axum::extract::ConnectInfo;
+    use std::net::SocketAddr;
+    let mut s = state("http://unused", "http://unused", None);
+    Arc::get_mut(&mut s).unwrap().development_auth_disabled = false;
+    let app = router(s);
+    let request = |ip: u8, i: u8| {
+        app.clone().oneshot(
+            Request::get("/privacy")
+                .extension(ConnectInfo(SocketAddr::from(([192, 0, 2, ip], 1234))))
+                .header("x-forwarded-for", format!("192.0.2.{i}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+    };
+    for i in 0..60 {
+        assert_eq!(request(1, i).await.unwrap().status(), StatusCode::OK);
+    }
+    assert_eq!(
+        request(1, 61).await.unwrap().status(),
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    assert_eq!(request(2, 61).await.unwrap().status(), StatusCode::OK);
+    tokio::time::advance(std::time::Duration::from_secs(1)).await;
+    assert_eq!(request(1, 62).await.unwrap().status(), StatusCode::OK);
+}
+
+#[tokio::test(start_paused = true)]
+async fn rate_limit_allows_paired_turns_and_speech_without_charging_auth_failures() {
+    let app = router(state("http://unused", "http://unused", None));
+    for turn in 0..=12 {
+        for route in ["turn", "speech"] {
+            let request = Request::post(format!("/v1/talk/{route}"))
+                .extension(axum::extract::ConnectInfo(std::net::SocketAddr::from((
+                    [192, 0, 2, 1],
+                    1234,
+                ))))
+                .body(Body::empty())
+                .unwrap();
+            let response = app.clone().oneshot(request).await.unwrap();
+            if turn < 12 {
+                assert_eq!(response.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
+            } else {
+                assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+                assert_eq!(response.headers()["retry-after"], "2");
+                let bytes = response.into_body().collect().await.unwrap().to_bytes();
+                assert_eq!(
+                    serde_json::from_slice::<Value>(&bytes).unwrap()["error"],
+                    "rate_limited"
+                );
+            }
+        }
     }
 }
