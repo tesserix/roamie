@@ -80,10 +80,30 @@ tokio::task_local! {
 struct Identity {
     token: String,
     capability: String,
+    trace: uuid::Uuid,
 }
 
+#[cfg(test)]
 pub async fn scope<T>(token: String, capability: String, future: impl Future<Output = T>) -> T {
-    IDENTITY.scope(Identity { token, capability }, future).await
+    traced_scope(token, capability, None, future).await
+}
+
+pub async fn traced_scope<T>(
+    token: String,
+    capability: String,
+    trace: Option<uuid::Uuid>,
+    future: impl Future<Output = T>,
+) -> T {
+    IDENTITY
+        .scope(
+            Identity {
+                token,
+                capability,
+                trace: trace.unwrap_or_else(uuid::Uuid::now_v7),
+            },
+            future,
+        )
+        .await
 }
 
 #[derive(Clone)]
@@ -164,6 +184,7 @@ impl Gateway {
                 .http
                 .post(format!("{}{path}", self.origin))
                 .bearer_auth(token)
+                .header("x-roamie-trace", IDENTITY.with(|i| i.trace.to_string()))
                 .header(reqwest::header::CONTENT_TYPE, "application/json")
                 .timeout(deadline)
                 .body(body)
@@ -531,4 +552,14 @@ async fn verified_short_reply_reaches_studio_in_the_translated_language() {
     assert_eq!(fast["prepared"]["audio"], audio);
     assert!(turn.get("prepared").is_none());
     server.abort();
+}
+
+#[tokio::test]
+async fn trace_is_opaque_and_scoped_to_one_request() {
+    let id = uuid::Uuid::now_v7();
+    traced_scope("fixture".into(), "talk/turn".into(), Some(id), async {
+        assert_eq!(IDENTITY.with(|i| i.trace), id);
+    })
+    .await;
+    assert!(IDENTITY.try_with(|i| i.trace).is_err());
 }

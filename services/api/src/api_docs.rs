@@ -266,6 +266,12 @@ fn document(config: Option<&PublicConfig>) -> Value {
     paths["/v1/memories/render"]["post"]["responses"]["2XX"]["content"] =
         json!({"video/mp4":{"schema":{"type":"string","format":"binary"}}});
     route!(
+        "/v1/talk/live",
+        "post",
+        "AI (deferred in AWS dev)",
+        "Reserve one gateway recognition turn"
+    );
+    route!(
         "/v1/talk/turn",
         "post",
         "AI (deferred in AWS dev)",

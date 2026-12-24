@@ -350,6 +350,7 @@ pub(crate) const CUSTOMER_ROUTES: &[(&str, &str)] = &[
     ("GET", "/v1/trips/another-users-trip/profile"),
     ("PUT", "/v1/trips/another-users-trip/profile"),
     ("POST", "/v1/talk/turn"),
+    ("POST", "/v1/talk/live"),
     ("POST", "/v1/talk/speech"),
     ("POST", "/v1/translate/text"),
     ("POST", "/v1/destinations/search"),
@@ -585,5 +586,19 @@ async fn cognito_requires_a_signed_access_token_for_an_allowed_client_and_verifi
             unverified.verify(&token(access.clone())).await,
             Err(AuthError::Forbidden)
         ));
+    }
+}
+
+#[tokio::test]
+async fn live_stream_requires_customer_and_separate_turn_quota() {
+    let mut state = crate::tests::state("http://unused", "http://unused", None);
+    let owner = Arc::get_mut(&mut state).unwrap();
+    owner.development_auth_disabled = false;
+    owner.auth = Some(verifier(profile()).0);
+    let auth = format!("Bearer {}", token(json!({})));
+    for i in 0..7 {
+        let response = customer_request(state.clone(), "POST", "/v1/talk/live", Some(&auth)).await;
+        assert_eq!(response.status().as_u16(), if i < 6 { 204 } else { 429 });
+        assert_eq!(response.headers()["cache-control"], "no-store");
     }
 }

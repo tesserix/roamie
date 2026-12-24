@@ -275,6 +275,12 @@ fn router(state: Arc<AppState>) -> Router {
                 .put(travel_profiles::put)
                 .layer(RequestBodyLimitLayer::new(32768)),
         )
+        // The gateway checks the live Cognito session and consumes a
+        // shared admission token before opening a billable provider stream.
+        .route(
+            "/talk/live",
+            post(|| async { StatusCode::NO_CONTENT }).layer(RequestBodyLimitLayer::new(32)),
+        )
         .route("/talk/turn", post(talk_turn))
         .route(
             "/talk/speech",

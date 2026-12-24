@@ -502,9 +502,14 @@ pub async fn require_customer(
         .trim_start_matches("/v1/")
         .trim_start_matches('/')
         .to_owned();
+    let trace = request
+        .headers()
+        .get("x-roamie-trace")
+        .and_then(|s| s.to_str().ok())
+        .and_then(|s| uuid::Uuid::parse_str(s).ok());
     request.extensions_mut().insert(customer);
     Ok(private_response(
-        crate::gateway::scope(token, capability, next.run(request)).await,
+        crate::gateway::traced_scope(token, capability, trace, next.run(request)).await,
     ))
 }
 
