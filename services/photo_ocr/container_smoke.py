@@ -2,6 +2,9 @@
 import base64
 import pathlib
 import runpy
+import subprocess
+import struct
+import zlib
 import worker
 
 cache = {}
@@ -13,6 +16,28 @@ def invoke(owner, data):
         return worker.process(event, worker.recognize, cache.get, cache.__setitem__)
     except ValueError:
         return {"status": "unavailable"}
+
+
+# Oversized dimensions and mismatched codecs must fail before OCR.
+def chunk(name, data):
+    return struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(name + data))
+
+
+oversized = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 4097, 4097, 8, 0, 0, 0, 0))
+             + chunk(b"IDAT", b"") + chunk(b"IEND", b""))
+photo = pathlib.Path("/tmp-light.jpg").read_bytes()
+for raw, mime in [(oversized, "image/png"), (photo, "image/png")]:
+    try:
+        worker.prepare(raw, mime, "6")
+    except subprocess.CalledProcessError:
+        pass
+    else:
+        raise AssertionError("invalid photo accepted")
+for layout, edge in [("6", 1600), ("11", 1120)]:
+    pgm = worker.prepare(photo, "image/jpeg", layout)
+    magic, dims, depth, raster = pgm.split(b"\n", 3)
+    w, h = map(int, dims.split())
+    assert magic == b"P5" and depth == b"255" and max(w, h) <= edge and len(raster) == w * h
 
 
 runpy.run_path("scripts/ci/photo-smoke.py")["smoke"](invoke)

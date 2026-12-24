@@ -36,7 +36,12 @@ RUN python -m pip install --no-cache-dir --require-hashes -r /tmp/requirements.t
     && python -m pip uninstall -y pip && rm /tmp/requirements.txt
 
 FROM media AS photo-ocr
+# Use Debian's security-maintained Pillow with its matching system interpreter.
+RUN apt-get update && apt-get install --no-install-recommends -y python3-pil \
+    && /usr/bin/python3 -I -c "from PIL import Image, features; assert features.check('webp')" \
+    && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
+COPY services/photo_ocr/decode_photo.py /app/decode_photo.py
 COPY services/photo_ocr/worker.py /app/worker.py
 ENV PYTHONDONTWRITEBYTECODE=1
 USER 10001:10001
