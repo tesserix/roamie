@@ -12,6 +12,8 @@ psql -X -q -v ON_ERROR_STOP=1 -v runtime_password="$PGPASSWORD" postgres >&2 <<'
 SELECT 'CREATE DATABASE roamie_ci' WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname='roamie_ci') \gexec
 SELECT format('CREATE ROLE roamie_app LOGIN PASSWORD %L', :'runtime_password')
  WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='roamie_app') \gexec
+SELECT format('CREATE ROLE roamie_console LOGIN PASSWORD %L', :'runtime_password')
+ WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='roamie_console') \gexec
 SQL
 python3 - <<'PY'
 import os

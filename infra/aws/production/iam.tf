@@ -8,23 +8,28 @@ locals {
       { Action = ["ec2:CreateNetworkInterface", "ec2:DescribeNetworkInterfaces", "ec2:DescribeSubnets", "ec2:DeleteNetworkInterface", "ec2:AssignPrivateIpAddresses", "ec2:UnassignPrivateIpAddresses"], Resource = ["*"] },
       { Action = ["logs:CreateLogStream", "logs:PutLogEvents"], Resource = ["${aws_cloudwatch_log_group.logs["api"].arn}:*"] }
     ]
+    admin = [
+      { Action = ["ssm:GetParameter"], Resource = ["${local.param}/console-password"] },
+      { Action = ["ec2:CreateNetworkInterface", "ec2:DescribeNetworkInterfaces", "ec2:DescribeSubnets", "ec2:DeleteNetworkInterface", "ec2:AssignPrivateIpAddresses", "ec2:UnassignPrivateIpAddresses"], Resource = ["*"] },
+      { Action = ["logs:CreateLogStream", "logs:PutLogEvents"], Resource = ["${aws_cloudwatch_log_group.logs["admin"].arn}:*"] }
+    ]
     execution = [
       { Action = ["ecr:GetAuthorizationToken"], Resource = ["*"] },
       { Action = ["ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer", "ecr:BatchCheckLayerAvailability"], Resource = [aws_ecr_repository.api.arn] },
       { Action = ["logs:CreateLogStream", "logs:PutLogEvents"], Resource = [for job in keys(local.jobs) : "${aws_cloudwatch_log_group.logs[job].arn}:*"] }
     ]
     init-db = [
-      { Action = ["ssm:GetParameter", "ssm:PutParameter"], Resource = ["${local.param}/migration-password", "${local.param}/runtime-password"] },
+      { Action = ["ssm:GetParameter", "ssm:PutParameter"], Resource = ["${local.param}/migration-password", "${local.param}/runtime-password", "${local.param}/console-password"] },
       { Action = ["secretsmanager:GetSecretValue"], Resource = [local.settings.admin] }
     ]
     migrate = [{ Action = ["ssm:GetParameter"], Resource = ["${local.param}/migration-password"] }]
   }
 }
 resource "aws_iam_role" "role" {
-  for_each = toset(["api", "execution", "init-db", "migrate"])
+  for_each = toset(["admin", "api", "execution", "init-db", "migrate"])
   name     = "roamie-production-${each.key}"
   assume_role_policy = jsonencode({ Version = "2012-10-17", Statement = [{
-    Effect = "Allow", Action = "sts:AssumeRole", Principal = { Service = each.key == "api" ? "lambda.amazonaws.com" : "ecs-tasks.amazonaws.com" }
+    Effect = "Allow", Action = "sts:AssumeRole", Principal = { Service = contains(["admin", "api"], each.key) ? "lambda.amazonaws.com" : "ecs-tasks.amazonaws.com" }
   }] })
 }
 resource "aws_iam_role_policy" "permissions" {

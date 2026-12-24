@@ -77,7 +77,7 @@ resource "aws_security_group" "https" {
   }
 }
 resource "aws_cloudwatch_log_group" "logs" {
-  for_each          = toset(["api", "migrate", "init-db", "http"])
+  for_each          = toset(["admin", "api", "migrate", "init-db", "http"])
   name              = "/roamie/production/${each.key}"
   retention_in_days = 7
 }

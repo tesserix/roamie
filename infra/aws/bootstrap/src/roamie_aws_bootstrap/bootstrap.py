@@ -40,7 +40,7 @@ def resolve_environment(env: Mapping[str, str], boundary: Boundary) -> dict[str,
     if stage == "production" and (
         env.get("PGHOST") != PRODUCTION_HOST
         or env.get("PGDATABASE") != "roamie_production"
-        or env.get("PGUSER") not in {"roamie_app", "roamie_migration"}
+        or env.get("PGUSER") not in {"roamie_app", "roamie_console", "roamie_migration"}
     ):
         raise ValueError("production requires the isolated Roamie database and role")
     raw: object = json.loads(env.get("SSM_PARAMETERS", "{}"))
@@ -51,10 +51,13 @@ def resolve_environment(env: Mapping[str, str], boundary: Boundary) -> dict[str,
         if key not in SECRET_ENV or not isinstance(name, str):
             raise ValueError("unsupported secret environment name")
         if stage == "production":
+            passwords = {
+                "roamie_app": "db/runtime-password",
+                "roamie_console": "db/console-password",
+                "roamie_migration": "db/migration-password",
+            }
             expected = {
-                "PGPASSWORD": "db/migration-password"
-                if env["PGUSER"] == "roamie_migration"
-                else "db/runtime-password",
+                "PGPASSWORD": passwords[env["PGUSER"]],
                 "PLACES_API_KEY": "places/api-key",
                 "RESEND_API_KEY": "resend/api-key",
                 "EMAIL_RECIPIENT_ALLOWLIST": "mail/recipient-allowlist",

@@ -15,6 +15,7 @@ class DatabaseNames:
     database: str = "roamie_development"
     owner: str = "roamie_migration"
     runtime: str = "roamie_app"
+    console: str = "roamie_console"
 
 
 Connector = Callable[[str, str, str], psycopg.Connection[tuple[object, ...]]]
@@ -26,6 +27,7 @@ def initialize_database(
     names: DatabaseNames,
     owner_password: str,
     runtime_password: str,
+    console_password: str,
     *,
     stage: str = "development",
 ) -> None:
@@ -34,7 +36,11 @@ def initialize_database(
     marker = "roamie/" + stage
     admin.execute("SELECT pg_advisory_lock(hashtext(%s))", (marker + "/bootstrap",))
     try:
-        roles = [(names.owner, owner_password), (names.runtime, runtime_password)]
+        roles = [
+            (names.owner, owner_password),
+            (names.runtime, runtime_password),
+            (names.console, console_password),
+        ]
         for role, _ in roles:
             row = admin.execute(
                 "SELECT shobj_description(oid, 'pg_authid'), rolsuper, rolcreatedb, "
@@ -96,7 +102,7 @@ def initialize_database(
                 sql.Identifier(names.database)
             )
         )
-        for role in [names.owner, names.runtime]:
+        for role, _ in roles:
             admin.execute(
                 sql.SQL("GRANT CONNECT ON DATABASE {} TO {}").format(
                     sql.Identifier(names.database), sql.Identifier(role)
@@ -143,7 +149,7 @@ def main() -> None:
     ):
         raise ValueError("invalid database administrator secret")
     passwords: dict[str, str] = {}
-    for name in ["migration-password", "runtime-password"]:
+    for name in ["migration-password", "runtime-password", "console-password"]:
         path = f"/roamie/{stage}/db/" + name
         try:
             parameter = store.get_parameter(Name=path, WithDecryption=True)["Parameter"]
@@ -185,6 +191,7 @@ def main() -> None:
             DatabaseNames(database="roamie_" + stage),
             passwords["migration-password"],
             passwords["runtime-password"],
+            passwords["console-password"],
             stage=stage,
         )
     print("Roamie database and scoped roles initialized; no existing password rotated")

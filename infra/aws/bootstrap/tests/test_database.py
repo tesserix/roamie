@@ -19,7 +19,7 @@ def database():
         ("/tmp/roamie-bootstrap-test.", "127.0.0.1")
     )
     name = "roamie_test_" + uuid.uuid4().hex[:12]
-    names = DatabaseNames(name, name + "_owner", name + "_app")
+    names = DatabaseNames(name, name + "_owner", name + "_app", name + "_console")
 
     def connect(user: str, password: str, database: str):
         return psycopg.connect(
@@ -45,7 +45,12 @@ def test_shared_server_gets_an_isolated_database_and_scoped_non_superuser_roles(
 ):
     admin, connect, names = database
     initialize_database(
-        admin, connect, names, "synthetic-owner-only", "synthetic-runtime-only"
+        admin,
+        connect,
+        names,
+        "synthetic-owner-only",
+        "synthetic-runtime-only",
+        "synthetic-console-only",
     )
     with connect(names.runtime, "synthetic-runtime-only", names.database) as runtime:
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
@@ -66,14 +71,29 @@ def test_shared_server_gets_an_isolated_database_and_scoped_non_superuser_roles(
 def test_replaying_initialization_preserves_existing_passwords(database):
     admin, connect, names = database
     initialize_database(
-        admin, connect, names, "synthetic-owner-only", "synthetic-runtime-only"
+        admin,
+        connect,
+        names,
+        "synthetic-owner-only",
+        "synthetic-runtime-only",
+        "synthetic-console-only",
     )
     initialize_database(
-        admin, connect, names, "synthetic-owner-only", "synthetic-runtime-only"
+        admin,
+        connect,
+        names,
+        "synthetic-owner-only",
+        "synthetic-runtime-only",
+        "synthetic-console-only",
     )
     with pytest.raises(psycopg.OperationalError):
         initialize_database(
-            admin, connect, names, "synthetic-owner-only", "different-password"
+            admin,
+            connect,
+            names,
+            "synthetic-owner-only",
+            "different-password",
+            "synthetic-console-only",
         )
     with connect(names.runtime, "synthetic-runtime-only", names.database) as runtime:
         assert runtime.execute("SELECT current_user").fetchone() == (names.runtime,)
@@ -88,7 +108,12 @@ def test_existing_unowned_roles_are_never_adopted_or_modified(database):
     )
     with pytest.raises(ValueError, match="existing role belongs to another owner"):
         initialize_database(
-            admin, connect, names, "synthetic-owner-only", "synthetic-runtime-only"
+            admin,
+            connect,
+            names,
+            "synthetic-owner-only",
+            "synthetic-runtime-only",
+            "synthetic-console-only",
         )
     assert admin.execute(
         "SELECT shobj_description(oid, 'pg_authid') FROM pg_roles WHERE rolname=%s",
@@ -104,11 +129,27 @@ def test_production_caps_runtime_and_migration_connections(database):
         names,
         "synthetic-owner-only",
         "synthetic-runtime-only",
+        "synthetic-console-only",
         stage="production",
     )
-    for role, limit in [(names.runtime, 4), (names.owner, 2)]:
+    for role, limit in [(names.runtime, 4), (names.owner, 2), (names.console, 2)]:
         row = admin.execute(
             "SELECT rolconnlimit, shobj_description(oid, 'pg_authid') FROM pg_roles WHERE rolname=%s",
             (role,),
         ).fetchone()
         assert row == (limit, "roamie/production")
+
+
+def test_console_role_can_connect_and_create_nothing(database):
+    admin, connect, names = database
+    initialize_database(
+        admin,
+        connect,
+        names,
+        "synthetic-owner-only",
+        "synthetic-runtime-only",
+        "synthetic-console-only",
+    )
+    with connect(names.console, "synthetic-console-only", names.database) as console:
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            console.execute("CREATE TABLE public.cannot_create (id integer)")
