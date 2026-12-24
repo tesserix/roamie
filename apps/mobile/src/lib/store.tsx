@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { trackEvent } from './analytics';
 
 export type Diet = 'none' | 'vegetarian' | 'vegan' | 'jain' | 'pescatarian' | 'halal' | 'kosher';
 
@@ -85,11 +86,13 @@ export function StoreProvider({ children, accountId }: { children: ReactNode; ac
 
   const saveProfile = useCallback((profile: Profile) => setState((s) => ({ ...s, profile })), []);
   const addExpense = useCallback(
-    (e: Omit<Expense, 'id' | 'at'> & { at?: string }) =>
+    (e: Omit<Expense, 'id' | 'at'> & { at?: string }) => {
+      trackEvent('expense_added', { category: e.category, currency: e.currency });
       setState((s) => ({
         ...s,
         expenses: [{ ...e, id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, at: e.at ?? new Date().toISOString() }, ...s.expenses],
-      })),
+      }));
+    },
     [],
   );
   const removeExpense = useCallback(

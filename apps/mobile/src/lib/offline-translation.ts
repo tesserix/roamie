@@ -1,6 +1,7 @@
 import { requireOptionalNativeModule } from 'expo';
 import { Paths } from 'expo-file-system';
 import type { TurnRequest, TurnResponse } from './api';
+import { trackEvent } from './analytics';
 
 export type OfflineStatus = { available: boolean; online: boolean; wifi: boolean; supported: string[]; downloaded: string[] };
 type NativeTranslator = {
@@ -76,6 +77,7 @@ export async function translateOffline(text: string, from: string, to: string, s
   if (signal?.aborted) throw new Error('Translation cancelled.');
   const result = await module.translate(text, source, target);
   if (signal?.aborted) throw new Error('Translation cancelled.');
+  trackEvent('translation_completed', { mode: 'offline', from: source, to: target });
   return result;
   });
 }

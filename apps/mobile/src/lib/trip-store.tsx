@@ -1,3 +1,4 @@
+import { trackEvent } from './analytics';
 import { restoreChosenPlan } from './trip-manager';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
@@ -43,6 +44,11 @@ export function TripsProvider({ children, accountId }: { children: ReactNode; ac
     writes.current = operation.catch(() => {});
     return operation;
   }
-  return <Context.Provider value={{ trips, ready, error, accountId, reload: () => setAttempt(n => n + 1), save: trip => change(items => [trip, ...items.filter(t => t.id !== trip.id)]), remove: id => change(items => items.filter(t => t.id !== id)) }}>{children}</Context.Provider>;
+  async function save(trip: Trip) {
+    const created = !current.current.some(t => t.id === trip.id);
+    await change(items => [trip, ...items.filter(t => t.id !== trip.id)]);
+    if (created) trackEvent('trip_created');
+  }
+  return <Context.Provider value={{ trips, ready, error, accountId, reload: () => setAttempt(n => n + 1), save, remove: id => change(items => items.filter(t => t.id !== id)) }}>{children}</Context.Provider>;
 }
 export function useTrips() { const value = useContext(Context); if (!value) throw new Error('TripsProvider is required'); return value; }
