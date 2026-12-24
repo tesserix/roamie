@@ -53,6 +53,9 @@ jobs:
               -f docker/aws.Dockerfile -t "roamie:$target" .
           done
           API_IMAGE=roamie:production-smoke bash scripts/ci/smoke-api.sh
+      - name: Prepare synthetic mixed-language screen before assuming AWS credentials
+        if: inputs.operation == 'smoke-ocr'
+        run: bash scripts/ci/photo-fixture.sh
       - uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708
         with:
           aws-region: ap-south-1

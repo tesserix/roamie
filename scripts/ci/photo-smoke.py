@@ -8,9 +8,9 @@ import tempfile
 import time
 
 
-def invoke(owner, data):
-    request = {"data": base64.b64encode(data).decode(), "source": "en",
-               "mime": "image/png", "owner": owner}
+def invoke(owner, data, source="en", mime="image/png"):
+    request = {"data": base64.b64encode(data).decode(), "source": source,
+               "mime": mime, "owner": owner}
     with tempfile.TemporaryDirectory() as tmp:
         path = pathlib.Path(tmp)
         (path / "request.json").write_text(json.dumps(request))
@@ -42,4 +42,12 @@ def smoke(invoke):
 
 
 if __name__ == "__main__":
+    for hint in ("auto", "or"):
+        sample = pathlib.Path("/tmp/paragraph.jpg").read_bytes()
+        response = invoke(secrets.token_hex(32), sample, hint, "image/jpeg")
+        text = " ".join(item["text"] for page in response.get("document", {}).get("pages", [])
+                        for item in page["observations"])
+        if "ଭାଷା" not in text or sum("\u0b00" <= c <= "\u0b7f" for c in text) < 30:
+            raise RuntimeError("Odia paragraph recognition failed for " + hint)
+        print("Odia paragraph recognized", hint)
     smoke(invoke)

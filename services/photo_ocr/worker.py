@@ -89,7 +89,7 @@ def prepare(data, mime, layout):
         "-pix_fmt", "gray", "-c:v", "pgm", "-f", "image2pipe", "pipe:1",
     ]
     raw = subprocess.run(command, input=data, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                         env={"PATH": "/usr/bin:/bin"}, timeout=.75, check=True).stdout
+                         env={"PATH": "/usr/bin:/bin"}, timeout=2.5 if layout == "6" else .65, check=True).stdout
     magic, dimensions, depth, pixels = raw.split(b"\n", 3)
     if magic != b"P5" or depth != b"255" or not pixels:
         raise ValueError()
@@ -100,10 +100,17 @@ def prepare(data, mime, layout):
 
 
 def recognize(data, mime, source, layout):
+    # Budget preparation and OCR together, including cold starts.
+    deadline = time.monotonic() + (6.5 if layout == "6" else 2.6)
     if mime != "application/pdf":
-        data = prepare(data, mime, layout)
-        mime = "image/x-portable-graymap"
-    seconds = 5.3 if layout == "6" else 2.4
+        try:
+            normalized = prepare(data, mime, layout)
+        except subprocess.TimeoutExpired:
+            print("ocr_preparation_timeout_using_original", flush=True)
+        else:
+            data = normalized
+            mime = "image/x-portable-graymap"
+    seconds = max(.5, deadline - time.monotonic())
     result = subprocess.run(
         [sys.executable, "-I", "/app/local_media.py", "ocr", mime, source, layout],
         input=data, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
