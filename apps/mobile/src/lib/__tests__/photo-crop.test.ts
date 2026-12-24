@@ -1,3 +1,4 @@
+import { expect, test } from '@jest/globals';
 import { adjust, pixels, whole } from '../photo-crop';
 
 test('freeform crop maps a narrow strip of an upright photo to integer pixels', () => {

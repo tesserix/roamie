@@ -143,3 +143,33 @@ test('reuse only the same photo and direction, including after cancelling crop',
   await screen.findByText('Exit');
   expect(translateSign).toHaveBeenCalledTimes(4);
 });
+
+test('switching source or evicting an old direction needs a fresh translation', async () => {
+  jest.mocked(translateSign).mockClear();
+  await render(<CameraTranslate mine="en" bottom={0} />);
+  const press = (name: string) => fireEvent.press(screen.getByRole('button', { name }));
+  await press('Choose from photos');
+  await screen.findByText('Exit');
+  await press('From · Japanese (detected)');
+  await press('vi');
+  await screen.findByText('Exit');
+  expect(translateSign).toHaveBeenCalledTimes(2);
+  for (const [label, next] of [['English', 'hi'], ['Hindi', 'or'], ['Odia', 'vi'], ['Vietnamese', 'en']]) {
+    await press('To · ' + label);
+    await press(next);
+    await screen.findByText('Exit');
+  }
+  expect(translateSign).toHaveBeenCalledTimes(6);
+});
+
+test('cancel before upload leaves the photo private', async () => {
+  jest.mocked(translateSign).mockClear();
+  await render(<CameraTranslate mine="en" bottom={0} />);
+  const press = (name: string) => fireEvent.press(screen.getByRole('button', { name }));
+  await press('Crop before translating');
+  await press('Choose from photos');
+  await screen.findByText('Crop photo');
+  await press('Cancel');
+  expect(screen.getByText('Choose from photos')).toBeTruthy();
+  expect(translateSign).not.toHaveBeenCalled();
+});

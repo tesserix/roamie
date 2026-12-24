@@ -1,5 +1,5 @@
 import { Image } from 'expo-image';
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { PanResponder, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 
 import { Button, Chip } from '@/components/ui';
@@ -25,12 +25,15 @@ export function PhotoCrop({ image, bottom, cancel, apply }: Props) {
   const [failed, setFailed] = useState(false);
   const start = useRef(box);
   const left = box.left * w, top = box.top * h, right = box.right * w, end = box.bottom * h;
-  const drag = (handle: Handle) => PanResponder.create({
-    onStartShouldSetPanResponder: () => !busy,
-    onPanResponderGrant: () => { start.current = box; },
-    onPanResponderMove: (_, gesture) => setBox(adjust(start.current, handle, gesture.dx / w, gesture.dy / h)),
-    onPanResponderTerminationRequest: () => false,
-  }).panHandlers;
+  // A responder owns the gesture state for its whole drag, across renders.
+  const gestures = useMemo(() => {
+    const drag = (handle: Handle) => PanResponder.create({
+      onStartShouldSetPanResponder: () => !busy,
+      onPanResponderMove: (_, gesture) => setBox(adjust(start.current, handle, gesture.dx / w, gesture.dy / h)),
+      onPanResponderTerminationRequest: () => false,
+    }).panHandlers;
+    return { move: drag('move'), tl: drag('tl'), tr: drag('tr'), bl: drag('bl'), br: drag('br') };
+  }, [busy, w, h]);
 
   async function save() {
     if (busy) return;
@@ -43,17 +46,17 @@ export function PhotoCrop({ image, bottom, cancel, apply }: Props) {
     <ScrollView contentContainerStyle={{ padding: space.md, gap: space.md, paddingBottom: bottom }}>
       <Text accessibilityRole="header" style={[font.headline, { color: c.text }]}>Crop photo</Text>
       <Text style={[font.body, { color: c.muted }]}>Drag the corners around the text. Drag inside to move the selection.</Text>
-      <View style={{ width: w, height: h, alignSelf: 'center', marginVertical: 18 }}>
+      <View onTouchStart={() => { start.current = box; }} style={{ width: w, height: h, alignSelf: 'center', marginVertical: 18 }}>
         <Image source={{ uri: image.uri }} style={StyleSheet.absoluteFill} contentFit="contain" accessibilityLabel="Photo to crop" />
         <View style={[styles.shade, { top: 0, height: top, width: w }]} />
         <View style={[styles.shade, { top: end, bottom: 0, width: w }]} />
         <View style={[styles.shade, { top, width: left, height: end - top }]} />
         <View style={[styles.shade, { top, left: right, right: 0, height: end - top }]} />
-        <View {...drag('move')} style={{ position: 'absolute', left, top, width: right - left, height: end - top, borderColor: 'white', borderWidth: 2 }} />
+        <View {...gestures.move} style={{ position: 'absolute', left, top, width: right - left, height: end - top, borderColor: 'white', borderWidth: 2 }} />
         {(['tl', 'tr', 'bl', 'br'] as const).map(handle => {
           const upper = handle.startsWith('t'), west = handle.endsWith('l');
           return (
-            <View key={handle} {...drag(handle)} accessible accessibilityRole="adjustable"
+            <View key={handle} {...gestures[handle]} accessible accessibilityRole="adjustable"
               accessibilityLabel={(upper ? 'Top' : 'Bottom') + (west ? ' left' : ' right') + ' corner'}
               accessibilityActions={[{ name: 'increment', label: 'Expand' }, { name: 'decrement', label: 'Shrink' }]}
               onAccessibilityAction={({ nativeEvent }) => {
