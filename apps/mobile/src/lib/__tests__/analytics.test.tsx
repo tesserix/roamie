@@ -8,12 +8,11 @@ jest.mock('posthog-react-native', () => ({
   PostHog: jest.fn((...args: unknown[]) => { mockCtor(...args); return mockClient; }),
 }));
 
-function load(env: { key?: string; environment?: string } = {}) {
+function load(env: { key?: string } = {}) {
   jest.resetModules();
   // A fresh module registry must still share the renderer's React.
   jest.doMock('react', () => mockReact);
   if (env.key) process.env.EXPO_PUBLIC_POSTHOG_KEY = env.key; else delete process.env.EXPO_PUBLIC_POSTHOG_KEY;
-  if (env.environment) process.env.EXPO_PUBLIC_POSTHOG_ENVIRONMENT = env.environment; else delete process.env.EXPO_PUBLIC_POSTHOG_ENVIRONMENT;
   return require('../analytics') as typeof import('../analytics');
 }
 
@@ -30,16 +29,11 @@ const tagged = (event: string) => mockCtor.mock.calls[0][1] && (mockCtor.mock.ca
   .before_send({ event, properties: { kept: 1 } }).properties;
 
 test('every event is tagged, including ones the SDK raises itself', () => {
-  const a = load({ key: 'phc_x', environment: 'production' });
+  const a = load({ key: 'phc_x' });
   a.trackEvent('sign_in_completed', { method: 'google' });
   expect(mockCtor).toHaveBeenCalledWith('phc_x', expect.objectContaining({ host: 'https://eu.i.posthog.com', enableSessionReplay: false }));
   expect(tagged('Application Opened')).toEqual(expect.objectContaining({ kept: 1, environment: 'production', app: 'mobile' }));
   expect(mockClient.capture).toHaveBeenCalledWith('sign_in_completed', { method: 'google' });
-});
-
-test('an untagged build counts as development', () => {
-  load({ key: 'phc_x' }).trackEvent('sign_in_completed');
-  expect(tagged('sign_in_completed')).toEqual(expect.objectContaining({ environment: 'development' }));
 });
 
 test('the client starts at launch, identifies by id and resets on sign-out', async () => {
@@ -62,6 +56,12 @@ test.each([
   ['/v1/trips/plan', 'POST', { destination: 'private' }, 'trip_planned', {}],
   ['/v1/memories/render', 'POST', { title: 'private', durationSeconds: 60 }, 'memory_video_created', { seconds: 60 }],
   ['/v1/nearby?lat=1&lng=2&kind=food&diet=', 'GET', undefined, 'nearby_searched', { kind: 'food' }],
+  ['/v1/talk/speech', 'POST', { text: 'secret words', language: 'French' }, 'speech_generated', { language: 'French' }],
+  ['/v1/auth/deletion-request', 'POST', {}, 'account_deletion_requested', {}],
+  ['/v1/destinations/search', 'POST', { query: 'private' }, 'destination_searched', {}],
+  ['/v1/trip-manager', 'POST', { specialist: 'entry-guidance', request: { destination: 'private' } }, 'travel_advice_requested', { specialist: 'entry-guidance' }],
+  ['/v1/trips/abc/planning', 'POST', { specialist: 'trip-planner', request: { destination: 'private' } }, 'travel_advice_requested', { specialist: 'trip-planner' }],
+  ['/v1/trips/abc/profile', 'PUT', { preferences: { diet: 'private' } }, 'travel_profile_saved', {}],
   ['/v1/groups', 'POST', { title: 'private' }, 'group_created', {}],
   ['/v1/groups/abc/join', 'POST', {}, 'group_joined', {}],
   ['/v1/groups/abc/commands', 'POST', { change: { action: 'expense', description: 'private' } }, 'group_changed', { action: 'expense' }],

@@ -7,7 +7,9 @@ import type { PostHog } from 'posthog-react-native';
 export type AppEvent =
   | 'sign_in_completed' | 'sign_in_failed' | 'ai_consent_answered' | 'request_failed'
   | 'translation_completed' | 'receipt_scanned' | 'statement_scanned' | 'trip_planned' | 'memory_video_created'
-  | 'nearby_searched' | 'group_created' | 'group_joined' | 'group_changed';
+  | 'nearby_searched' | 'group_created' | 'group_joined' | 'group_changed'
+  | 'speech_generated' | 'destination_searched' | 'travel_advice_requested' | 'travel_profile_saved'
+  | 'trip_created' | 'expense_added' | 'sos_call_started' | 'account_deletion_requested';
 
 type Properties = Record<string, string | number | boolean>;
 let client: PostHog | null | undefined;
@@ -20,7 +22,7 @@ function analytics(): PostHog | null {
   const { PostHog: Client } = require('posthog-react-native') as typeof import('posthog-react-native');
   // Stamped per event: register() misses the launch events and is cleared by reset().
   const tags = {
-    environment: process.env.EXPO_PUBLIC_POSTHOG_ENVIRONMENT || 'development',
+    environment: 'production',
     app: 'mobile',
     platform: Platform.OS,
     app_version: Constants.expoConfig?.version ?? '',
@@ -72,7 +74,9 @@ export function useScreenTracking(segments: string[]) {
   useEffect(() => { send(ph => { void ph.screen(name); }); }, [name]);
 }
 
-type Payload = { audio?: unknown; mine?: unknown; partner?: unknown; from?: unknown; to?: unknown; durationSeconds?: unknown; change?: { action?: unknown } };
+type Payload = { audio?: unknown; mine?: unknown; partner?: unknown; from?: unknown; to?: unknown; durationSeconds?: unknown; language?: unknown; specialist?: unknown; change?: { action?: unknown } };
+
+const planning = /^\/v1\/trips\/[^/]+\/planning$/;
 
 const code = (value: unknown) => typeof value === 'string' && /^[\p{L} ()_-]{2,30}$/u.test(value) ? value : undefined;
 const pick = (values: Record<string, string | number | undefined>): Properties =>
@@ -81,11 +85,16 @@ const pick = (values: Record<string, string | number | undefined>): Properties =
 function eventFor(path: string, method: string, payload: Payload = {}): [AppEvent, Properties] | null {
   const [route, query = ''] = path.split('?');
   if (route === '/v1/nearby') return ['nearby_searched', pick({ kind: code(new URLSearchParams(query).get('kind')) })];
+  if (method === 'PUT' && /^\/v1\/trips\/[^/]+\/profile$/.test(route)) return ['travel_profile_saved', {}];
   if (method !== 'POST') return null;
   const { mine, partner, from, to, change } = payload;
   if (route === '/v1/talk/turn') return ['translation_completed', pick({ mode: payload.audio ? 'voice' : 'conversation', from: code(mine), to: code(partner) })];
   if (route === '/v1/translate/text') return ['translation_completed', pick({ mode: 'text', from: code(from), to: code(to) })];
   if (route === '/v1/signs/translate') return ['translation_completed', pick({ mode: 'photo', to: code(to) })];
+  if (route === '/v1/talk/speech') return ['speech_generated', pick({ language: code(payload.language) })];
+  if (route === '/v1/trip-manager' || planning.test(route)) return ['travel_advice_requested', pick({ specialist: code(payload.specialist) })];
+  if (route === '/v1/destinations/search') return ['destination_searched', {}];
+  if (route === '/v1/auth/deletion-request') return ['account_deletion_requested', {}];
   if (route === '/v1/receipts/extract') return ['receipt_scanned', {}];
   if (route === '/v1/statements/extract') return ['statement_scanned', {}];
   if (route === '/v1/trips/plan') return ['trip_planned', {}];

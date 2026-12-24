@@ -11,9 +11,7 @@
       "node": "22.19.0",
       "env": {
         "EXPO_PUBLIC_API_URL": "https://dev-roamie-api.tesserix.app",
-        "EXPO_PUBLIC_AUTH_ENABLED": "true",
-        "EXPO_PUBLIC_POSTHOG_KEY": "phc_C9eEF7iJEaXxpfyX4q95ry3Ysg48hCoC6jhbhQRYDFWk",
-        "EXPO_PUBLIC_POSTHOG_ENVIRONMENT": "development"
+        "EXPO_PUBLIC_AUTH_ENABLED": "true"
       },
       "android": {
         "buildType": "apk"
@@ -30,8 +28,7 @@
         "EXPO_PUBLIC_COGNITO_IOS_CLIENT_ID": "4ribd2gbhqbe6sibqb4cn8ov1j",
         "EXPO_PUBLIC_COGNITO_ANDROID_CLIENT_ID": "1bmfveksmq75th8l0h93dcn5uv",
         "EXPO_PUBLIC_GOOGLE_PREVIEW": "false",
-        "EXPO_PUBLIC_POSTHOG_KEY": "phc_C9eEF7iJEaXxpfyX4q95ry3Ysg48hCoC6jhbhQRYDFWk",
-        "EXPO_PUBLIC_POSTHOG_ENVIRONMENT": "development"
+        "EXPO_PUBLIC_POSTHOG_KEY": "phc_C9eEF7iJEaXxpfyX4q95ry3Ysg48hCoC6jhbhQRYDFWk"
       },
       "android": {
         "buildType": "apk"
@@ -43,8 +40,7 @@
         "simulator": true
       },
       "env": {
-        "EXPO_PUBLIC_POSTHOG_KEY": "phc_C9eEF7iJEaXxpfyX4q95ry3Ysg48hCoC6jhbhQRYDFWk",
-        "EXPO_PUBLIC_POSTHOG_ENVIRONMENT": "development"
+        "EXPO_PUBLIC_POSTHOG_KEY": "phc_C9eEF7iJEaXxpfyX4q95ry3Ysg48hCoC6jhbhQRYDFWk"
       }
     },
     "production": {
@@ -57,8 +53,7 @@
         "EXPO_PUBLIC_COGNITO_ISSUER": "https://cognito-idp.ap-south-1.amazonaws.com/ap-south-1_dJEG6mHhr",
         "EXPO_PUBLIC_COGNITO_IOS_CLIENT_ID": "4ribd2gbhqbe6sibqb4cn8ov1j",
         "EXPO_PUBLIC_COGNITO_ANDROID_CLIENT_ID": "1bmfveksmq75th8l0h93dcn5uv",
-        "EXPO_PUBLIC_POSTHOG_KEY": "phc_C9eEF7iJEaXxpfyX4q95ry3Ysg48hCoC6jhbhQRYDFWk",
-        "EXPO_PUBLIC_POSTHOG_ENVIRONMENT": "production"
+        "EXPO_PUBLIC_POSTHOG_KEY": "phc_C9eEF7iJEaXxpfyX4q95ry3Ysg48hCoC6jhbhQRYDFWk"
       },
       "autoIncrement": true,
       "android": {

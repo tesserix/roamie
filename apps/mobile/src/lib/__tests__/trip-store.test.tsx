@@ -4,6 +4,8 @@ import { fireEvent, render, screen } from '@testing-library/react-native';
 import { Pressable, Text } from 'react-native';
 import { TripsProvider, useTrips } from '../trip-store';
 import { createTrip, tripStorageKey } from '../trips';
+import { trackEvent } from '../analytics';
+jest.mock('../analytics', () => ({ trackEvent: jest.fn() }));
 jest.mock('@react-native-async-storage/async-storage', () => ({ getItem: jest.fn(), setItem: jest.fn() }));
 function Library() {
  const store=useTrips();
@@ -22,6 +24,7 @@ test('trips stay with their account when switching and saving',async()=>{
  expect(await screen.findByText('New trip')).toBeTruthy();
  expect(data.get(tripStorageKey('bob'))).not.toContain('Alice Japan');
  expect(data.get(tripStorageKey('alice'))).toContain('Alice Japan');
+ expect(jest.mocked(trackEvent).mock.calls).toEqual([['trip_created']]);
 });
 test('corrupt storage is preserved and offers recovery without overwrite',async()=>{
  jest.mocked(AsyncStorage.getItem).mockResolvedValue('{broken');jest.mocked(AsyncStorage.setItem).mockClear();

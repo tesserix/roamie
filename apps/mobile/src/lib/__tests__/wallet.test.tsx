@@ -5,6 +5,7 @@ import * as ImagePicker from 'expo-image-picker';
 import Wallet from '../../app/wallet';
 import { accountStorageKey, StoreProvider, useStore } from '../store';
 
+import { trackEvent } from '../analytics';
 jest.mock('@react-native-async-storage/async-storage', () => ({ getItem: jest.fn(), setItem: jest.fn() }));
 jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }));
 jest.mock('expo-router', () => ({ useLocalSearchParams: () => ({}), useRouter: () => ({}) }));
@@ -18,6 +19,7 @@ jest.mock('../../components/group-budget', () => ({ GroupBudget: () => null }));
 jest.mock('../sign-out', () => ({}));
 jest.mock('../../components/profile-settings', () => ({ ProfileSettings: () => null }));
 jest.mock('../budget-nudge', () => ({}));
+jest.mock('../analytics', () => ({ trackEvent: jest.fn() }));
 
 function LoadedWallet() {
   return useStore().ready ? <Wallet /> : null;
@@ -46,6 +48,7 @@ test('Budget keeps previous purchases and saves manual expenses offline without 
   await waitFor(() => expect(JSON.parse(data).expenses).toEqual([
     expect.objectContaining({ note: 'Train', homeMinor: 1250, currency: 'AUD' }), legacy,
   ]));
+  expect(jest.mocked(trackEvent).mock.calls).toEqual([['expense_added', { category: 'food', currency: 'AUD' }]]);
   await view.unmount();
   await render(app);
   expect(await screen.findByText(/Train/)).toBeTruthy();

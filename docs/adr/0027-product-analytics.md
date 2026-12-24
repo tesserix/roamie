@@ -1,9 +1,8 @@
 # ADR 0027: Product analytics
 
 Roamie had no view of activation, feature use or failures. The mobile app sends
-events to its own PostHog EU project, set up like Mark8ly: one project for all
-builds, events tagged `environment`, and development hidden by the project's
-test-user filter.
+events to its own PostHog EU project. Only builds that call the production API
+carry the key, and every event is tagged `environment: production`.
 
 - `apps/mobile/src/lib/analytics.ts` is the only sender. Events carry the account
   id and enum codes, never content, names, emails or coordinates.
