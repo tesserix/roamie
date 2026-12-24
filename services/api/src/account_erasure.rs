@@ -146,6 +146,9 @@ impl Cloud {
                 input.to_string().into_bytes(),
             )
             .await?;
+        if body.is_empty() {
+            return Ok(Value::Null);
+        }
         serde_json::from_str(&body).map_err(|_| unavailable())
     }
 
@@ -264,6 +267,8 @@ mod tests {
                         format!("<Key>postcards/{:x}/a.jpg</Key>", Sha256::digest(owner))
                     }
                     "ListUsers" => r#"{"Users":[{"Username":"google_1"}]}"#.into(),
+                    // Cognito sends no body for actions without output.
+                    "AdminDeleteUser" => String::new(),
                     _ => "{}".into(),
                 }
             }
