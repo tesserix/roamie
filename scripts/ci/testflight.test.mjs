@@ -41,3 +41,10 @@ test('TestFlight uses the GitHub Xcode 27 runner and checks the signed IPA befor
   assert.match(workflow, /submit --platform ios --profile production --path "\$ipa" --non-interactive --wait/);
   assert.doesNotMatch(workflow, /upload-artifact|--latest|--auto-submit|--submit-for-review/);
 });
+
+test('the release rejects an IPA without the scene lifecycle', async () => {
+  const { readFileSync } = await import('node:fs');
+  const workflow = readFileSync(new URL('../../.github/workflows/testflight.yml', import.meta.url), 'utf8');
+  const check = workflow.indexOf('UIApplicationSceneManifest');
+  assert.ok(check > -1 && check < workflow.indexOf('eas-cli@28.5.0 submit'));
+});

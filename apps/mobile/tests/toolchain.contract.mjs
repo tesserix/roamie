@@ -27,3 +27,10 @@ test('production-backed preview builds include Apple login', () => {
   assert.equal(build.preview.env.EXPO_PUBLIC_GOOGLE_PREVIEW, 'false');
   assert.notEqual(build.production.env.EXPO_PUBLIC_GOOGLE_PREVIEW, 'true');
 });
+
+// The iOS 27 SDK kills apps at launch unless they use the scene lifecycle.
+test('iOS builds adopt the UIKit scene lifecycle', () => {
+  const { expo } = require('../app.json');
+  const [, options] = expo.plugins.find(plugin => plugin[0] === 'expo-build-properties');
+  assert.equal(options.ios?.enableSceneSupport, true);
+});

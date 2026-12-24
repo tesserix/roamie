@@ -83,6 +83,8 @@ jobs:
           archive_sdk=$(plutil -extract DTSDKName raw "$RUNNER_TEMP/app.plist")
           [[ $archive_sdk == "iphoneos$sdk" ]] || { echo "::error::Unexpected IPA SDK $archive_sdk"; exit 1; }
           echo "Signed IPA SDK $archive_sdk" >> "$GITHUB_STEP_SUMMARY"
+          # iOS 27 kills the app at launch without it.
+          plutil -extract UIApplicationSceneManifest json -o /dev/null "$RUNNER_TEMP/app.plist"
           version=$(plutil -extract CFBundleShortVersionString raw "$RUNNER_TEMP/app.plist")
           build=$(plutil -extract CFBundleVersion raw "$RUNNER_TEMP/app.plist")
           printf 'TestFlight version %s (%s)\n' "$version" "$build" >> "$GITHUB_STEP_SUMMARY"
