@@ -3,6 +3,7 @@ import { jpegData, statementData, toJpeg } from '../photo';
 
 type Size = { width?: number; height?: number };
 const mockSave = jest.fn((_options: unknown) => undefined);
+const mockCrop = jest.fn((_box: Size) => undefined);
 const mockResize = jest.fn((_size: Size) => undefined);
 const mockDeleted: string[] = [];
 let mockPicked = { width: 0, height: 0 };
@@ -18,6 +19,11 @@ jest.mock('expo-image-manipulator', () => ({
     manipulate: (source: string | { width: number; height: number }) => {
       let size = typeof source === 'string' ? mockPicked : source;
       const context = {
+        crop: (box: { width: number; height: number }) => {
+          mockCrop(box);
+          size = { width: box.width, height: box.height };
+          return context;
+        },
         resize: (to: Size) => {
           mockResize(to);
           const from = size;
@@ -79,4 +85,12 @@ test('statement photos, HEIC included, upload as JPEG', async () => {
   mockPicked = { width: 800, height: 600 };
   expect(await statementData({ uri: 'file:///cache/statement.heic', name: 'statement.heic', mimeType: 'image/heic' })).toEqual({ data: '/9j/JPEG', mimeType: 'image/jpeg' });
   expect(mockDeleted).toEqual(['file:///cache/photo.jpg']);
+});
+
+test('crop uses full-resolution upright pixels before any resizing', async () => {
+  mockPicked = { width: 4000, height: 3000 };
+  const result = await toJpeg('file:///picked/menu.jpg', { left: 0.25, top: 0.5, right: 0.75, bottom: 0.75 });
+  expect(mockCrop).toHaveBeenCalledWith({ originX: 1000, originY: 1500, width: 2000, height: 750 });
+  expect(mockResize).not.toHaveBeenCalled();
+  expect(result).toMatchObject({ width: 2000, height: 750 });
 });

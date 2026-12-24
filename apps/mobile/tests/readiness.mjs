@@ -6,7 +6,7 @@ export const features = {
   'Login and privacy': ['auth', 'auth-resume', 'sign-in-ui', 'sign-out', 'logout-http', 'production-auth', 'dev-auth', 'profile-privacy', 'privacy-links', 'apple-revocation', 'ai-consent', 'account-store', 'analytics'],
   'App and accessibility': ['api', 'api-origin', 'accessibility', 'app-tabs', 'icons', 'typography', 'feedback', 'search-picker'],
   'Talk and recording': ['conversation', 'conversation-pair', 'hands-free', 'live-speech', 'voice', 'record-button', 'speech-completion', 'speech-recorder'],
-  'Translation and camera': ['text-translate', 'recent-translations', 'camera-translate', 'sign-layout', 'show-them', 'photo'],
+  'Translation and camera': ['text-translate', 'recent-translations', 'camera-translate', 'sign-layout', 'show-them', 'photo', 'photo-crop'],
   'Offline and SOS': ['communication-cards', 'offline-language-picker', 'offline-languages', 'offline-playback', 'offline-routing', 'offline-speech', 'offline-translation', 'sos'],
   'Nearby and location': ['location', 'nearby', 'nearby-places', 'interest-list', 'destination-lookup', 'stop-place-lookup'],
   'Trip planning': ['planning-jobs', 'travel-loading', 'trip-date-picker', 'trip-lifecycle', 'trip-store', 'trip-ui', 'trips', 'trip-readiness', 'trip-readiness-ui'],

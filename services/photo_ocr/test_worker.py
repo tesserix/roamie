@@ -87,3 +87,61 @@ class WorkerTests(unittest.TestCase):
             self.assertEqual(reader.call_args.kwargs["input"], PHOTO)
             self.assertIn("image/png", reader.call_args.args[0])
             self.assertLessEqual(reader.call_args.kwargs["timeout"], 6.5)
+
+    def test_fragmented_noise_and_wrong_script_never_reach_cache(self):
+        for source, texts in [('auto', ['€ #', '8 e', 'Judge', 'a']), ('or', ['Judge'])]:
+            noise = dict(pages=[dict(observations=[dict(text=t, confidence=.92) for t in texts])])
+            put = Mock()
+            result = process(EVENT | dict(source=source), Mock(return_value=noise), lambda _: None, put)
+            self.assertEqual(result['status'], 'unreadable')
+            put.assert_not_called()
+
+    def test_sparse_retry_does_not_replace_a_paragraph_with_navigation(self):
+        passage = dict(pages=[dict(observations=[
+            dict(text='ଓଡ଼ିଶା ଭାରତର ପୂର୍ବ ଉପକୂଳରେ ଅବସ୍ଥିତ । ଓଡ଼ିଆ ଭାଷା ଆମର ମାତୃଭାଷା ।', confidence=.15)
+        ])])
+        result = process(EVENT | dict(source='auto'), Mock(side_effect=[passage, GOOD]), lambda _: None, Mock())
+        self.assertEqual(result['document'], passage)
+
+    def test_locate_dense_rows_inside_a_screen_without_cutting_off_edges(self):
+        from services.photo_ocr.worker import paragraph_region
+        row = b'\xff' * 400
+        ink = b'\xff' * 40 + (b'\x00' * 4 + b'\xff' * 4) * 40 + b'\xff' * 40
+        image = row * 10 + ink * 5 + row * 60 + (ink * 12 + row * 8) * 4 + row * 45
+        top, bottom = paragraph_region(image, 400, 200)
+        self.assertTrue(15 < top <= 75 and 147 <= bottom < 200)
+        self.assertEqual(paragraph_region(row * 200, 400, 200), (0, 200))
+
+    def test_confident_latin_detection_avoids_unrelated_models(self):
+        import local_media
+        from unittest.mock import patch
+        for confidence, expected in [(8, "eng+vie"), (0, "eng+vie+ori+hin+jpn+tha")]:
+            answer = f"Script: Latin\nScript confidence: {confidence}.00\n".encode()
+            with patch.object(local_media, "execute", return_value=answer):
+                self.assertEqual(local_media.photo_languages(PHOTO, "auto"), expected)
+
+    def test_numbers_and_short_cjk_signs_are_not_fragment_noise(self):
+        for source, values in [('ja', ['入', '口', '駅']), ('en', ['12', '14', '20'])]:
+            sign = dict(pages=[dict(observations=[dict(text=t, confidence=.97) for t in values])])
+            result = process(EVENT | dict(source=source), Mock(return_value=sign), lambda _: None, Mock())
+            self.assertEqual(result['status'], 'completed')
+
+    def test_auto_retry_prefers_recovered_script_over_long_latin_noise(self):
+        original = dict(pages=[dict(observations=[
+            dict(text="ଓଡ଼ିଆ ଭାଷା ଆମର " + "ne e um uu " * 10, confidence=.1)
+        ])])
+        clean = dict(pages=[dict(observations=[
+            dict(text="ଓଡ଼ିଆ ଭାଷା ଆମର ମାତୃଭାଷା । ଓଡ଼ିଶା ଭାରତର ପୂର୍ବ ଉପକୂଳରେ", confidence=.2)
+        ])])
+        result = process(EVENT | dict(source='auto'), Mock(side_effect=[original, clean]), lambda _: None, Mock())
+        self.assertEqual(result['document'], clean)
+
+    def test_sparse_retry_keeps_only_text_inside_the_detected_paragraph(self):
+        def line(text, y):
+            return dict(text=text, confidence=.92, polygon=dict(points=[dict(y=y), dict(y=y+.04)]))
+        first = dict(POOR, focus_bounds=(.25, .8))
+        paragraph = line("Xin chào Việt Nam", .32)
+        retry = dict(pages=[dict(observations=[line("Search", .1), paragraph, line("Share", .9)])])
+        result = process(EVENT, Mock(side_effect=[first, retry]), lambda _: None, Mock())
+        self.assertEqual(result["document"]["pages"][0]["observations"], [paragraph])
+        self.assertNotIn("focus_bounds", result["document"])

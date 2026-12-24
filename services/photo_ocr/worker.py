@@ -1,5 +1,6 @@
 """IAM-only synchronous image recognition. Never persist source images."""
 import base64
+from functools import partial
 import hashlib
 import http.client
 import json
@@ -8,6 +9,7 @@ import re
 import subprocess
 import sys
 import time
+import unicodedata
 
 from local_media import MODELS
 
@@ -16,6 +18,32 @@ def quality(document):
     scores = [item["confidence"] for page in document["pages"]
               for item in page["observations"] if item["text"].strip()]
     return sum(scores) / len(scores) if scores else 0
+
+
+def photo_score(document, source):
+    lines = [o["text"] for page in document["pages"] for o in page["observations"]]
+    lengths = [sum(c.isalpha() for c in line) for line in lines]
+    letters = sum(lengths)
+    odia = sum("\u0b00" <= c <= "\u0b7f" for line in lines for c in line)
+    if source == "or" and letters and not any(
+            "\u0b05" <= c <= "\u0b39" for line in lines for c in line):
+        return 0
+    # Prices and short CJK signs can legitimately have one symbol per line.
+    if not letters:
+        return quality(document) if any(c.isdigit() for line in lines for c in line) else 0
+    fragments = sum(n <= 1 and line.isascii() and not line.strip().isdecimal()
+                    for n, line in zip(lengths, lines))
+    if len(lines) >= 3 and fragments * 2 >= len(lines) and max(lengths) < 10:
+        return 0
+    # Minimum word confidence can be zero for an otherwise readable long line.
+    # Give coverage weight without letting an arbitrarily long page dominate.
+    # Count dependent vowel marks too, so Indic writing isn't penalized
+    # relative to a Latin retry. Keep confidence decisive for similar coverage.
+    marks = sum(unicodedata.category(c).startswith("M") for line in lines for c in line)
+    coverage = letters + marks
+    if source == "or" or (source == "auto" and odia >= 12):
+        coverage = odia + (coverage - odia) * .15
+    return (.55 + quality(document)) * (1 + min(coverage, 200)) ** .65
 
 
 def process(event, scan, get, put, *, documents=False):
@@ -32,7 +60,7 @@ def process(event, scan, get, put, *, documents=False):
              "image/webp": data.startswith(b"RIFF") and data[8:12] == b"WEBP"}
     if len(data) > 4194304 or not valid.get(mime):
         raise ValueError()
-    key = "v1/" + hashlib.sha256(f"{owner}:{source}:".encode() + data).hexdigest()
+    key = "v1/" + hashlib.sha256(f"paragraph2:{owner}:{source}:".encode() + data).hexdigest()
     try:
         previous = None if documents else get(key)
         if previous and 0 <= time.time() - previous["time"] < 600:
@@ -41,6 +69,8 @@ def process(event, scan, get, put, *, documents=False):
         print("ocr_cache_read_unavailable", flush=True)
 
     best = None
+    best_score = 0
+    bounds = None
     expired = False
     for layout in (("6",) if mime == "application/pdf" else ("6", "11")):
         try:
@@ -59,8 +89,19 @@ def process(event, scan, get, put, *, documents=False):
             continue
         except subprocess.SubprocessError:
             continue
-        if quality(candidate) > (quality(best) if best else 0):
-            best = candidate
+        # Sparse layout uses full-frame context for a second script estimate.
+        # Only compare words in the same region, excluding browser controls.
+        if bounds:
+            top, bottom = bounds
+            for page in candidate["pages"]:
+                page["observations"] = [
+                    item for item in page["observations"]
+                    if top <= sum(p["y"] for p in item["polygon"]["points"]) / 2 <= bottom
+                ]
+        bounds = candidate.pop("focus_bounds", None)
+        score = quality(candidate) if documents else photo_score(candidate, hint)
+        if score > best_score:
+            best, best_score = candidate, score
         if best and quality(best) >= .8 and all(
                 o["confidence"] >= .6 for p in best["pages"] for o in p["observations"]):
             break
@@ -99,9 +140,38 @@ def prepare(data, mime, layout):
     return b"P5\n" + dimensions + b"\n255\n" + pixels
 
 
-def recognize(data, mime, source, layout):
+def paragraph_region(pixels, width, height):
+    """Find a run of text baselines separated from browser chrome by whitespace."""
+    threshold = bytes(0 if i < 145 else 1 for i in range(256))
+    mask = pixels.translate(threshold)
+    bands = []
+    for y in range(height):
+        row = mask[y * width:(y + 1) * width]
+        if row.count(b"\x01\x00") < max(10, width // 65):
+            continue
+        if bands and y - bands[-1][1] <= 3:
+            bands[-1][1] = y + 1
+        else:
+            bands.append([y, y + 1])
+    bands = [(a, b) for a, b in bands if b - a >= 4]
+    groups = []
+    for a, b in bands:
+        if not groups or a - groups[-1][-1][1] > 2 * max(b - a, groups[-1][-1][1] - groups[-1][-1][0]):
+            groups.append([])
+        groups[-1].append((a, b))
+    if not groups:
+        return 0, height
+    group = max(groups, key=len)
+    if len(group) < 3 or len(group) * 2 <= len(bands):
+        return 0, height
+    margin = max(b - a for a, b in group)
+    return max(0, group[0][0] - margin), min(height, group[-1][1] + margin)
+
+
+def recognize(data, mime, source, layout, *, focus=True):
     # Budget preparation and OCR together, including cold starts.
     deadline = time.monotonic() + (6.5 if layout == "6" else 2.6)
+    top, bottom, height = 0, 1, 1
     if mime != "application/pdf":
         try:
             normalized = prepare(data, mime, layout)
@@ -109,6 +179,13 @@ def recognize(data, mime, source, layout):
             print("ocr_preparation_timeout_using_original", flush=True)
         else:
             data = normalized
+            if focus and layout == "6":
+                _, dimensions, _, pixels = normalized.split(b"\n", 3)
+                width, height = map(int, dimensions.split())
+                top, bottom = paragraph_region(pixels, width, height)
+                if top or bottom != height:
+                    header = f"P5\n{width} {bottom - top}\n255\n".encode()
+                    data = header + pixels[top * width:bottom * width]
             mime = "image/x-portable-graymap"
     seconds = max(.5, deadline - time.monotonic())
     result = subprocess.run(
@@ -118,7 +195,14 @@ def recognize(data, mime, source, layout):
         timeout=seconds, check=True)
     if len(result.stdout) > 1024 * 1024:
         raise ValueError()
-    return json.loads(result.stdout)
+    document = json.loads(result.stdout)
+    if top or bottom != height:
+        document["focus_bounds"] = (top / height, bottom / height)
+        for page in document["pages"]:
+            for item in page["observations"]:
+                for point in item["polygon"]["points"]:
+                    point["y"] = (top + point["y"] * (bottom - top)) / height
+    return document
 
 
 def storage():
@@ -148,6 +232,8 @@ def storage():
 
 def runtime():
     get, put = storage()
+    documents = not os.environ.get("OCR_RESULT_BUCKET")
+    scan = partial(recognize, focus=not documents)
     host = os.environ["AWS_LAMBDA_RUNTIME_API"]
     path = "/2018-06-01/runtime/invocation/"
     while True:
@@ -158,8 +244,7 @@ def runtime():
         if invocation.status != 200 or not request_id:
             raise RuntimeError("Runtime polling failed")
         try:
-            result = process(json.loads(invocation.read()), recognize, get, put,
-                             documents=not os.environ.get("OCR_RESULT_BUCKET"))
+            result = process(json.loads(invocation.read()), scan, get, put, documents=documents)
         except Exception:
             result = {"status": "unavailable"}
         print(json.dumps({"status": result["status"], "cached": result.get("cached", False)}),
