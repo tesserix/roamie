@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use serde_json::Value;
@@ -13,12 +13,14 @@ pub type Key = [u8; 32];
 
 /// Answers a traveller asked for in the last half hour, held in memory only.
 pub struct Recent<T> {
+    pending: Mutex<HashMap<Key, Weak<tokio::sync::Mutex<()>>>>,
     entries: Mutex<HashMap<Key, (Instant, T)>>,
 }
 
 impl<T> Default for Recent<T> {
     fn default() -> Self {
         Self {
+            pending: Mutex::default(),
             entries: Mutex::new(HashMap::new()),
         }
     }
@@ -34,6 +36,36 @@ pub fn key(owner: &str, request: &Value) -> Key {
 }
 
 impl<T: Clone> Recent<T> {
+    /// Serialize only identical misses. Cancellation releases the lock for the next waiter.
+    pub async fn get_or_try_insert<E>(
+        &self,
+        key: Key,
+        load: impl std::future::Future<Output = Result<T, E>>,
+    ) -> Result<T, E> {
+        if let Some(hit) = self.get(&key) {
+            return Ok(hit);
+        }
+        let lock = {
+            let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+            if pending.len() >= CAPACITY {
+                pending.retain(|_, lock| lock.strong_count() > 0);
+            }
+            let slot = pending.entry(key).or_default();
+            slot.upgrade().unwrap_or_else(|| {
+                let lock = Arc::new(tokio::sync::Mutex::new(()));
+                *slot = Arc::downgrade(&lock);
+                lock
+            })
+        };
+        let _guard = lock.lock().await;
+        if let Some(hit) = self.get(&key) {
+            return Ok(hit);
+        }
+        let value = load.await?;
+        self.put(key, value.clone());
+        Ok(value)
+    }
+
     pub fn get(&self, key: &Key) -> Option<T> {
         let entries = self.entries.lock().ok()?;
         entries

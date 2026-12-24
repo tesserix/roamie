@@ -79,6 +79,7 @@ struct AppState {
     memories: Option<memories::Renderer>,
     audio: audio::Gate,
     talk_turns: cache::Recent<talk::TurnResponse>,
+    detected_languages: cache::Recent<lang::Lang>,
     text_translations: cache::Recent<translate::TextResponse>,
     phrasebook: Option<phrasebook::Phrasebook>,
 }
@@ -157,10 +158,15 @@ async fn main() -> anyhow::Result<()> {
         ocr.is_none() || jev.is_some(),
         "AI_GATEWAY_ORIGIN required when OCR is configured"
     );
-    let phrasebook = database
-        .as_ref()
-        .filter(|_| runtime.ai)
-        .map(|db| phrasebook::Phrasebook::new(db.pool.clone(), model));
+    let recall_ms: u64 = env_or("PHRASEBOOK_RECALL_MS", "150").parse()?;
+    anyhow::ensure!(
+        (1..=150).contains(&recall_ms),
+        "PHRASEBOOK_RECALL_MS must be 1..=150"
+    );
+    let phrasebook = database.as_ref().filter(|_| runtime.ai).map(|db| {
+        phrasebook::Phrasebook::new(db.pool.clone(), model)
+            .with_budget(Duration::from_millis(recall_ms))
+    });
     let audio = audio::Gate::new();
     audio
         .warm()
@@ -191,6 +197,7 @@ async fn main() -> anyhow::Result<()> {
         memories: runtime.inline_video.then(memories::Renderer::new),
         audio,
         talk_turns: cache::Recent::default(),
+        detected_languages: cache::Recent::default(),
         text_translations: cache::Recent::default(),
         phrasebook,
     });
@@ -452,23 +459,24 @@ async fn talk_turn(
         req.playback = None;
     }
     let key = req.cache_key().map(|k| cache::key(&customer.sub, &k));
-    if let Some(hit) = key.as_ref().and_then(|k| s.talk_turns.get(k)) {
-        return Ok(Json(hit));
-    }
-    let turn = talk::interpret(ai, &s.translation, s.jev.as_ref(), &req).await?;
-    tracing::info!(
-        audio_ms,
-        total_ms = start.elapsed().as_millis() as u64,
-        prepared = turn.prepared.is_some(),
-        "talk turn timing"
-    );
-    if let Some(book) = &s.phrasebook {
-        book.for_customer(&customer.sub)
-            .remember(vec![turn.phrase()]);
-    }
-    if let Some(key) = key {
-        s.talk_turns.put(key, turn.clone());
-    }
+    let interpret = async {
+        let turn = talk::interpret(ai, &s.translation, s.jev.as_ref(), &req).await?;
+        tracing::info!(
+            audio_ms,
+            total_ms = start.elapsed().as_millis() as u64,
+            prepared = turn.prepared.is_some(),
+            "talk turn timing"
+        );
+        if let Some(book) = &s.phrasebook {
+            book.for_customer(&customer.sub)
+                .remember(vec![turn.phrase()]);
+        }
+        Ok::<_, Error>(turn)
+    };
+    let turn = match key {
+        Some(key) => s.talk_turns.get_or_try_insert(key, interpret).await?,
+        None => interpret.await?,
+    };
     Ok(Json(turn))
 }
 
@@ -478,16 +486,27 @@ async fn translate_text(
     Json(req): Json<translate::TextRequest>,
 ) -> Result<Json<translate::TextResponse>> {
     let ai = s.ai.as_ref().ok_or(Error::Unavailable("Translation"))?;
-    let key = cache::key(&customer.sub, &req.cache_key());
-    if let Some(hit) = s.text_translations.get(&key) {
-        return Ok(Json(hit));
+    let mut req = req;
+    if req.from.is_none() {
+        let body = req.body()?;
+        let key = cache::key(&customer.sub, &serde_json::Value::String(body.to_owned()));
+        req.from = Some(
+            s.detected_languages
+                .get_or_try_insert(key, translate::detect(ai, body))
+                .await?,
+        );
     }
-    let book = s
-        .phrasebook
-        .as_ref()
-        .map(|book| book.for_customer(&customer.sub));
-    let translated = translate::text(ai, book.as_ref(), &req).await?;
-    s.text_translations.put(key, translated.clone());
+    let key = cache::key(&customer.sub, &req.cache_key());
+    let translated = s
+        .text_translations
+        .get_or_try_insert(key, async {
+            let book = s
+                .phrasebook
+                .as_ref()
+                .map(|book| book.for_customer(&customer.sub));
+            translate::text(ai, book.as_ref(), &req).await
+        })
+        .await?;
     Ok(Json(translated))
 }
 

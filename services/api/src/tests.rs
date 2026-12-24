@@ -121,6 +121,7 @@ pub(crate) fn state(gemini_url: &str, fx_url: &str, places: Option<&str>) -> Arc
         memories: Some(crate::memories::Renderer::new()),
         audio: crate::audio::Gate::new(),
         talk_turns: crate::cache::Recent::default(),
+        detected_languages: crate::cache::Recent::default(),
         text_translations: crate::cache::Recent::default(),
         phrasebook: None,
         http,
@@ -2924,6 +2925,9 @@ async fn another_traveller_is_answered_from_the_phrasebook_without_the_model() {
             "uncommon phrases are not shared"
         );
         reaches_uses(&pool, &source, traveller as i64).await;
+        // The development router always authenticates the same fixture account.
+        sqlx::query("UPDATE phrasebook_contributions SET subject=$1 WHERE subject='local-development' AND phrase_id IN (SELECT id FROM phrasebook WHERE source_text=$2)")
+            .bind(format!("traveller-{traveller}")).bind(&source).execute(&pool).await.unwrap();
     }
     assert_eq!(
         kept(&pool, &source).await,
@@ -3395,4 +3399,171 @@ fn application_has_no_direct_cloud_model_endpoints() {
             );
         }
     }
+}
+
+#[tokio::test]
+async fn text_translation_concurrent_duplicates_share_model_work() {
+    let (model, hits) = upstream(
+        StatusCode::OK,
+        model_reply(json!({"translation":"Bonjour"})),
+    )
+    .await;
+    let s = state(&model, "http://unused", None);
+    let translate = |text| {
+        call(
+            s.clone(),
+            "POST",
+            "/v1/translate/text",
+            Some(json!({"text":text,"from":"en","to":"fr"})),
+        )
+    };
+    let (first, second) = tokio::join!(translate("Hello"), translate(" Hello "));
+    for (status, body) in [first, second] {
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["translation"], "Bonjour");
+    }
+    assert_eq!(hits.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn text_translation_same_language_only_requests_needed_pronunciation() {
+    let (model, hits) = upstream(
+        StatusCode::OK,
+        model_reply(json!({"translation":"東京","romanized":"Tokyo","source_romanized":"Tokyo"})),
+    )
+    .await;
+    let s = state(&model, "http://unused", None);
+    for (lang, text, guide, expected_calls) in
+        [("fr", "Café 12", "", 0), ("ja", "東京", "Tokyo", 1)]
+    {
+        let (status, body) = call(
+            s.clone(),
+            "POST",
+            "/v1/translate/text",
+            Some(json!({"text":text,"from":lang,"to":lang})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["translation"], text);
+        assert_eq!(body["romanized"], guide);
+        assert_eq!(hits.load(Ordering::SeqCst), expected_calls);
+    }
+}
+
+#[tokio::test]
+async fn text_translation_retries_blank_answers_and_never_caches_them() {
+    let (model, hits) = upstream(StatusCode::OK, model_reply(json!({"translation":"  "}))).await;
+    let s = state(&model, "http://unused", None);
+    for attempt in 1..=2 {
+        let (status, _) = call(
+            s.clone(),
+            "POST",
+            "/v1/translate/text",
+            Some(json!({"text":"Hello","from":"en","to":"fr"})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_GATEWAY);
+        assert_eq!(hits.load(Ordering::SeqCst), attempt * 2);
+    }
+}
+
+#[tokio::test]
+async fn typed_talk_concurrent_duplicates_share_model_work() {
+    let (model, hits) = upstream(StatusCode::OK, model_reply(json!({"language":"en","confidence":0.99,"transcript":"Hello","to_mine":"Hello","to_partner":"Bonjour"}))).await;
+    let s = state(&model, "http://unused", None);
+    let translate = || {
+        call(
+            s.clone(),
+            "POST",
+            "/v1/talk/turn",
+            Some(json!({"mine":"en","partner":"fr","text":"Hello"})),
+        )
+    };
+    let (first, second) = tokio::join!(translate(), translate());
+    for (status, body) in [first, second] {
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["translation"], "Bonjour");
+    }
+    assert_eq!(hits.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn automatic_text_uses_mobile_language_codes_for_provider_aliases() {
+    for (source, expected, text) in [
+        ("tl", "fil", "Salamat"),
+        ("iw-IL", "he", "תודה"),
+        ("in", "id", "Terima kasih"),
+    ] {
+        let (model, _) = upstream(
+            StatusCode::OK,
+            model_reply(json!({"language":source,"translation":"Thank you"})),
+        )
+        .await;
+        let (status, body) = call(
+            state(&model, "http://unused", None),
+            "POST",
+            "/v1/translate/text",
+            Some(json!({"text":text,"to":"en"})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["detected"], expected, "{source}");
+    }
+}
+
+#[tokio::test]
+async fn detection_is_reused_across_targets_but_manual_sources_do_not_seed_it() {
+    let (model, hits) = upstream(
+        StatusCode::OK,
+        model_reply(json!({"language":"en","translation":"Restaurant"})),
+    )
+    .await;
+    let s = state(&model, "http://unused", None);
+    for (from, to, expected) in [(Some("de"), "fr", 1), (None, "fr", 3), (None, "it", 4)] {
+        let (status, body) = call(
+            s.clone(),
+            "POST",
+            "/v1/translate/text",
+            Some(json!({"text":"Restaurant","from":from,"to":to})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["detected"], from.unwrap_or("en"));
+        assert_eq!(hits.load(Ordering::SeqCst), expected);
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires isolated ROAMIE_TEST_DATABASE_URL"]
+async fn phrasebook_reuses_one_personal_answer_after_restart() {
+    let pool = migrated().await;
+    let source = unique_phrase("Thank you");
+    let (model, hits) = upstream(StatusCode::OK, model_reply(json!({"translation":"Merci"}))).await;
+    for _ in 0..2 {
+        let s = with_phrasebook(state(&model, "http://unused", None), pool.clone());
+        let (status, body) = call(
+            s,
+            "POST",
+            "/v1/translate/text",
+            Some(json!({"text":source,"from":"en","to":"fr"})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["translation"], "Merci");
+        reaches_uses(&pool, &source, 1).await;
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+    }
+    let book = crate::phrasebook::Phrasebook::new(pool.clone(), "test-model");
+    let en = crate::lang::Lang::parse("en").unwrap();
+    let fr = crate::lang::Lang::parse("fr").unwrap();
+    assert!(book
+        .for_customer("other")
+        .recall(&en, &fr, &source)
+        .await
+        .is_none());
+    assert!(crate::phrasebook::Phrasebook::new(pool, "other-model")
+        .for_customer("local-development")
+        .recall(&en, &fr, &source)
+        .await
+        .is_none());
 }

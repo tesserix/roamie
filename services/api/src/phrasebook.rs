@@ -40,6 +40,7 @@ pub struct Phrasebook {
     model: String,
     writes: Arc<Semaphore>,
     subject: Option<String>,
+    budget: Duration,
 }
 
 impl Phrasebook {
@@ -49,7 +50,13 @@ impl Phrasebook {
             model: model.into(),
             writes: Arc::new(Semaphore::new(WRITES_IN_FLIGHT)),
             subject: None,
+            budget: RECALL_BUDGET,
         }
+    }
+
+    pub fn with_budget(mut self, budget: Duration) -> Self {
+        self.budget = budget;
+        self
     }
 
     pub fn for_customer(&self, subject: &str) -> Self {
@@ -61,7 +68,19 @@ impl Phrasebook {
 
     /// The settled answer for exactly this text, or `None` when the database is slow or down.
     pub async fn recall(&self, from: &Lang, to: &Lang, text: &str) -> Option<TextResponse> {
-        match tokio::time::timeout(RECALL_BUDGET, lookup(&self.pool, from, to, text)).await {
+        match tokio::time::timeout(
+            self.budget,
+            lookup(
+                &self.pool,
+                &self.model,
+                self.subject.as_deref(),
+                from,
+                to,
+                text,
+            ),
+        )
+        .await
+        {
             Ok(Ok(found)) => found,
             Ok(Err(error)) => {
                 tracing::warn!(%error, "phrasebook lookup failed");
@@ -177,15 +196,35 @@ async fn save(pool: &PgPool, model: &str, subject: &str, entry: &Entry) -> Resul
     Ok(true)
 }
 
-async fn lookup(pool: &PgPool, from: &Lang, to: &Lang, text: &str) -> Result<Option<TextResponse>> {
-    let row: Option<(String, String, String, Vec<String>)> = sqlx::query_as("SELECT translation,romanized,source_romanized,alternatives FROM phrasebook WHERE source_digest=$1 AND source_lang=$2 AND target_lang=$3 AND surface='text' AND prompt_version=$4 AND NOT review_required AND uses>=$5 AND EXISTS(SELECT 1 FROM phrasebook_contributions c WHERE c.phrase_id=phrasebook.id) ORDER BY uses DESC,last_seen DESC LIMIT 1")
-        .bind(digest(&normalise(text)))
-        .bind(from.as_str())
-        .bind(to.as_str())
-        .bind(PROMPT_VERSION)
-        .bind(SHARED_AFTER_USES)
-        .fetch_optional(pool)
-        .await?;
+async fn lookup(
+    pool: &PgPool,
+    model: &str,
+    subject: Option<&str>,
+    from: &Lang,
+    to: &Lang,
+    text: &str,
+) -> Result<Option<TextResponse>> {
+    let row: Option<(String, String, String, Vec<String>)> = sqlx::query_as(
+        "SELECT translation, romanized, source_romanized, alternatives
+         FROM phrasebook p
+         WHERE source_digest = $1 AND source_lang = $2 AND target_lang = $3
+           AND surface = 'text' AND prompt_version = $4 AND model = $6
+           AND NOT review_required
+           AND EXISTS (
+             SELECT 1 FROM phrasebook_contributions c
+             WHERE c.phrase_id = p.id AND (c.subject = $7 OR p.uses >= $5)
+           )
+         ORDER BY uses DESC, last_seen DESC LIMIT 1",
+    )
+    .bind(digest(&normalise(text)))
+    .bind(from.as_str())
+    .bind(to.as_str())
+    .bind(PROMPT_VERSION)
+    .bind(SHARED_AFTER_USES)
+    .bind(model)
+    .bind(subject)
+    .fetch_optional(pool)
+    .await?;
     Ok(row.map(
         |(translation, romanized, source_romanized, alternatives)| TextResponse {
             studio_voice: false,
@@ -302,7 +341,7 @@ mod tests {
     }
 
     async fn served(pool: &PgPool, source: &str) -> Option<String> {
-        lookup(pool, &lang("en"), &lang("th"), source)
+        lookup(pool, "m", None, &lang("en"), &lang("th"), source)
             .await
             .unwrap()
             .map(|answer| answer.translation)
@@ -315,7 +354,7 @@ mod tests {
         let source = phrase();
         assert_eq!(served(&pool, &source).await, None);
         settle(&pool, &entry(Surface::Text, &source, "A")).await;
-        let answer = lookup(&pool, &lang("en"), &lang("th"), &source)
+        let answer = lookup(&pool, "m", None, &lang("en"), &lang("th"), &source)
             .await
             .unwrap()
             .unwrap();
@@ -381,7 +420,7 @@ mod tests {
         );
         let elsewhere = phrase();
         settle(&pool, &entry(Surface::Text, &elsewhere, "Thai")).await;
-        let other_target = lookup(&pool, &lang("en"), &lang("lo"), &elsewhere)
+        let other_target = lookup(&pool, "m", None, &lang("en"), &lang("lo"), &elsewhere)
             .await
             .unwrap();
         assert!(other_target.is_none(), "another target language");

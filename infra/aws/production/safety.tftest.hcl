@@ -10,6 +10,10 @@ run "reject_other_images" {
 }
 run "private_runtime" {
   assert {
+    condition     = lookup(aws_lambda_function.api.environment[0].variables, "PHRASEBOOK_RECALL_MS", "") == "100"
+    error_message = "Limit phrasebook lookups to 100 ms in the API."
+  }
+  assert {
     condition     = try(jsondecode(aws_lambda_function.api.environment[0].variables["SSM_PARAMETERS"]).PLACES_API_KEY, "") == "/roamie/production/places/api-key" && !contains(keys(aws_lambda_function.api.environment[0].variables), "PLACES_API_KEY") && contains(flatten([for grant in local.permissions.api : grant.Resource]), "arn:aws:ssm:ap-south-1:838547582458:parameter/roamie/production/places/api-key")
     error_message = "Only the production API should read its Places key at runtime."
   }
