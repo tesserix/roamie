@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, Share, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, AppState, Pressable, ScrollView, Share, StyleSheet, View } from 'react-native';
 import { Text, TextInput } from '@/components/typography';
 
 import { LanguagePicker } from '@/components/language-picker';
@@ -11,6 +11,7 @@ import { signalFeedback } from '@/lib/feedback';
 import { useAccessibility } from '@/lib/accessibility';
 import { languageName } from '@/lib/languages';
 import { session } from '@/lib/auth-client';
+import { publicTranslation } from '@/lib/public-terms';
 import { RecentTranslations } from '@/lib/recent-translations';
 
 const DEBOUNCE_MS = 700;
@@ -27,6 +28,11 @@ export function TextTranslate(props: Props) {
 
 function TranslationScreen({ mine, partner, bottom }: Props) {
   const [recent] = useState(() => new RecentTranslations());
+  useEffect(() => {
+    const pressure = AppState.addEventListener('memoryWarning', () => recent.clear());
+    const background = AppState.addEventListener('change', state => { if (state === 'background') recent.clear(); });
+    return () => { pressure.remove(); background.remove(); };
+  }, [recent]);
   const c = useColors();
   const { vibration } = useAccessibility();
   const feedback = useRef(vibration);
@@ -46,7 +52,7 @@ function TranslationScreen({ mine, partner, bottom }: Props) {
   const error = failure?.query === query && failure.from === from && failure.to === to && failure.attempt === attempt ? failure.message : null;
   useEffect(() => {
     if (!query) return;
-    const hit = recent.find(query, from, to);
+    const hit = publicTranslation(query, from, to) ?? recent.find(query, from, to);
     let live = true;
     const controller = new AbortController();
     const t = setTimeout(async () => {
@@ -140,6 +146,7 @@ function TranslationScreen({ mine, partner, bottom }: Props) {
             <Text selectable style={{ color: c.text, fontSize: 24, lineHeight: 32, fontWeight: '600' }}>
               {shownResult.translation}
             </Text>
+            {shownResult.travelTerm ? <Text style={[font.caption, { color: c.muted }]}>Travel glossary · available offline</Text> : null}
             {shownResult.offline ? <Text style={[font.caption, { color: c.muted }]}>Offline mode · translated on this phone by Google</Text> : null}
             {shownResult.romanized ? (
               <Text selectable style={[font.body, { color: c.muted, fontStyle: 'italic' }]}>

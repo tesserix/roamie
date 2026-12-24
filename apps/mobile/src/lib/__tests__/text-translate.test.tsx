@@ -1,6 +1,7 @@
 import { afterEach, expect, jest, test } from '@jest/globals';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { TextTranslate } from '../../components/text-translate';
+import { publicTranslation } from '../public-terms';
 import { ApiError, translateText } from '../api';
 
 jest.mock('../api', () => ({ ApiError: class extends Error {}, translateText: jest.fn() }));
@@ -66,4 +67,26 @@ test('a repeat skips debounce and the gateway until the session changes', async 
   await type('Hello');
   await wait();
   expect(translateText).toHaveBeenCalledTimes(3);
+});
+
+test('approved public terms translate locally in both directions without guessing aliases', () => {
+  expect(publicTranslation('train station', 'en', 'fr')?.translation).toBe('gare');
+  expect(publicTranslation('gare', 'fr', 'en')?.translation).toBe('train station');
+  expect(publicTranslation('train', 'en', 'fr')).toBeUndefined();
+  expect(publicTranslation('gare', null, 'en')).toBeUndefined();
+  expect(publicTranslation('gare', 'fr', 'fr')).toBeUndefined();
+  expect(publicTranslation('gare 12', 'fr', 'en')).toBeUndefined();
+});
+
+test('swapping an exact travel term skips the network and displays the source', async () => {
+  jest.useFakeTimers();
+  jest.mocked(translateText).mockResolvedValueOnce({ detected: 'en', translation: 'gare', romanized: '', sourceRomanized: '', alternatives: [] });
+  await render(<TextTranslate mine="en" partner="fr" bottom={0} />);
+  await fireEvent.changeText(screen.getByLabelText('Text to translate'), 'train station');
+  await act(async () => { await jest.advanceTimersByTimeAsync(701); });
+  await fireEvent.press(screen.getByRole('button', { name: 'Swap languages' }));
+  await act(async () => { await jest.advanceTimersByTimeAsync(701); });
+  expect(screen.getByText('Travel glossary · available offline')).toBeTruthy();
+  expect(screen.getByText('train station')).toBeTruthy();
+  expect(translateText).toHaveBeenCalledTimes(1);
 });

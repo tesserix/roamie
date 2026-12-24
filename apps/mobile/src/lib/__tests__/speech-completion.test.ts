@@ -1,3 +1,5 @@
+import { File, Paths } from 'expo-file-system';
+import { publicVoice } from '../public-voice';
 import { afterEach, expect, jest, test } from '@jest/globals';
 import * as Speech from 'expo-speech';
 import { synthesizeSpeech } from '../api';
@@ -7,7 +9,19 @@ import { speak, stopSpeaking } from '../voice';
 jest.mock('expo-speech', () => ({ stop: jest.fn(async () => {}), speak: jest.fn(), getAvailableVoicesAsync: jest.fn(async () => [{ identifier: 'english', language: 'en-US' }]) }));
 jest.mock('../api', () => ({ synthesizeSpeech: jest.fn() }));
 jest.mock('expo-audio', () => ({ createAudioPlayer: jest.fn(), setIsAudioActiveAsync: jest.fn(async () => {}), setAudioModeAsync: jest.fn(async () => {}) }));
-jest.mock('expo-file-system', () => ({ Paths: { cache: 'file:///cache/' }, File: class { uri = 'file:///cache/speech.wav'; exists = true; write() {} delete() {} } }));
+jest.mock('expo-file-system', () => {
+  const files = new Set<string>();
+  return { Paths: { cache: 'file:///cache/', availableDiskSpace: 100_000_000 }, File: class {
+    uri: string;
+    constructor(base: string, name: string) { this.uri = base + name; }
+    get exists() { return files.has(this.uri); }
+    get size() { return 100; }
+    get modificationTime() { return Date.now(); }
+    write() { files.add(this.uri); }
+    delete() { files.delete(this.uri); }
+    moveSync(file: { uri: string }) { this.delete(); this.uri = file.uri; files.add(this.uri); }
+  } };
+});
 afterEach(() => { stopSpeaking(); jest.clearAllMocks(); });
 
 test('speech finishes only after playback completes, so listening cannot restart early', async () => {
@@ -264,4 +278,47 @@ test('a failed continuation never replays a spoken phrase or requests later phra
  expect(synthesizeSpeech).toHaveBeenCalledTimes(1);
  expect(play).toHaveBeenCalledTimes(1);
  expect(Speech.speak).not.toHaveBeenCalled();
+});
+
+test('repeated public studio clips replay from disk only after successful playback', async () => {
+  jest.mocked(synthesizeSpeech).mockResolvedValue({ data: 'UklGRg==', mimeType: 'audio/wav' });
+  let finish!: (status: { didJustFinish: boolean }) => void;
+  const player = { addListener: jest.fn((_event: string, callback: typeof finish) => { finish = callback; return { remove: jest.fn() }; }), play: jest.fn(), pause: jest.fn(), remove: jest.fn() };
+  jest.mocked(createAudioPlayer).mockReturnValue(player as never);
+  async function replay(text: string, gender: 'male' | 'female') {
+    const playback = speak(text, 'en', text, gender, true);
+    for (let i = 0; i < 24; i++) await Promise.resolve();
+    finish({ didJustFinish: true });
+    expect(await playback).toBe(true);
+  }
+  await replay('train station', 'female');
+  await replay('train station', 'female');
+  expect(synthesizeSpeech).toHaveBeenCalledTimes(1);
+  await replay('train station', 'male');
+  await replay('private message', 'female');
+  await replay('private message', 'female');
+  expect(synthesizeSpeech).toHaveBeenCalledTimes(4);
+});
+
+test('voice slots evict old clips and ignore large files or low storage', () => {
+  const clip = () => {
+    const file = new File(Paths.cache, 'temp.wav');
+    file.write('data');
+    return file;
+  };
+  const station = () => publicVoice('gare', 'fr', 'male');
+  const tickets = () => publicVoice('guichet', 'fr', 'male');
+  expect(station()?.retain?.(clip())).toBe(true);
+  expect(station()?.hit).toBeDefined();
+  expect(tickets()?.retain?.(clip())).toBe(true);
+  expect(station()?.hit).toBeUndefined();
+  const big = clip();
+  Object.defineProperty(big, 'size', { value: 128 * 1024 + 1 });
+  expect(station()?.retain?.(big)).toBeUndefined();
+  const space = Paths.availableDiskSpace;
+  try {
+    Object.defineProperty(Paths, 'availableDiskSpace', { value: 1024, configurable: true });
+    expect(station()?.retain?.(clip())).toBeUndefined();
+    expect(tickets()?.hit).toBeDefined();
+  } finally { Object.defineProperty(Paths, 'availableDiskSpace', { value: space }); }
 });
