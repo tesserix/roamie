@@ -3375,3 +3375,24 @@ async fn rate_limit_allows_paired_turns_and_speech_without_charging_auth_failure
         }
     }
 }
+
+#[test]
+fn application_has_no_direct_cloud_model_endpoints() {
+    for source in [
+        include_str!("gemini.rs"),
+        include_str!("translation.rs"),
+        include_str!("main.rs"),
+    ] {
+        for forbidden in [
+            "aiplatform.googleapis.com",
+            "translation.googleapis.com",
+            "gcp_auth::provider",
+            "bedrock-runtime.",
+        ] {
+            assert!(
+                !source.contains(forbidden),
+                "AI traffic must pass through the gateway: {forbidden}"
+            );
+        }
+    }
+}

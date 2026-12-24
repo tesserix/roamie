@@ -694,7 +694,7 @@ async fn platform_typed_conversation() {
     assert!(gateway.is_platform());
     let ai = Gemini::with_gateway(gateway.clone());
     let review = crate::decisions::Jev::with_gateway(gateway);
-    let translator = crate::translation::Translation::new(reqwest::Client::new(), "unused");
+    let translator = crate::translation::Translation::new(None);
     let req: TurnRequest = serde_json::from_value(json!({
         "mine":"en","partner":"hi","text":"How much is a train ticket?"
     }))

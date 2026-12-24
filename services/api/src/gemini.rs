@@ -1,12 +1,16 @@
+#[cfg(test)]
 use std::sync::Arc;
 
+#[cfg(test)]
 use gcp_auth::TokenProvider;
 use serde::de::DeserializeOwned;
+#[cfg(test)]
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::error::{Error, Result};
 
+#[cfg(test)]
 const SCOPES: &[&str] = &["https://www.googleapis.com/auth/cloud-platform"];
 
 /// The gateway route that pins Roamie's structured model.
@@ -18,6 +22,7 @@ pub struct Gemini {
 }
 
 enum Transport {
+    #[cfg(test)]
     Vertex {
         http: reqwest::Client,
         auth: Arc<dyn TokenProvider>,
@@ -32,7 +37,8 @@ impl std::fmt::Debug for Gemini {
             .field(
                 "transport",
                 &match &self.transport {
-                    Transport::Vertex { .. } => "vertex-development",
+                    #[cfg(test)]
+                    Transport::Vertex { .. } => "test-fixture",
                     Transport::Gateway(_) => "roamie-gateway",
                 },
             )
@@ -40,23 +46,27 @@ impl std::fmt::Debug for Gemini {
     }
 }
 
+#[cfg(test)]
 #[derive(Deserialize)]
 struct Response {
     #[serde(default)]
     candidates: Vec<Candidate>,
 }
 
+#[cfg(test)]
 #[derive(Deserialize)]
 struct Candidate {
     content: Option<Content>,
 }
 
+#[cfg(test)]
 #[derive(Deserialize)]
 struct Content {
     #[serde(default)]
     parts: Vec<Part>,
 }
 
+#[cfg(test)]
 #[derive(Deserialize)]
 struct Part {
     text: Option<String>,
@@ -67,21 +77,7 @@ impl Gemini {
         matches!(&self.transport, Transport::Gateway(gateway) if gateway.is_platform())
     }
 
-    pub async fn new(
-        http: reqwest::Client,
-        project: &str,
-        location: &str,
-        model: &str,
-    ) -> Result<Self> {
-        let host = if location == "global" {
-            "aiplatform.googleapis.com".to_string()
-        } else {
-            format!("{location}-aiplatform.googleapis.com")
-        };
-        let url = format!("https://{host}/v1/projects/{project}/locations/{location}/publishers/google/models/{model}:generateContent");
-        Ok(Self::with_auth(http, url, gcp_auth::provider().await?))
-    }
-
+    #[cfg(test)]
     pub fn with_auth(http: reqwest::Client, url: String, auth: Arc<dyn TokenProvider>) -> Self {
         Self {
             transport: Transport::Vertex { http, auth, url },
@@ -131,6 +127,7 @@ impl Gemini {
                     )
                     .await?
             }
+            #[cfg(test)]
             Transport::Vertex { http, auth, url } => {
                 let speech_url = url.rsplit_once("/models/").map_or_else(
                     || url.to_owned(),
@@ -166,53 +163,54 @@ impl Gemini {
         parts: Vec<Value>,
         schema: Value,
     ) -> Result<T> {
-        let (http, auth, url) = match &self.transport {
-            Transport::Gateway(gateway) => {
-                return gateway_json(gateway, system, parts, schema).await
+        match &self.transport {
+            Transport::Gateway(gateway) => gateway_json(gateway, system, parts, schema).await,
+            #[cfg(test)]
+            Transport::Vertex { http, auth, url } => {
+                let token = auth.token(SCOPES).await?;
+                let body = json!({
+                    "systemInstruction": { "parts": [{ "text": system }] },
+                    "contents": [{ "role": "user", "parts": parts }],
+                    "generationConfig": {
+                        "temperature": 0.2,
+                        "responseMimeType": "application/json",
+                        "responseSchema": schema,
+                        "thinkingConfig": { "thinkingBudget": 0 }
+                    }
+                });
+                let res = http
+                    .post(url)
+                    // Multi-day plans take longer than the shared 25s client budget; stays inside the 60s route timeout.
+                    .timeout(std::time::Duration::from_secs(45))
+                    .bearer_auth(token.as_str())
+                    .json(&body)
+                    .send()
+                    .await?;
+                let status = res.status();
+                if !status.is_success() {
+                    return Err(Error::Upstream(format!("gemini {status}")));
+                }
+                let mut res = res;
+                let mut bytes = Vec::new();
+                while let Some(chunk) = res.chunk().await? {
+                    if bytes.len() + chunk.len() > 2 * 1024 * 1024 {
+                        return Err(Error::Upstream("gemini response too large".into()));
+                    }
+                    bytes.extend_from_slice(&chunk);
+                }
+                let reply: Response = serde_json::from_slice(&bytes)
+                    .map_err(|_| Error::Upstream("invalid gemini response".into()))?;
+                let text = reply
+                    .candidates
+                    .into_iter()
+                    .next()
+                    .and_then(|c| c.content)
+                    .and_then(|c| c.parts.into_iter().find_map(|p| p.text))
+                    .ok_or_else(|| Error::Upstream("gemini returned no content".into()))?;
+                serde_json::from_str(&text)
+                    .map_err(|e| Error::Upstream(format!("gemini json: {e}")))
             }
-            Transport::Vertex { http, auth, url } => (http, auth, url),
-        };
-        let token = auth.token(SCOPES).await?;
-        let body = json!({
-            "systemInstruction": { "parts": [{ "text": system }] },
-            "contents": [{ "role": "user", "parts": parts }],
-            "generationConfig": {
-                "temperature": 0.2,
-                "responseMimeType": "application/json",
-                "responseSchema": schema,
-                "thinkingConfig": { "thinkingBudget": 0 }
-            }
-        });
-        let res = http
-            .post(url)
-            // Multi-day plans take longer than the shared 25s client budget; stays inside the 60s route timeout.
-            .timeout(std::time::Duration::from_secs(45))
-            .bearer_auth(token.as_str())
-            .json(&body)
-            .send()
-            .await?;
-        let status = res.status();
-        if !status.is_success() {
-            return Err(Error::Upstream(format!("gemini {status}")));
         }
-        let mut res = res;
-        let mut bytes = Vec::new();
-        while let Some(chunk) = res.chunk().await? {
-            if bytes.len() + chunk.len() > 2 * 1024 * 1024 {
-                return Err(Error::Upstream("gemini response too large".into()));
-            }
-            bytes.extend_from_slice(&chunk);
-        }
-        let reply: Response = serde_json::from_slice(&bytes)
-            .map_err(|_| Error::Upstream("invalid gemini response".into()))?;
-        let text = reply
-            .candidates
-            .into_iter()
-            .next()
-            .and_then(|c| c.content)
-            .and_then(|c| c.parts.into_iter().find_map(|p| p.text))
-            .ok_or_else(|| Error::Upstream("gemini returned no content".into()))?;
-        serde_json::from_str(&text).map_err(|e| Error::Upstream(format!("gemini json: {e}")))
     }
 }
 

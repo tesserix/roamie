@@ -128,28 +128,12 @@ async fn main() -> anyhow::Result<()> {
         None
     };
     anyhow::ensure!(
-        !runtime.ai || cfg!(debug_assertions) || gateway.is_some(),
-        "AI_GATEWAY_ORIGIN required in release builds"
+        !runtime.ai || gateway.is_some(),
+        "AI_GATEWAY_ORIGIN required when AI is enabled"
     );
-    let model = match &gateway {
-        Some(_) => gemini::GATEWAY_MODEL.to_owned(),
-        None => env_or("GEMINI_MODEL", "gemini-2.5-flash"),
-    };
-    let ai = if !runtime.ai {
-        None
-    } else if let Some(gateway) = gateway.clone() {
-        Some(gemini::Gemini::with_gateway(gateway))
-    } else {
-        gemini::Gemini::new(
-            http.clone(),
-            &env_or("GCP_PROJECT", "tesseracthub-480811"),
-            &env_or("VERTEX_LOCATION", "global"),
-            &model,
-        )
-        .await
-        .inspect_err(|_| tracing::warn!("development model credentials unavailable"))
-        .ok()
-    };
+    let model = gemini::GATEWAY_MODEL;
+    let ai = gateway.clone().map(gemini::Gemini::with_gateway);
+    let translation = translation::Translation::new(gateway.clone());
     let places = std::env::var("PLACES_API_KEY")
         .ok()
         .filter(|k| !k.is_empty())
@@ -175,13 +159,11 @@ async fn main() -> anyhow::Result<()> {
     let phrasebook = database
         .as_ref()
         .filter(|_| runtime.ai)
-        .map(|db| phrasebook::Phrasebook::new(db.pool.clone(), &model));
+        .map(|db| phrasebook::Phrasebook::new(db.pool.clone(), model));
     let audio = audio::Gate::new();
     audio
         .warm()
         .expect("speech detection runtime must initialize");
-    let translation =
-        translation::Translation::new(http.clone(), &env_or("GCP_PROJECT", "tesseracthub-480811"));
     let state = Arc::new(AppState {
         limits: rate_limit::Limits::new(),
         translation,
