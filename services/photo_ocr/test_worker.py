@@ -145,3 +145,13 @@ class WorkerTests(unittest.TestCase):
         result = process(EVENT, Mock(side_effect=[first, retry]), lambda _: None, Mock())
         self.assertEqual(result["document"]["pages"][0]["observations"], [paragraph])
         self.assertNotIn("focus_bounds", result["document"])
+
+    def test_photo_preparation_uses_a_bounded_image_only_process(self):
+        from unittest.mock import patch
+        from services.photo_ocr import worker
+        raw = b"P5\n2 1\n255\n\x00\xff"
+        with patch.object(worker.subprocess, "run", return_value=Mock(stdout=raw)) as run:
+            worker.prepare(PHOTO, "image/png", "6")
+            self.assertIn("/app/decode_photo.py", run.call_args.args[0])
+            self.assertLessEqual(run.call_args.kwargs["timeout"], 2.5)
+            self.assertEqual(run.call_args.kwargs["env"], {"PATH": "/usr/bin:/bin"})
