@@ -187,3 +187,34 @@ Obtain production approval before making live changes.
    and apply the approved identity plan, then re-plan and deploy the production
    API to pick up the updated SSM origin. Verify `/v1/auth/config` returns
    the branded authorize and token endpoints and retest both providers on both platforms.
+
+## Optional public glossary index
+
+The two SQL files under `vector/` are a one-time production database operation
+outside the portable SQLx migrations. Stock PostgreSQL environments do not have
+pgvector. The Roamie migration login cannot install this privileged RDS extension.
+Terraform still owns the network, deployment roles and database jobs. No change
+to the shared instance or application credentials is required.
+
+1. Run `bash infra/aws/production/vector/test.sh` against disposable PostgreSQL
+   17 with pgvector 0.8.1. Check approval, restore point, free space, target
+   database and role separation before production. Use the approved SSM
+   connection with full TLS verification and stop on errors.
+2. In `roamie_production` only, run `001-extension.sql` once as the RDS
+   administrator. Verify version 0.8.1 in schema `roamie_vector`. Run
+   `002-references.sql` once as `roamie_migration`. Each script is atomic.
+   If the second fails, verify the installed extension before retrying only
+   the missing step. Do not rerun database initialization.
+3. Check the index is valid, that the app cannot read the table directly,
+   and that the app can call `retrieval.similar_phrases` with an empty result
+   before loading data. Keep the existing translation path available.
+   Leave unused objects in place if retrieval is disabled.
+
+Only independently approved public glossary IDs and passage vectors belong
+here. Never copy customer phrases, transcripts or account identifiers. The
+index uses normalized 384-dimensional multilingual E5 small vectors with
+the revision in the table comment. Use a separate version for any model
+change. The query returns up to three candidate IDs for the requested language
+direction. Resolve and verify them against the approved catalogue before
+use. A candidate must never replace an exact translation. This migration
+does not ingest content or enable an embedding provider.
