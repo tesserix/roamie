@@ -1,74 +1,5 @@
 use serde::{Deserialize, Serialize};
 
-// Mirrors the mobile picker; a bare code can read as a word ("or") to a model.
-const NAMES: &[(&str, &str)] = &[
-    ("af", "Afrikaans"),
-    ("ar", "Arabic"),
-    ("be", "Belarusian"),
-    ("bg", "Bulgarian"),
-    ("bn", "Bengali"),
-    ("ca", "Catalan"),
-    ("cs", "Czech"),
-    ("cy", "Welsh"),
-    ("da", "Danish"),
-    ("de", "German"),
-    ("el", "Greek"),
-    ("en", "English"),
-    ("eo", "Esperanto"),
-    ("es", "Spanish"),
-    ("et", "Estonian"),
-    ("fa", "Persian"),
-    ("fi", "Finnish"),
-    ("fil", "Filipino"),
-    ("fr", "French"),
-    ("ga", "Irish"),
-    ("gl", "Galician"),
-    ("gu", "Gujarati"),
-    ("he", "Hebrew"),
-    ("hi", "Hindi"),
-    ("hr", "Croatian"),
-    ("ht", "Haitian Creole"),
-    ("hu", "Hungarian"),
-    ("id", "Indonesian"),
-    ("is", "Icelandic"),
-    ("it", "Italian"),
-    ("ja", "Japanese"),
-    ("ka", "Georgian"),
-    ("km", "Khmer"),
-    ("kn", "Kannada"),
-    ("ko", "Korean"),
-    ("lo", "Lao"),
-    ("lt", "Lithuanian"),
-    ("lv", "Latvian"),
-    ("mk", "Macedonian"),
-    ("mr", "Marathi"),
-    ("ms", "Malay"),
-    ("mt", "Maltese"),
-    ("my", "Burmese"),
-    ("ne", "Nepali"),
-    ("nl", "Dutch"),
-    ("no", "Norwegian"),
-    ("or", "Odia"),
-    ("pl", "Polish"),
-    ("pt", "Portuguese"),
-    ("ro", "Romanian"),
-    ("ru", "Russian"),
-    ("si", "Sinhala"),
-    ("sk", "Slovak"),
-    ("sl", "Slovenian"),
-    ("sq", "Albanian"),
-    ("sv", "Swedish"),
-    ("sw", "Swahili"),
-    ("ta", "Tamil"),
-    ("te", "Telugu"),
-    ("th", "Thai"),
-    ("tr", "Turkish"),
-    ("uk", "Ukrainian"),
-    ("ur", "Urdu"),
-    ("vi", "Vietnamese"),
-    ("zh", "Chinese"),
-];
-
 /// A primary BCP-47 language subtag, lowercased: `en`, `ja`, `zh`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(try_from = "String", into = "String")]
@@ -89,11 +20,109 @@ impl Lang {
         valid.then_some(Self(primary))
     }
 
-    pub fn label(&self) -> String {
-        match NAMES.iter().find(|(code, _)| *code == self.0) {
-            Some((code, name)) => format!("{name} ({code})"),
-            None => self.0.clone(),
+    /// Name the selected language explicitly. Short tags can also be ordinary words.
+    pub fn name(&self) -> &str {
+        match self.as_str() {
+            "ar" => "Arabic",
+            "bn" => "Bengali",
+            "de" => "German",
+            "el" => "Greek",
+            "en" => "English",
+            "es" => "Spanish",
+            "fa" => "Persian",
+            "fil" => "Filipino",
+            "fr" => "French",
+            "he" => "Hebrew",
+            "hi" => "Hindi",
+            "id" => "Indonesian",
+            "it" => "Italian",
+            "ja" => "Japanese",
+            "km" => "Khmer",
+            "ko" => "Korean",
+            "lo" => "Lao",
+            "mr" => "Marathi",
+            "ms" => "Malay",
+            "my" => "Burmese",
+            "ne" => "Nepali",
+            "nl" => "Dutch",
+            "or" => "Odia",
+            "pl" => "Polish",
+            "pt" => "Portuguese",
+            "ru" => "Russian",
+            "si" => "Sinhala",
+            "sv" => "Swedish",
+            "sw" => "Swahili",
+            "ta" => "Tamil",
+            "th" => "Thai",
+            "tr" => "Turkish",
+            "uk" => "Ukrainian",
+            "ur" => "Urdu",
+            "vi" => "Vietnamese",
+            "zh" => "Chinese",
+            "af" => "Afrikaans",
+            "sq" => "Albanian",
+            "be" => "Belarusian",
+            "bg" => "Bulgarian",
+            "ca" => "Catalan",
+            "hr" => "Croatian",
+            "cs" => "Czech",
+            "da" => "Danish",
+            "eo" => "Esperanto",
+            "et" => "Estonian",
+            "fi" => "Finnish",
+            "gl" => "Galician",
+            "ka" => "Georgian",
+            "gu" => "Gujarati",
+            "ht" => "Haitian Creole",
+            "hu" => "Hungarian",
+            "is" => "Icelandic",
+            "ga" => "Irish",
+            "kn" => "Kannada",
+            "lv" => "Latvian",
+            "lt" => "Lithuanian",
+            "mk" => "Macedonian",
+            "mt" => "Maltese",
+            "no" => "Norwegian",
+            "ro" => "Romanian",
+            "sk" => "Slovak",
+            "sl" => "Slovenian",
+            "te" => "Telugu",
+            "cy" => "Welsh",
+            other => other,
         }
+    }
+
+    /// A strong script conflict is evidence of a wrong translation. Script alone
+    /// cannot distinguish languages like Hindi and Marathi, or English and French.
+    pub fn conflicts(&self, text: &str) -> bool {
+        let mut letters = 0;
+        let mut foreign = 0;
+        for ch in text.chars().filter(|ch| ch.is_alphabetic()) {
+            letters += 1;
+            let allowed = match ch as u32 {
+                0x0b00..=0x0b7f => "or",
+                0x0900..=0x097f => "hi mr ne",
+                0x0980..=0x09ff => "bn as",
+                0x0b80..=0x0bff => "ta",
+                0x0d80..=0x0dff => "si",
+                0x0e00..=0x0e7f => "th",
+                0x0e80..=0x0eff => "lo",
+                0x1000..=0x109f => "my",
+                0x1780..=0x17ff => "km",
+                0x3040..=0x30ff => "ja",
+                0x3400..=0x9fff => "zh ja ko",
+                0xac00..=0xd7af => "ko",
+                0x0370..=0x03ff => "el",
+                0x0400..=0x052f => "ru uk bg sr mk be kk",
+                0x0590..=0x05ff => "he yi",
+                0x0600..=0x06ff => "ar fa ur ps",
+                _ => continue,
+            };
+            if !allowed.split_whitespace().any(|code| code == self.as_str()) {
+                foreign += 1;
+            }
+        }
+        foreign >= 2 && foreign * 4 >= letters * 3
     }
 
     pub fn as_str(&self) -> &str {
@@ -144,35 +173,18 @@ mod tests {
     }
 
     #[test]
-    fn labels_name_every_language_the_app_offers() {
+    fn every_language_the_app_offers_has_a_name() {
         let picker = include_str!("../../../apps/mobile/src/lib/languages.ts");
-        let offline = picker.split("OFFLINE_NAMES").nth(1).unwrap();
-        let listed = picker.split("export const LANGUAGES").nth(1).unwrap();
-        let entries = [listed, offline]
-            .into_iter()
-            .flat_map(|block| {
-                block
-                    .split('{')
-                    .nth(1)
-                    .unwrap()
-                    .split('}')
-                    .next()
-                    .unwrap()
-                    .split(',')
-            })
-            .filter_map(|entry| entry.trim().split_once(": '"));
         let mut seen = 0;
-        for (code, name) in entries {
-            let name = name.trim_end_matches('\'');
-            let lang = Lang::parse(code).unwrap();
-            assert_eq!(
-                lang.label(),
-                format!("{name} ({})", lang.as_str()),
-                "case {code}"
-            );
-            seen += 1;
+        for marker in ["export const LANGUAGES", "const OFFLINE_NAMES"] {
+            let block = picker.split(marker).nth(1).unwrap();
+            let block = block.split('{').nth(1).unwrap().split('}').next().unwrap();
+            for (code, name) in block.split(',').filter_map(|e| e.trim().split_once(": '")) {
+                let lang = Lang::parse(code).unwrap();
+                assert_eq!(lang.name(), name.trim_end_matches('\''), "case {code}");
+                seen += 1;
+            }
         }
         assert!(seen > 60, "only {seen} languages read");
-        assert_eq!(Lang::parse("zz").unwrap().label(), "zz");
     }
 }

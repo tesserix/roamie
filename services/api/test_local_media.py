@@ -3,6 +3,7 @@ import json
 import pathlib
 import subprocess
 import sys
+import tempfile
 import unittest
 import wave
 
@@ -48,6 +49,25 @@ class MediaTests(unittest.TestCase):
                 self.assertEqual(line["reading_order"], i)
                 for point in line["polygon"]["points"]:
                     self.assertTrue(0 <= point["x"] <= 1 and 0 <= point["y"] <= 1)
+
+    def test_photo_source_hints_select_installed_recognizers(self):
+        for language, model in [("or", "ori"), ("vi", "vie"), ("mr", "mar"), ("auto", "osd")]:
+            self.assertIn(model, subprocess.check_output(["tesseract", "--list-langs"], text=True).splitlines())
+            result = run("ocr", "image/png", language, data=(ROOT / "testdata/sign.png").read_bytes())
+            self.assertEqual(result.returncode, 0)
+            self.assertIn("STATION", result.stdout.decode())
+
+    def test_rendered_vietnamese_and_odia_photos(self):
+        for source, font, phrase, expected in [
+            ("vi", "Noto Sans 42", "Xin chào Việt Nam", "Việt Nam"),
+            ("or", "Noto Sans Oriya 42", "ଓଡ଼ିଆ ଭାଷା ନମସ୍କାର", "ଭାଷା"),
+        ]:
+            with tempfile.TemporaryDirectory() as tmp:
+                photo = pathlib.Path(tmp) / "photo.png"
+                subprocess.run(["pango-view", "--no-display", "--margin=30", "--font", font, "--text", phrase, "--output", str(photo)], check=True)
+                result = run("ocr", "image/png", source, data=photo.read_bytes())
+                self.assertEqual(result.returncode, 0, source)
+                self.assertIn(expected, result.stdout.decode())
 
     def test_bad_input_never_returns_data(self):
         for args in [

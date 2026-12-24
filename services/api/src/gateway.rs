@@ -436,6 +436,8 @@ async fn verified_short_reply_reaches_studio_in_the_translated_language() {
                 assert!(audio["data"].as_str().unwrap().starts_with("SUQz"));
                 json!({"language":"en","transcript":"Yes","confidence":0.99,"speaker_voice":"higher"})
             } else if properties.get("translation").is_some() {
+                assert!(body["messages"][0]["content"].as_str().unwrap().contains("Hindi"));
+                assert!(!body["messages"][0]["content"].as_str().unwrap().contains("Odia"));
                 requests[1].fetch_add(1,Ordering::SeqCst);
                 json!({"translation":"हाँ","romanized":"haan","source_romanized":"","alternatives":[]})
             } else {
