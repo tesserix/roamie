@@ -51,7 +51,7 @@ jobs:
           bash scripts/ci/smoke-api.sh
           echo "digest=${digest}" >> "$GITHUB_OUTPUT"
 
-  # Kargo promotes only deploy-<sha7>, so the tag goes on the exact digest the smoke test passed.
+  # deploy-<sha7> goes only on the exact digest the smoke test passed.
   mark-deployable:
     if: github.ref == 'refs/heads/main'
     needs: verify-published
@@ -65,23 +65,10 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - id: gcp
-        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2
-        with:
-          workload_identity_provider: projects/849928263410/locations/global/workloadIdentityPools/github-pool/providers/github-provider
-          service_account: github-actions@tesseracthub-480811.iam.gserviceaccount.com
-          project_id: tesseracthub-480811
-          token_format: access_token
-          create_credentials_file: false
-      - name: Tag the verified digest and pull it through the Kargo mirror
+      - name: Tag the verified digest
         env:
           DIGEST: ${{ needs.verify-published.outputs.digest }}
-          GCP_TOKEN: ${{ steps.gcp.outputs.access_token }}
         run: |
           set -euo pipefail
           tag="deploy-${GITHUB_SHA::7}"
           docker buildx imagetools create --tag "ghcr.io/tesserix/roamie-api:${tag}" "ghcr.io/tesserix/roamie-api@${DIGEST}"
-          printf '%s' "$GCP_TOKEN" | docker login asia-south1-docker.pkg.dev -u oauth2accesstoken --password-stdin
-          mirror="asia-south1-docker.pkg.dev/tesseracthub-480811/ghcr-remote/tesserix/roamie-api:${tag}"
-          test "$(docker buildx imagetools inspect "$mirror" --format '{{.Manifest.Digest}}')" = "$DIGEST"
-          docker buildx imagetools create --tag "asia-south1-docker.pkg.dev/tesseracthub-480811/global/roamie-api:${tag}" "${mirror}@${DIGEST}"

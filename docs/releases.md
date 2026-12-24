@@ -8,10 +8,8 @@ from build contexts and publish immutable commit tags through existing workflows
 API compilation uses BuildKit dependency/target caches and copies only API source.
 
 **Release images** publishes and smoke-tests the API, then tags that exact digest
-`deploy-<sha7>` and pulls it through the `ghcr-remote` mirror. Kargo promotes only
-`deploy-*` tags, by digest, so every verified API release on `main` reaches prod
-without a manual step; an image that fails the smoke test is never tagged. Argo runs
-the image's `migrate` Job as a sync hook before the new pods roll.
+`deploy-<sha7>` on GHCR; an image that fails the smoke test is never tagged. The
+tag deploys nothing: production ships through **Roamie production API**.
 
 A `vX.Y.Z` tag must reference a main-branch commit and match the API, app config and
 mobile package versions. **Release record** runs full CI, verifies published API
