@@ -33,6 +33,8 @@ jobs:
           node-version: 22.19.0
       - run: npm ci && npm test
         working-directory: infra/aws
+      - name: Verify isolated pgvector migration and runtime grants
+        run: bash infra/aws/production/vector/test.sh
       - name: Verify bootstrap against isolated Postgres
         run: |
           python3 -m venv /tmp/roamie-uv
