@@ -57,7 +57,6 @@ test.each([
   ['/v1/memories/render', 'POST', { title: 'private', durationSeconds: 60 }, 'memory_video_created', { seconds: 60 }],
   ['/v1/nearby?lat=1&lng=2&kind=food&diet=', 'GET', undefined, 'nearby_searched', { kind: 'food' }],
   ['/v1/talk/speech', 'POST', { text: 'secret words', language: 'French' }, 'speech_generated', { language: 'French' }],
-  ['/v1/auth/deletion-request', 'POST', {}, 'account_deletion_requested', {}],
   ['/v1/destinations/search', 'POST', { query: 'private' }, 'destination_searched', {}],
   ['/v1/trip-manager', 'POST', { specialist: 'entry-guidance', request: { destination: 'private' } }, 'travel_advice_requested', { specialist: 'entry-guidance' }],
   ['/v1/trips/abc/planning', 'POST', { specialist: 'trip-planner', request: { destination: 'private' } }, 'travel_advice_requested', { specialist: 'trip-planner' }],

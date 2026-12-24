@@ -9,7 +9,7 @@ export type AppEvent =
   | 'translation_completed' | 'receipt_scanned' | 'statement_scanned' | 'trip_planned' | 'memory_video_created'
   | 'nearby_searched' | 'group_created' | 'group_joined' | 'group_changed'
   | 'speech_generated' | 'destination_searched' | 'travel_advice_requested' | 'travel_profile_saved'
-  | 'trip_created' | 'expense_added' | 'sos_call_started' | 'account_deletion_requested';
+  | 'trip_created' | 'expense_added' | 'sos_call_started';
 
 type Properties = Record<string, string | number | boolean>;
 let client: PostHog | null | undefined;
@@ -94,7 +94,6 @@ function eventFor(path: string, method: string, payload: Payload = {}): [AppEven
   if (route === '/v1/talk/speech') return ['speech_generated', pick({ language: code(payload.language) })];
   if (route === '/v1/trip-manager' || planning.test(route)) return ['travel_advice_requested', pick({ specialist: code(payload.specialist) })];
   if (route === '/v1/destinations/search') return ['destination_searched', {}];
-  if (route === '/v1/auth/deletion-request') return ['account_deletion_requested', {}];
   if (route === '/v1/receipts/extract') return ['receipt_scanned', {}];
   if (route === '/v1/statements/extract') return ['statement_scanned', {}];
   if (route === '/v1/trips/plan') return ['trip_planned', {}];

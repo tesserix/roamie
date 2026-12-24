@@ -10,6 +10,7 @@ import { session, type AuthConfig } from '../auth-client';
 jest.mock('@react-native-async-storage/async-storage', () => ({getItem:jest.fn(async()=>null),setItem:jest.fn(async()=>{})}));
 jest.mock('expo-secure-store', () => ({getItemAsync:jest.fn(async()=>null),setItemAsync:jest.fn(async()=>{}),deleteItemAsync:jest.fn(async()=>{})}));
 jest.mock('react-native-safe-area-context', () => ({useSafeAreaInsets:()=>({top:0,bottom:0,left:0,right:0})}));
+jest.mock('../store', () => ({useStore:()=>({clearAll:jest.fn()})}));
 jest.mock('expo-notifications', () => ({cancelAllScheduledNotificationsAsync:jest.fn(async()=>{})}));
 
 const config: AuthConfig = {provider: 'cognito', issuer: 'https://cognito-idp.ap-south-1.amazonaws.com/ap-south-1_ziaXoE5Ax', authorizationEndpoint: 'https://roamie-development-737498657979.auth.ap-south-1.amazoncognito.com/oauth2/authorize', tokenEndpoint: 'https://roamie-development-737498657979.auth.ap-south-1.amazoncognito.com/oauth2/token',clientIds:{ios:'ios',android:'android'},providers:{google:'Google',apple:'SignInWithApple'}};

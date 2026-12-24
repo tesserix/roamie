@@ -1,0 +1,15 @@
+# 0028 — Self-service account deletion
+
+Status: accepted 25 December 2026; replaces manual fulfilment in ADR 0017.
+
+`DELETE /v1/auth/account` removes postcards, then records, then the Cognito user.
+Each step is repeatable, so a failure is retried by the same request.
+
+- Records are erased by `erase_account`, a definer function limited to the
+  signed-in subject; the runtime role gains no delete rights of its own.
+- Shared trips keep their ledger; the leaver becomes "Former traveller".
+- Audit rows are pseudonymised, the one permitted change to them.
+- `erasure_followups` blocks re-creation and lists PostHog removals for support.
+
+Limits: PostHog removal is manual, Apple tokens are not revoked, and group
+itinerary free text is not rewritten.

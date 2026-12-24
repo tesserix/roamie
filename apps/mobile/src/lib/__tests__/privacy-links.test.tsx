@@ -8,19 +8,25 @@ jest.mock('@react-native-async-storage/async-storage', () => ({getItem:jest.fn(a
 jest.mock('expo/fetch', () => ({fetch:jest.fn()}));
 jest.mock('../auth-client', () => ({API_BASE:'https://roamie-api.tesserix.app',session:{current:()=>({sub:'alice'}),revision:()=>1,accessToken:async()=>'token'}}));
 
-beforeEach(() => { jest.restoreAllMocks(); jest.mocked(fetch).mockReset(); });
-test('account deletion is submitted in the app only after confirmation', async () => {
- const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
- jest.mocked(fetch).mockResolvedValue({ok:true,status:202,json:async()=>({id:'request-1',status:'pending',owner:'sales@tesserix.app',requestedAt:'2026-10-21T00:00:00Z',dueAt:'2026-11-20T00:00:00Z'})} as Awaited<ReturnType<typeof fetch>>);
+const mockClearAll = jest.fn(async () => {}), mockSignOut = jest.fn(async () => {});
+jest.mock('../store', () => ({useStore:()=>({clearAll:mockClearAll})}));
+jest.mock('../sign-out', () => ({signOut:()=>mockSignOut()}));
+
+beforeEach(() => { mockClearAll.mockClear(); mockSignOut.mockClear();  jest.restoreAllMocks(); jest.mocked(fetch).mockReset(); });
+const deleted = () => ({ok:true,status:200,json:async()=>({deleted:true})}) as Awaited<ReturnType<typeof fetch>>;
+async function confirmDeletion() {
+ await fireEvent.press(screen.getByRole('button',{name:'Delete my account'}));
+ await fireEvent.press(screen.getByRole('button',{name:'Delete permanently'}));
+}
+test('the account is deleted in the app only after confirmation', async () => {
+ jest.mocked(fetch).mockResolvedValue(deleted());
  await render(<PrivacyLinks />);
  await fireEvent.press(screen.getByRole('button', {name:'Delete my account'}));
  expect(fetch).not.toHaveBeenCalled();
- expect(screen.getByText(/within 30 days/)).toBeTruthy();
- await fireEvent.press(screen.getByRole('button', {name:'Request account deletion'}));
- await waitFor(()=>expect(screen.getByText('Deletion requested')).toBeTruthy());
- expect(fetch).toHaveBeenCalledWith('https://roamie-api.tesserix.app/v1/auth/deletion-request',expect.objectContaining({method:'POST',body:'{}',headers:expect.objectContaining({Authorization:'Bearer token'})}));
- expect(open).not.toHaveBeenCalled();
- expect(screen.queryByText('Account deleted')).toBeNull();
+ await fireEvent.press(screen.getByRole('button', {name:'Delete permanently'}));
+ await waitFor(()=>expect(mockSignOut).toHaveBeenCalled());
+ expect(mockClearAll).toHaveBeenCalled();
+ expect(fetch).toHaveBeenCalledWith('https://roamie-api.tesserix.app/v1/auth/account',expect.objectContaining({method:'DELETE',headers:expect.objectContaining({Authorization:'Bearer token'})}));
 });
 test('a failed link gives a usable support fallback without claiming a deletion happened', async () => {
  jest.spyOn(Linking, 'openURL').mockRejectedValue(new Error('unavailable'));
@@ -29,16 +35,15 @@ test('a failed link gives a usable support fallback without claiming a deletion 
  await waitFor(() => expect(screen.getByRole('alert').props.children).toContain('sales@tesserix.app'));
  expect(screen.queryByText('Account deleted')).toBeNull();
 });
-test('a failed deletion request stays retryable and never claims acceptance', async () => {
- jest.mocked(fetch).mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({ok:true,status:202,json:async()=>({id:'request-2',status:'pending',owner:'sales@tesserix.app',requestedAt:'2026-10-21T00:00:00Z',dueAt:'2026-11-20T00:00:00Z'})} as Awaited<ReturnType<typeof fetch>>);
+test('a failed deletion stays retryable and keeps this phone signed in', async () => {
+ jest.mocked(fetch).mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(deleted());
  await render(<PrivacyLinks />);
- await fireEvent.press(screen.getByRole('button',{name:'Delete my account'}));
- await fireEvent.press(screen.getByRole('button',{name:'Request account deletion'}));
+ await confirmDeletion();
  await waitFor(()=>expect(screen.getByRole('alert').props.children).toContain('offline'));
- expect(screen.queryByText('Deletion requested')).toBeNull();
- await fireEvent.press(screen.getByRole('button',{name:'Request account deletion'}));
- await waitFor(()=>expect(screen.getByText('Deletion requested')).toBeTruthy());
- expect(fetch).toHaveBeenCalledTimes(2);
+ expect(mockClearAll).not.toHaveBeenCalled();
+ expect(mockSignOut).not.toHaveBeenCalled();
+ await fireEvent.press(screen.getByRole('button',{name:'Delete permanently'}));
+ await waitFor(()=>expect(mockSignOut).toHaveBeenCalled());
 });
 test('keeping an account cancels the confirmation without a request', async () => {
  await render(<PrivacyLinks />);

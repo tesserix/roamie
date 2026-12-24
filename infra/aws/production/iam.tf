@@ -3,6 +3,8 @@ locals {
     api = [
       { Action = ["lambda:InvokeFunction"], Resource = concat([local.embedding_arn], var.ocr_image == null ? [] : ["arn:aws:lambda:ap-south-1:838547582458:function:roamie-production-photo-ocr"]) },
       { Action = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], Resource = ["arn:aws:s3:::${aws_s3_bucket.cards.bucket}/postcards/*"] },
+      { Action = ["s3:ListBucket"], Resource = [aws_s3_bucket.cards.arn], Condition = { StringLike = { "s3:prefix" = "postcards/*" } } },
+      { Action = ["cognito-idp:ListUsers", "cognito-idp:AdminDeleteUser"], Resource = ["arn:aws:cognito-idp:ap-south-1:838547582458:userpool/${local.settings.pool}"] },
       { Action = ["sts:AssumeRole"], Resource = ["arn:aws:iam::916521377677:role/roamie-production-gateway-reader"] },
       { Action = ["ssm:GetParameter"], Resource = ["${local.param}/runtime-password", "arn:aws:ssm:ap-south-1:838547582458:parameter/roamie/production/places/api-key"] },
       { Action = ["ec2:CreateNetworkInterface", "ec2:DescribeNetworkInterfaces", "ec2:DescribeSubnets", "ec2:DeleteNetworkInterface", "ec2:AssignPrivateIpAddresses", "ec2:UnassignPrivateIpAddresses"], Resource = ["*"] },
