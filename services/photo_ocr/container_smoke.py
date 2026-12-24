@@ -28,3 +28,16 @@ for source in ("auto", "or"):
     text = " ".join(lines)
     print("synthetic dark paragraph", source, result["status"], len(text), flush=True)
     assert "ଭାଷା" in text and sum("\u0b00" <= c <= "\u0b7f" for c in text) > 30
+
+for source in ("auto", "or"):
+    image = pathlib.Path("/tmp-light.jpg").read_bytes()
+    request = dict(owner="f"*64, source=source, mime="image/jpeg",
+                   data=base64.b64encode(image).decode())
+    result = worker.process(request, worker.recognize, cache.get, cache.__setitem__)
+    lines = [item for page in result.get("document", {}).get("pages", [])
+             for item in page["observations"]]
+    text = " ".join(item["text"] for item in lines)
+    print("synthetic light paragraph", source, result["status"], len(text), flush=True)
+    assert "Search" not in text and "Share" not in text
+    assert "ଭାଷା" in text and sum("\u0b00" <= c <= "\u0b7f" for c in text) >= 80
+    assert all(.15 < point["y"] < .85 for line in lines for point in line["polygon"]["points"])

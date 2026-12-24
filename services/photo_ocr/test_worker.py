@@ -87,3 +87,27 @@ class WorkerTests(unittest.TestCase):
             self.assertEqual(reader.call_args.kwargs["input"], PHOTO)
             self.assertIn("image/png", reader.call_args.args[0])
             self.assertLessEqual(reader.call_args.kwargs["timeout"], 6.5)
+
+    def test_fragmented_noise_and_wrong_script_never_reach_cache(self):
+        for source, texts in [('auto', ['€ #', '8 e', 'Judge', 'a']), ('or', ['Judge'])]:
+            noise = dict(pages=[dict(observations=[dict(text=t, confidence=.92) for t in texts])])
+            put = Mock()
+            result = process(EVENT | dict(source=source), Mock(return_value=noise), lambda _: None, put)
+            self.assertEqual(result['status'], 'unreadable')
+            put.assert_not_called()
+
+    def test_sparse_retry_does_not_replace_a_paragraph_with_navigation(self):
+        passage = dict(pages=[dict(observations=[
+            dict(text='ଓଡ଼ିଶା ଭାରତର ପୂର୍ବ ଉପକୂଳରେ ଅବସ୍ଥିତ । ଓଡ଼ିଆ ଭାଷା ଆମର ମାତୃଭାଷା ।', confidence=.15)
+        ])])
+        result = process(EVENT | dict(source='auto'), Mock(side_effect=[passage, GOOD]), lambda _: None, Mock())
+        self.assertEqual(result['document'], passage)
+
+    def test_locate_dense_rows_inside_a_screen_without_cutting_off_edges(self):
+        from services.photo_ocr.worker import paragraph_region
+        row = b'\xff' * 400
+        ink = b'\xff' * 40 + (b'\x00' * 4 + b'\xff' * 4) * 40 + b'\xff' * 40
+        image = row * 10 + ink * 5 + row * 60 + (ink * 12 + row * 8) * 4 + row * 45
+        top, bottom = paragraph_region(image, 400, 200)
+        self.assertTrue(15 < top <= 75 and 147 <= bottom < 200)
+        self.assertEqual(paragraph_region(row * 200, 400, 200), (0, 200))

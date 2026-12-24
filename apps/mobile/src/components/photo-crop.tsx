@@ -1,5 +1,5 @@
 import { Image } from 'expo-image';
-import { useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { PanResponder, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 
 import { Button, Chip } from '@/components/ui';
@@ -20,18 +20,27 @@ export function PhotoCrop({ image, bottom, cancel, apply }: Props) {
   const scale = Math.min((screen.width - 56) / image.width, (screen.height * 0.44) / image.height);
   const w = image.width * scale;
   const h = image.height * scale;
-  const [box, setBox] = useState<Selection>({ left: 0.05, right: 0.95, top: 0.1, bottom: 0.9 });
+  const [box, setBox] = useState<Selection>(whole);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
-  const start = useRef(box);
+
   const left = box.left * w, top = box.top * h, right = box.right * w, end = box.bottom * h;
   // A responder owns the gesture state for its whole drag, across renders.
   const gestures = useMemo(() => {
-    const drag = (handle: Handle) => PanResponder.create({
-      onStartShouldSetPanResponder: () => !busy,
-      onPanResponderMove: (_, gesture) => setBox(adjust(start.current, handle, gesture.dx / w, gesture.dy / h)),
-      onPanResponderTerminationRequest: () => false,
-    }).panHandlers;
+    const drag = (handle: Handle) => {
+      let dx = 0, dy = 0;
+      return PanResponder.create({
+        onStartShouldSetPanResponder: () => !busy,
+        onPanResponderGrant: () => { dx = 0; dy = 0; },
+        onPanResponderMove: (_, gesture) => {
+          const x = (gesture.dx - dx) / w, y = (gesture.dy - dy) / h;
+          dx = gesture.dx;
+          dy = gesture.dy;
+          setBox(current => adjust(current, handle, x, y));
+        },
+        onPanResponderTerminationRequest: () => false,
+      }).panHandlers;
+    };
     return { move: drag('move'), tl: drag('tl'), tr: drag('tr'), bl: drag('bl'), br: drag('br') };
   }, [busy, w, h]);
 
@@ -46,7 +55,7 @@ export function PhotoCrop({ image, bottom, cancel, apply }: Props) {
     <ScrollView contentContainerStyle={{ padding: space.md, gap: space.md, paddingBottom: bottom }}>
       <Text accessibilityRole="header" style={[font.headline, { color: c.text }]}>Crop photo</Text>
       <Text style={[font.body, { color: c.muted }]}>Drag the corners around the text. Drag inside to move the selection.</Text>
-      <View onTouchStart={() => { start.current = box; }} style={{ width: w, height: h, alignSelf: 'center', marginVertical: 18 }}>
+      <View style={{ width: w, height: h, alignSelf: 'center', marginVertical: 18 }}>
         <Image source={{ uri: image.uri }} style={StyleSheet.absoluteFill} contentFit="contain" accessibilityLabel="Photo to crop" />
         <View style={[styles.shade, { top: 0, height: top, width: w }]} />
         <View style={[styles.shade, { top: end, bottom: 0, width: w }]} />

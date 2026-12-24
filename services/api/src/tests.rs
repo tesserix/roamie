@@ -3767,3 +3767,18 @@ async fn vietnamese_photo_uses_the_requested_output_language() {
         assert_eq!(calls.load(Ordering::SeqCst), 1);
     }
 }
+
+#[tokio::test]
+async fn odia_photo_rejects_unrelated_latin_fragments_before_translation() {
+    let ocr = ocr_service("accepted", json!([observation("Judge", 0)])).await;
+    let mut photo = sign_photo();
+    photo["from"] = json!("or");
+    let (status, _) = call(
+        with_ocr(state("http://unused", "http://unused", None), &ocr),
+        "POST",
+        "/v1/signs/translate",
+        Some(photo),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+}

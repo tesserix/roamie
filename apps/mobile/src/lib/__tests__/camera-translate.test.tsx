@@ -17,7 +17,7 @@ jest.mock('expo-image-manipulator', () => {
     return context;
   } } };
 });
-jest.mock('../api', () => ({ ApiError: class extends Error {}, translateSign: jest.fn(async () => ({ detected: 'ja', gist: 'Exit', lines: [], reviewRequired: true })) }));
+jest.mock('../api', () => ({ ApiError: class extends Error {}, translateSign: jest.fn(async () => ({ detected: 'ja', gist: 'Exit', lines: [], reviewRequired: false })) }));
 jest.mock('../../components/ui', () => {
   const { Pressable, Text, View } = jest.requireActual<typeof import('react-native')>('react-native');
   const button = ({ label, onPress }: { label: string; onPress: () => void }) => <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress}><Text>{label}</Text></Pressable>;
@@ -25,8 +25,10 @@ jest.mock('../../components/ui', () => {
 });
 
 test('uncertain photo text asks the traveller to check the original', async () => {
+  jest.mocked(translateSign).mockResolvedValueOnce({ detected: 'ja', gist: 'Exit', lines: [], reviewRequired: true });
   await render(<CameraTranslate mine="en" bottom={0} />);
   await fireEvent.press(screen.getByRole('button', { name: 'Choose from photos' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Translate selection' }));
   expect(await screen.findByText('Some text is uncertain. Check the original photo before relying on this translation.')).toBeTruthy();
   expect(screen.getByText('Exit')).toBeTruthy();
 });
@@ -34,6 +36,7 @@ test('uncertain photo text asks the traveller to check the original', async () =
 test('an iPhone HEIC photo is read as an upright JPEG', async () => {
   await render(<CameraTranslate mine="en" bottom={0} />);
   await fireEvent.press(screen.getByRole('button', { name: 'Choose from photos' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Translate selection' }));
   expect(await screen.findByText('Exit')).toBeTruthy();
   expect(translateSign).toHaveBeenCalledWith('/9j/JPEG', 'image/jpeg', 'en', undefined, expect.any(AbortSignal));
 });
@@ -46,6 +49,7 @@ test('the Original chip swaps the translated overlay for the photo itself', asyn
   });
   await render(<CameraTranslate mine="en" bottom={0} />);
   await fireEvent.press(screen.getByRole('button', { name: 'Choose from photos' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Translate selection' }));
   expect(await screen.findAllByText('Chicken pho')).toHaveLength(2);
   await fireEvent.press(screen.getByRole('button', { name: 'Original' }));
   expect(screen.getAllByText('Chicken pho')).toHaveLength(1);
@@ -66,6 +70,7 @@ test('one Vietnamese photo can be read in English, Hindi and Odia without recapt
   await press('From · Detect language');
   await press('vi');
   await press('Choose from photos');
+  await press('Translate selection');
   await screen.findByText('Exit');
   expect(translateSign).toHaveBeenLastCalledWith('/9j/JPEG', 'image/jpeg', 'en', 'vi', expect.any(AbortSignal));
   for (const [before, next] of [['English', 'hi'], ['Hindi', 'or']]) {
@@ -83,6 +88,7 @@ test('a delayed result never replaces a newer language selection', async () => {
   await render(<CameraTranslate mine="en" bottom={0} />);
   const press = (name: string) => fireEvent.press(screen.getByRole('button', { name }));
   await press('Choose from photos');
+  await press('Translate selection');
   await screen.findByText('Reading the text…');
   await press('To · English');
   await press('hi');
@@ -100,6 +106,7 @@ test('camera reports the detected language, readable translation and AI explanat
   });
   await render(<CameraTranslate mine="en" bottom={0} />);
   await fireEvent.press(screen.getByRole('button', { name: 'Choose from photos' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Translate selection' }));
   expect(await screen.findByRole('button', { name: 'From · Odia (detected)' })).toBeTruthy();
   expect(screen.getByText('Odisha')).toBeTruthy();
   expect(screen.getByText('AI explanation')).toBeTruthy();
@@ -110,10 +117,10 @@ test.each(['Take a photo', 'Choose from photos'])('crop before upload with %s', 
   jest.mocked(translateSign).mockClear();
   await render(<CameraTranslate mine="en" bottom={0} />);
   const press = (name: string) => fireEvent.press(screen.getByRole('button', { name }));
-  await press('Crop before translating');
   await press(action);
   await screen.findByText('Crop photo');
   expect(translateSign).not.toHaveBeenCalled();
+  await fireEvent(screen.getByRole('adjustable', { name: 'Top left corner' }), 'accessibilityAction', { nativeEvent: { actionName: 'decrement' } });
   await press('Translate selection');
   await screen.findByText('Exit');
   expect(translateSign).toHaveBeenCalledWith('CROP', 'image/jpeg', 'en', undefined, expect.any(AbortSignal));
@@ -124,6 +131,7 @@ test('reuse only the same photo and direction, including after cancelling crop',
   await render(<CameraTranslate mine="en" bottom={0} />);
   const press = (name: string) => fireEvent.press(screen.getByRole('button', { name }));
   await press('Choose from photos');
+  await press('Translate selection');
   await screen.findByText('Exit');
   await press('To · English');
   await press('hi');
@@ -140,6 +148,7 @@ test('reuse only the same photo and direction, including after cancelling crop',
   await screen.findByText('Exit');
   expect(translateSign).toHaveBeenCalledTimes(3);
   await press('Photos');
+  await press('Translate selection');
   await screen.findByText('Exit');
   expect(translateSign).toHaveBeenCalledTimes(4);
 });
@@ -149,6 +158,7 @@ test('switching source or evicting an old direction needs a fresh translation', 
   await render(<CameraTranslate mine="en" bottom={0} />);
   const press = (name: string) => fireEvent.press(screen.getByRole('button', { name }));
   await press('Choose from photos');
+  await press('Translate selection');
   await screen.findByText('Exit');
   await press('From · Japanese (detected)');
   await press('vi');
@@ -166,10 +176,31 @@ test('cancel before upload leaves the photo private', async () => {
   jest.mocked(translateSign).mockClear();
   await render(<CameraTranslate mine="en" bottom={0} />);
   const press = (name: string) => fireEvent.press(screen.getByRole('button', { name }));
-  await press('Crop before translating');
   await press('Choose from photos');
   await screen.findByText('Crop photo');
   await press('Cancel');
   expect(screen.getByText('Choose from photos')).toBeTruthy();
   expect(translateSign).not.toHaveBeenCalled();
+});
+
+test('read the passage together and never reuse uncertain recognition', async () => {
+  const box = { x: 0, y: 0, w: 1, h: 0.1 };
+  jest.mocked(translateSign).mockClear().mockResolvedValueOnce({
+    detected: 'or', gist: 'A story', reviewRequired: true,
+    lines: [
+      { original: 'ଜଣେ', translation: 'An old man', romanized: '', box },
+      { original: 'ବୃଦ୍ଧ', translation: 'lived here.', romanized: '', box },
+    ],
+  });
+  await render(<CameraTranslate mine="en" bottom={0} />);
+  const press = (name: string) => fireEvent.press(screen.getByRole('button', { name }));
+  await press('Choose from photos');
+  await press('Translate selection');
+  expect(await screen.findByText('An old man lived here.')).toBeTruthy();
+  expect(screen.queryByText('An old man')).toBeNull();
+  await press('To · English');
+  await press('hi');
+  await press('To · Hindi');
+  await press('en');
+  expect(translateSign).toHaveBeenCalledTimes(3);
 });
