@@ -24,7 +24,7 @@ export async function cancelPlanning(trip:string,id:string):Promise<void> {
 }
 
 export async function startPlanning(profile:SavedTravelProfile,request:ManagerRequest,signal:AbortSignal,progress:(text:string)=>void,started?:(id:string)=>void):Promise<Advice> {
-  const job=await apiRequest<PlanningJob>(path(profile.trip_id),{profile:{trip_id:profile.trip_id,revision:profile.revision},specialist:'trip-planner',request},response=>response.json(),12000,signal);
+  const job=await apiRequest<PlanningJob>(path(profile.trip_id),{profile:{trip_id:profile.trip_id,revision:profile.revision},specialist:'trip-planner',request},response=>response.json(),28000,signal);
   return resumePlanning(profile,job,signal,progress,started);
 }
 

@@ -96,7 +96,31 @@ fn ranked(ids: &[Vec<String>], order: &[usize]) -> Result<Vec<Vec<String>>> {
     Ok(out)
 }
 
-fn options(days: &[Day], places: &[Vec<String>], limit: u64) -> Result<Vec<Value>> {
+fn restaurant_query(profile: &Value) -> String {
+    let mut terms = profile["diets"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| {
+            matches!(
+                s.as_str(),
+                "vegan" | "vegetarian" | "halal" | "kosher" | "jain"
+            )
+        })
+        .take(3)
+        .collect::<Vec<_>>();
+    terms.push("restaurants".into());
+    terms.join(" ")
+}
+
+fn options(
+    days: &[Day],
+    places: &[Vec<String>],
+    meals: &[Vec<String>],
+    limit: u64,
+) -> Result<Vec<Value>> {
     if !(10..=9_000_000_000_000).contains(&limit) {
         return Err(invalid());
     }
@@ -117,18 +141,45 @@ fn options(days: &[Day], places: &[Vec<String>], limit: u64) -> Result<Vec<Value
                 .get(day.stay)
                 .filter(|x| x.len() >= 3)
                 .ok_or(Error::Unavailable("Verified itinerary choices"))?;
+            let food = meals
+                .get(day.stay)
+                .filter(|x| x.len() >= 2)
+                .ok_or(Error::Unavailable("Restaurant choices"))?;
             let mut stops = Vec::new();
-            for (offset, time) in ["09:30", "13:00", "16:00"]
+            let transfer = i > 0 && days[i - 1].stay != day.stay;
+            for (offset, time) in ["09:30", "14:30", "16:45"]
                 .iter()
                 .take(tier + 1)
                 .enumerate()
             {
-                let id = &ids[(i * 3 + offset) % ids.len()];
-                stops.push(json!({"time":time,"minutes":90,"evidence_id":id,"note":"Check opening hours and admission before travelling."}));
+                if transfer && offset == 0 && tier > 0 {
+                    continue;
+                }
+                let time = if transfer && tier == 0 {
+                    "14:30"
+                } else {
+                    *time
+                };
+                let id = &ids[(i * (tier + 1) + offset) % ids.len()];
+                stops.push(json!({"kind":"sight","time":time,"minutes":90,"evidence_id":id,"note":if transfer {"Allow time to reach this destination. Check admission and hours."}else{"Check admission, hours and travel time."}}));
             }
+            for (offset, (kind, time)) in
+                [("lunch", "12:30"), ("dinner", "19:00")].iter().enumerate()
+            {
+                let id = &food[(i * 2 + offset + tier) % food.len()];
+                let note = if *kind == "lunch" {
+                    "Lunch · Confirm opening times and dietary needs directly."
+                } else {
+                    "Dinner · Check reservations, ingredients and allergens."
+                };
+                stops.push(
+                    json!({"kind":kind,"time":time,"minutes":75,"evidence_id":id,"note":note}),
+                );
+            }
+            stops.sort_by_key(|s| s["time"].as_str().unwrap_or_default().to_owned());
             schedule.push(json!({"date":day.date,"destination":day.destination,"stops":stops}));
         }
-        results.push(json!({"tier":code,"label":label,"summary":format!("{} suggested visit(s) per day. Budget allocations are spending limits, not quotes.",tier+1),
+        results.push(json!({"tier":code,"label":label,"summary":format!("Up to {} sights per day, plus lunch and dinner. Budget allocations are spending limits, not quotes.",tier+1),
             "accommodation_ids":[],"accommodation_guidance":"Check availability and rates directly with your accommodation.",
             "transport_guidance":"Confirm travel times between visits. Transit fares are not included as verified prices.",
             "budget":{"accommodation_minor":unit*4,"food_minor":unit*2,"activities_minor":unit*2,"transport_minor":unit,"contingency_minor":total-unit*9},"days":schedule}));
@@ -253,11 +304,31 @@ async fn run(state: &AppState, input: Request) -> Result<Value> {
         } else {
             vec![destination(&request)?]
         };
+        let mut sights = Vec::new();
+        let mut restaurants = Vec::new();
+        let food = restaurant_query(&profile);
+        if specialist == "trip-planner" {
+            limitations.push("Restaurant hours, availability, ingredients and allergy safety need direct confirmation.");
+        }
         for label in &destinations {
             let text = format!("{query} in {label}");
-            let row = trips::search_places_ranked(state, &text).await?;
+            let search = trips::search_places_ranked(state, &text);
+            if specialist == "trip-planner" {
+                let dining = format!("{food} in {label}");
+                let (places, meals) =
+                    tokio::try_join!(search, trips::search_places_ranked(state, &dining))?;
+                sights.push(places);
+                restaurants.push(meals);
+            } else {
+                sights.push(search.await?);
+            }
+        }
+        // The ranker expects one group per stay, sights followed by restaurants.
+        for mut row in sights.into_iter().chain(restaurants) {
+            let mut unique = std::collections::HashSet::new();
+            row.retain(|p| !p.maps_uri.is_empty() && unique.insert(p.id.clone()));
             let mut ids = Vec::new();
-            for place in row.into_iter().filter(|p| !p.maps_uri.is_empty()).take(6) {
+            for place in row.into_iter().take(if days.is_empty() { 6 } else { 10 }) {
                 ids.push(place.id.clone());
                 records.push(json!({"id":place.id,"name":place.name,"source_url":place.maps_uri,"maps_url":place.maps_uri,"observed_at":observed(),"location":{"latitude":place.lat,"longitude":place.lng},"cost_minor":null,"currency":null,"duration_seconds":null,"warnings":[]}));
             }
@@ -284,7 +355,8 @@ async fn run(state: &AppState, input: Request) -> Result<Value> {
         let limit = profile["budget_minor"]
             .as_u64()
             .ok_or_else(|| Error::Invalid("Set a trip budget to compare options.".into()))?;
-        response["trip_options"] = Value::Array(options(&days, &ordered, limit)?);
+        let (places, food) = ordered.split_at(ordered.len() / 2);
+        response["trip_options"] = Value::Array(options(&days, places, food, limit)?);
     }
     let second = Uuid::now_v7();
     let verdict: Verdict = ai.json(
@@ -311,6 +383,14 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn restaurant_query_only_uses_known_categories() {
+        assert_eq!(
+            restaurant_query(&json!({"diets":["Vegan","private medical detail"]})),
+            "vegan restaurants"
+        );
+        assert_eq!(restaurant_query(&json!({})), "restaurants");
+    }
+    #[test]
     fn plans_keep_dates_places_and_budget_bound_to_the_saved_profile() {
         let profile = json!({"start_date":"2027-01-20","end_date":"2027-01-21","budget_minor":30001,"currency":"AUD"});
         let request =
@@ -320,7 +400,11 @@ mod tests {
             vec!["a".into(), "b".into(), "c".into()],
             vec!["d".into(), "e".into(), "f".into()],
         ];
-        let plans = options(&days, &places, 30001).unwrap();
+        let food = vec![
+            vec!["r1".to_owned(), "r2".to_owned()],
+            vec!["r3".to_owned(), "r4".to_owned()],
+        ];
+        let plans = options(&days, &places, &food, 30001).unwrap();
         let mut previous = 0;
         for plan in plans {
             let total = plan["budget"]
@@ -331,16 +415,32 @@ mod tests {
                 .sum::<u64>();
             assert!(total > previous && total <= 30001);
             previous = total;
+            for (day, choices) in plan["days"].as_array().unwrap().iter().zip(&food) {
+                for meal in ["lunch", "dinner"] {
+                    let stop = day["stops"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .find(|s| s["kind"] == meal)
+                        .unwrap();
+                    assert!(choices.contains(&stop["evidence_id"].as_str().unwrap().to_owned()));
+                }
+            }
             assert_eq!(plan["days"][1]["destination"], "Pune");
             assert_eq!(plan["days"][0]["date"], "2027-01-20");
             assert!(places[1].contains(
-                &plan["days"][1]["stops"][0]["evidence_id"]
+                &plan["days"][1]["stops"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|s| s["kind"] == "sight")
+                    .unwrap()["evidence_id"]
                     .as_str()
                     .unwrap()
                     .to_string()
             ));
         }
-        assert!(options(&days, &[], 30001).is_err());
+        assert!(options(&days, &[], &food, 30001).is_err());
         assert!(itinerary(
             &profile,
             &json!({"stays":[{"destination":"Mumbai","days":14}]})

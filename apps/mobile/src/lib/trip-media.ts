@@ -73,7 +73,7 @@ export async function exportTrip(account: string, trip: Trip, kind: 'itinerary' 
 }
 export async function shareFile(uri: string, mimeType: string) {
   if (!(await Sharing.isAvailableAsync())) throw new Error('Sharing is not available on this device. Your file is saved in Roamie.');
-  await Sharing.shareAsync(uri, { mimeType, dialogTitle: 'Share your Roamie trip', UTI: mimeType === 'application/pdf' ? 'com.adobe.pdf' : mimeType === 'video/mp4' ? 'public.mpeg-4' : 'public.png' });
+  await Sharing.shareAsync(uri, { mimeType, dialogTitle: 'Share your Roamie trip', UTI: mimeType === 'application/pdf' ? 'com.adobe.pdf' : mimeType === 'video/mp4' ? 'public.mpeg-4' : mimeType === 'image/jpeg' ? 'public.jpeg' : 'public.png' });
 }
 export async function saveToPhotos(uri: string) {
   if (Platform.OS !== 'android' || Number(Platform.Version) < 29) {

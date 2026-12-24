@@ -69,3 +69,14 @@ test('explicit cancellation cancels the exact saved job',async()=>{
  expect(cancelPlanning).toHaveBeenCalledWith(trip.id,'job-cancel');
  expect(await screen.findByText('Cancelled. Your selected plan is unchanged.')).toBeTruthy();
 });
+
+test('a traveller can set a missing budget before comparing plans',async()=>{
+ jest.mocked(loadTravelProfile).mockResolvedValueOnce(null);
+ const current={...trip,budgetMinor:0};
+ jest.mocked(saveTravelProfile).mockResolvedValueOnce(saved);
+ jest.mocked(startPlanning).mockResolvedValueOnce(result);
+ await render(<TripManager trip={current} language="en" choose={async()=>{}}/>);
+ await fireEvent.changeText(await screen.findByLabelText('Trip spending limit (AUD)'),'600');
+ await fireEvent.press(screen.getByRole('button',{name:'Compare three trip options'}));
+ expect(saveTravelProfile).toHaveBeenLastCalledWith(trip.id,expect.objectContaining({budget_minor:60000}),null,expect.any(AbortSignal));
+});

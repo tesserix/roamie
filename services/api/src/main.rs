@@ -28,6 +28,7 @@ mod nearby;
 mod ocr;
 mod phrasebook;
 mod planning_jobs;
+mod postcards;
 mod privacy;
 mod rate_limit;
 mod receipts;
@@ -282,6 +283,17 @@ fn router(state: Arc<AppState>) -> Router {
         )
         .route("/reference/trip-styles", get(accounts::styles))
         .route("/trips/plan", post(trips::plan))
+        .route(
+            "/trips/{trip}/postcard",
+            get(postcards::load)
+                .put(postcards::save)
+                .delete(postcards::remove)
+                .layer(RequestBodyLimitLayer::new(1350000)),
+        )
+        .route(
+            "/memories/caption",
+            post(postcards::caption).layer(RequestBodyLimitLayer::new(4096)),
+        )
         .route("/memories/capabilities", post(memories::capabilities))
         .layer(timeout(60))
         .layer(axum::extract::DefaultBodyLimit::max(12 * 1024 * 1024))

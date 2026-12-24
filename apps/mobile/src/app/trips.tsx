@@ -21,6 +21,7 @@ import { CURRENCIES } from '@/data/currencies';
 import { applyReviewedPlan } from '@/lib/trip-manager';
 import { TripReadiness } from '@/components/trip-readiness';
 import { TripManager, PlanCard } from '@/components/trip-manager';
+import { DestinationCover, TripPostcard } from '@/components/trip-postcard';
 import { TripMemoryCard } from '@/components/trip-memory-card';
 import { font, radius, space, useColors } from '@/constants/theme';
 import { format, toMinor } from '@/lib/money';
@@ -202,8 +203,6 @@ function TripDetails({ trip, back }: { trip: Trip; back: () => void }) {
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}><Icon name="mappin.and.ellipse" size={18} color={c.accent} /><Text style={[font.body, { color: c.muted, flex: 1 }]}>{route}</Text></View>
         <Text style={[font.caption, { color: c.muted }]}>{dateLabel(trip.startDate, true)} – {dateLabel(trip.endDate, true)}</Text>
       </View>
-      <Button label={showManager?'Close trip manager':'Plan with my trip manager'} kind="secondary" onPress={()=>setShowManager(value=>!value)} />
-      {showManager?<TripManager trip={trip} language={profile?.language??'en'} choose={async managerPlan=>{await store.save(applyReviewedPlan(trip,managerPlan));setShowManager(false);}}/>:null}
       <View style={{ flexDirection: 'row', gap: 4, backgroundColor: c.surface, borderRadius: 18, padding: 4 }}>
         {([{ key: 'calendar', label: 'Your days' }, { key: 'memories', label: 'Memories' }] as const).map(option => <Pressable key={option.key} accessibilityRole="tab" accessibilityLabel={option.label} accessibilityState={{ selected: tab === option.key }} onPress={() => setTab(option.key)} style={({ pressed }) => ({ flex: 1, minHeight: 48, borderRadius: 14, alignItems: 'center', justifyContent: 'center', padding: 10, backgroundColor: tab === option.key ? c.accent : 'transparent', opacity: pressed ? 0.7 : 1 })}>
           <Text style={[font.body, { color: tab === option.key ? c.onAccent : c.muted, fontWeight: '600', textAlign: 'center' }]}>{option.label}</Text>
@@ -212,20 +211,14 @@ function TripDetails({ trip, back }: { trip: Trip; back: () => void }) {
       {busy && !(videoStage && tab === 'memories') ? <Card style={{ padding: 20, borderRadius: 24, gap: 14 }}><Text accessibilityRole="alert" style={[font.headline, { color: c.text }]}>{busy}</Text><Text style={[font.caption, { color: c.muted }]}>Keep Roamie open while this finishes.</Text><Button label="Cancel task" kind="secondary" onPress={() => controller.current?.abort()} /></Card> : null}
       {error ? <Card><Text accessibilityRole="alert" style={[font.body, { color: c.danger }]}>{error}</Text></Card> : null}
       {tab === 'calendar' ? <>
-        <TripReadiness key={trip.updatedAt} trip={trip} />
+        <View style={{gap:14}}>
+          <DestinationCover key={currentDestination} name={trip.stays?.find(stay=>stay.destination.label===currentDestination || stay.destination.name===currentDestination)?.destination.name ?? trip.destinationDetails?.name ?? currentDestination} photo={trip.photos[0]?.uri}/>
+          <Text accessibilityRole="header" style={[font.title,{color:c.text}]}>Your itinerary</Text>
+          <Text style={[font.body,{color:c.muted}]}>Compare three daily plans with sights, lunch, dinner and maps. Choose one to fill your calendar.</Text>
+          <Button label={showManager?'Close trip manager':'Plan my days'} disabled={!!busy} onPress={()=>setShowManager(value=>!value)} />
+      {showManager?<TripManager trip={trip} language={profile?.language??'en'} choose={async managerPlan=>{await store.save(applyReviewedPlan(trip,managerPlan));setShowManager(false);}}/>:null}
+        </View>
         {trip.managerPlan?<><Text style={[font.caption,{color:c.muted}]}>Original reviewed plan · Manual edits below are not re-reviewed. Refresh before booking.</Text><PlanCard option={trip.managerPlan.option} advice={trip.managerPlan.advice} currency={trip.managerPlan.currency}/></>:null}
-        <Card style={{ padding: 20, borderRadius: 24, gap: 18 }}>
-          <View style={{ flexDirection: 'row', gap: 20 }}>
-            <View style={{ flex: 1, gap: 4 }}><Text style={[font.caption, { color: c.muted }]}>Duration</Text><Text style={[font.headline, { color: c.text }]}>{trip.days.length} {trip.days.length === 1 ? 'day' : 'days'}</Text></View>
-            <View style={{ flex: 1, gap: 4 }}><Text style={[font.caption, { color: c.muted }]}>Travellers</Text><Text style={[font.headline, { color: c.text }]}>{trip.travellers} {trip.travellers === 1 ? 'person' : 'people'}</Text></View>
-          </View>
-          <View style={{ gap: 8, borderTopWidth: 1, borderTopColor: c.border, paddingTop: 16 }}>
-            {trip.budgetMinor > 0 && <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', justifyContent: 'space-between', gap: 8 }}><Text style={[font.body, { color: c.muted }]}>Trip budget</Text><Text style={[font.headline, { color: tripTotal(trip) > trip.budgetMinor ? c.danger : c.text }]}>{format(trip.budgetMinor, trip.currency)}</Text></View>}
-            <Text style={[font.caption, { color: c.muted }]}>{trip.days.some(d => d.stops.length) ? `Entered costs: ${format(tripTotal(trip), trip.currency)}${trip.days.some(d=>d.stops.some(s=>s.costUnknown)) ? "; some prices not verified" : " estimated"}` : 'No activities added yet.'}</Text>
-            <Text style={[font.caption, { color: c.muted }]}>Activity estimates exclude transport and accommodation.</Text>
-          </View>
-          <Button label="Compare three trip options" disabled={!!busy} onPress={()=>setShowManager(true)} />
-        </Card>
         <View style={{ gap: 16 }}>
           <Text accessibilityRole="header" style={[font.title, { color: c.text }]}>Explore each day</Text>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 10, paddingVertical: 2 }}>{trip.days.map((d, i) => <Pressable key={d.date} accessibilityRole="button" accessibilityLabel={`Day ${i + 1}, ${dateLabel(d.date, true)}`} accessibilityState={{ selected: day === i }} onPress={() => setDay(i)} style={({ pressed }) => ({ minWidth: 84, minHeight: 72, padding: 12, borderRadius: 16, alignItems: 'center', gap: 6, backgroundColor: day === i ? c.accent : c.surface, opacity: pressed ? 0.7 : 1 })}>
@@ -240,9 +233,23 @@ function TripDetails({ trip, back }: { trip: Trip; back: () => void }) {
           <View style={{ flexDirection: 'row', gap: 8 }}><Button label="Edit" kind="secondary" disabled={!!busy} onPress={() => setEditor(stop)} /><Button label="Remove" kind="secondary" disabled={!!busy} onPress={() => { void work('Saving…', () => store.save({ ...trip, days: trip.days.map((d, i) => i === day ? { ...d, stops: d.stops.filter(s => s.id !== stop.id) } : d) })); }} /></View>
         </Card>)}
         <Button label="Add a stop" kind="secondary" disabled={!!busy} onPress={() => setEditor('new')} /><Text style={[font.caption, { color: c.muted }]}>{trip.notice}</Text>
+        <Card style={{ padding: 20, borderRadius: 24, gap: 18 }}>
+          <View style={{ flexDirection: 'row', gap: 20 }}>
+            <View style={{ flex: 1, gap: 4 }}><Text style={[font.caption, { color: c.muted }]}>Duration</Text><Text style={[font.headline, { color: c.text }]}>{trip.days.length} {trip.days.length === 1 ? 'day' : 'days'}</Text></View>
+            <View style={{ flex: 1, gap: 4 }}><Text style={[font.caption, { color: c.muted }]}>Travellers</Text><Text style={[font.headline, { color: c.text }]}>{trip.travellers} {trip.travellers === 1 ? 'person' : 'people'}</Text></View>
+          </View>
+          <View style={{ gap: 8, borderTopWidth: 1, borderTopColor: c.border, paddingTop: 16 }}>
+            {trip.budgetMinor > 0 && <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', justifyContent: 'space-between', gap: 8 }}><Text style={[font.body, { color: c.muted }]}>Trip budget</Text><Text style={[font.headline, { color: tripTotal(trip) > trip.budgetMinor ? c.danger : c.text }]}>{format(trip.budgetMinor, trip.currency)}</Text></View>}
+            <Text style={[font.caption, { color: c.muted }]}>{trip.days.some(d => d.stops.length) ? `Entered costs: ${format(tripTotal(trip), trip.currency)}${trip.days.some(d=>d.stops.some(s=>s.costUnknown)) ? "; some prices not verified" : " estimated"}` : 'No activities added yet.'}</Text>
+            <Text style={[font.caption, { color: c.muted }]}>Activity estimates exclude transport and accommodation.</Text>
+          </View>
+
+        </Card>
+        <TripReadiness key={trip.updatedAt} trip={trip} />
       </> : <>
         <Card style={{ padding: 20, borderRadius: 24, gap: 14 }}><Text style={[font.title, { color: c.text }]}>Trip memories</Text><Text style={[font.body, { color: c.muted }]}>Choose 1–15 photos, add a few words, and make something worth keeping.</Text><Button label="Choose photos" disabled={!!busy} onPress={() => pick(false)} />{Platform.OS === 'ios' && <><Button label="Suggest from trip dates" kind="secondary" disabled={!!busy} onPress={() => pick(true)} /><Text style={[font.caption, { color: c.muted }]}>Suggestions use up to 300 accessible photos from your trip dates on this phone. Review them before saving.</Text></>}</Card>
         {suggested && <Card style={{ padding: 20, borderRadius: 24, gap: 14 }}><Text style={[font.headline, { color: c.text }]}>Your selection · {suggested.length} photos</Text><Button label="Use these photos" disabled={!!busy} onPress={() => { void work('Saving photos…', () => acceptPhotos(suggested)); }} /><Button label="Discard selection" kind="secondary" onPress={() => { deletePhotos(store.accountId, trip.id, suggested); pendingPhotos.current = []; setSuggested(null); }} /></Card>}
+        {!suggested && <TripPostcard key={trip.id} trip={trip} />}
         {trip.photos.length > 0 && !suggested && <Card>
           <Text style={[font.title, { color: c.text }]}>Make a memory video</Text>
           <Text style={[font.body, { color: c.muted }]}>Your favourite moments, a little motion, and a story to keep.</Text>
@@ -378,7 +385,7 @@ export default function Trips() {
             <Pressable accessibilityRole="button" accessibilityLabel={`Open ${item.title}`} onPress={() => setSelected(item.id)} style={({ pressed }) => ({ flex: 1, minHeight: 48, paddingHorizontal: 14, borderRadius: 14, backgroundColor: c.accentSoft, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, opacity: pressed ? 0.7 : 1 })}>
               <Text style={[font.body, { color: c.accent, fontWeight: '600' }]}>View trip</Text><Icon name="chevron.right" size={14} color={c.accent} />
             </Pressable>
-            <Pressable accessibilityRole="button" accessibilityLabel={`Delete ${item.title}`} onPress={() => Alert.alert('Delete this local trip?', 'This removes its itinerary and Roamie photo copies. Originals in Photos and files you shared stay where they are.', [{ text: 'Cancel', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: () => { void store.remove(item.id).then(() => { const folder = tripDirectory(store.accountId, item.id); if (folder.exists) folder.delete(); }).catch(() => Alert.alert('Could not finish deleting', 'Please try again. Some local copies may remain.')); } }])} style={({ pressed }) => ({ width: 48, minHeight: 48, borderRadius: 14, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.6 : 1 })}>
+            <Pressable accessibilityRole="button" accessibilityLabel={`Delete ${item.title}`} onPress={() => Alert.alert('Delete this local trip?', 'This removes the local itinerary and local copies. Delete any private postcard in Memories first or it will expire after 30 days. Originals stay in Photos.', [{ text: 'Cancel', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: () => { void store.remove(item.id).then(() => { const folder = tripDirectory(store.accountId, item.id); if (folder.exists) folder.delete(); }).catch(() => Alert.alert('Could not finish deleting', 'Please try again. Some local copies may remain.')); } }])} style={({ pressed }) => ({ width: 48, minHeight: 48, borderRadius: 14, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.6 : 1 })}>
               <Icon name="trash" size={20} color={c.muted} />
             </Pressable>
           </View>

@@ -92,7 +92,7 @@ export function validatePlanOptions(options: TripOption[] | undefined, profile: 
   }
 }
 
-export type ChosenPlan = { option:TripOption; advice:Advice; currency:string; profileRevision:string };
+export type ChosenPlan = { budgetMinor?:number; option:TripOption; advice:Advice; currency:string; profileRevision:string };
 
 export function restoreChosenPlan(value: unknown, trip: Trip): ChosenPlan | undefined {
   try {
@@ -117,14 +117,14 @@ export function applyReviewedPlan(trip: Trip, managerPlan: ChosenPlan): Trip {
   const dates = tripDates(trip.startDate,trip.endDate);
   if (managerPlan.option.days.map(day=>day.date).join(',')!==dates.join(',')) throw new Error('The plan dates changed. Ask your manager to refresh it.');
   let selected: Trip = {...trip,managerPlan,currency:managerPlan.currency,
-    budgetMinor:trip.currency===managerPlan.currency?trip.budgetMinor:0,
+    budgetMinor:managerPlan.budgetMinor??(trip.currency===managerPlan.currency?trip.budgetMinor:0),
     days:managerPlan.option.days.map(day=>({date:day.date,destination:day.destination,stops:[]})),
     notice:'Proposed visits and approximate budget allocations, not confirmed prices or bookings. Flights excluded. Later manual edits are not reviewed by your trip manager.'};
   managerPlan.option.days.forEach((day,index)=>day.stops.forEach(stop=>{
     const fact=byId.get(stop.evidence_id);
     if(!fact)throw new Error('A source is missing. Ask your manager to refresh the plan.');
     const priced=fact.cost_minor!==null && fact.currency===managerPlan.currency;
-    selected=updateStop(selected,index,{id:newId(),time:stop.time,minutes:stop.minutes,kind:'sight',title:fact.name.slice(0,120),
+    selected=updateStop(selected,index,{id:newId(),time:stop.time,minutes:stop.minutes,kind:'kind' in stop && (stop.kind==='lunch'||stop.kind==='dinner') ? stop.kind : 'sight',title:fact.name.slice(0,120),
       note:stop.note,costMinor:priced?fact.cost_minor!:0,costUnknown:!priced,transport:[],
       place:fact.location?{id:fact.id,name:fact.name,address:'',lat:fact.location.latitude,lng:fact.location.longitude,mapsUri:fact.maps_url??fact.source_url}:null});
   }));

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Linking, View } from 'react-native';
+import { ActivityIndicator, Alert, Linking, View } from 'react-native';
 import { Text, TextInput } from '@/components/typography';
 import { Button, Card, Chip } from './ui';
 import { font, useColors } from '@/constants/theme';
@@ -11,6 +11,7 @@ import type { Trip } from '@/lib/trips';
 export function TripManager({trip, language, choose}: {trip:Trip;language:string;choose:(plan:ChosenPlan)=>Promise<void>}) {
   const c = useColors();
   const [profile,setProfile] = useState<SavedTravelProfile|null>(null);
+  const [budget,setBudget]=useState("");
   const [preferences,setPreferences] = useState<TravelPreferences>(()=>initialPreferences(trip,language));
   const [prompt,setPrompt] = useState(`Plan ${trip.destination} for ${trip.travellers} travellers. ${trip.interests}`);
   const [specialist,setSpecialist] = useState<Specialist>('trip-planner');
@@ -25,7 +26,9 @@ export function TripManager({trip, language, choose}: {trip:Trip;language:string
     const task=new AbortController(); controller.current=task;
     loadTravelProfile(trip.id,task.signal).then(async saved=>{
       if(task.signal.aborted)return;
-      setProfile(saved); setPreferences(saved?.preferences ?? initialPreferences(trip,language)); setReady(true);
+      const initial=saved?.preferences ?? initialPreferences(trip,language);
+      setBudget(initial.budget_minor==null?'':String(initial.budget_minor/10**decimals(initial.currency)));
+      setProfile(saved); setPreferences(initial); setReady(true);
       if(saved) {
         setCancellable(true);setBusy('Checking your saved planning request…');
         const job=await loadPlanningJob(trip.id,task.signal);
@@ -60,9 +63,16 @@ export function TripManager({trip, language, choose}: {trip:Trip;language:string
         }
         exchange={exchange_amount_minor:amount,exchange_destination_currency:currency};
       }
-      const saved=await saveTravelProfile(trip.id,{...preferences, allergies:preferences.allergies.filter(Boolean),diets:preferences.diets.filter(Boolean),accessibility_requirements:preferences.accessibility_requirements.filter(Boolean),preferences:preferences.preferences.filter(Boolean)},profile?.revision??null,task.signal);
+      let limit=preferences.budget_minor;
+      if(specialist==='trip-planner') {
+        limit=toMinor(budget,preferences.currency);
+        if(!/^\d+(?:\.\d+)?$/.test(budget.trim()) || limit==null || !Number.isSafeInteger(limit) || limit<10 || limit>1e9 || (budget.trim().split('.')[1]?.length??0)>decimals(preferences.currency)) {
+          throw new Error('Enter a valid trip spending limit for the whole party.');
+        }
+      }
+      const saved=await saveTravelProfile(trip.id,{...preferences,budget_minor:limit, allergies:preferences.allergies.filter(Boolean),diets:preferences.diets.filter(Boolean),accessibility_requirements:preferences.accessibility_requirements.filter(Boolean),preferences:preferences.preferences.filter(Boolean)},profile?.revision??null,task.signal);
       if(task.signal.aborted)return;
-      setProfile(saved); setBusy(specialist==='trip-planner'?'Creating and reviewing three trip options…':'Your manager is reviewing your request…');
+      setProfile(saved); setPreferences(saved.preferences); setBusy(specialist==='trip-planner'?'Creating and reviewing three trip options…':'Your manager is reviewing your request…');
       const request=await buildManagerRequest(trip,prompt,specialist,task.signal);
       Object.assign(request,exchange);
       const result=specialist==='trip-planner'
@@ -75,15 +85,17 @@ export function TripManager({trip, language, choose}: {trip:Trip;language:string
   const field=(label:string,value:string,onChangeText:(value:string)=>void,multiline=false,keyboardType:'default'|'decimal-pad'='default')=><View style={{gap:6}}><Text style={[font.caption,{color:c.muted}]}>{label}</Text><TextInput accessibilityLabel={label} value={value} onChangeText={onChangeText} editable={ready&&!busy} multiline={multiline} keyboardType={keyboardType} maxLength={multiline?2000:400} style={{minHeight:48,padding:12,borderWidth:1,borderColor:c.border,borderRadius:12,color:c.text,backgroundColor:c.surface}} /></View>;
   return <View style={{gap:18}}>
     <Text accessibilityRole="header" style={[font.title,{color:c.text}]}>Your trip manager</Text>
-    <Text style={[font.body,{color:c.muted}]}>Compare budget, balanced and premium trips. Your manager checks each option against your saved preferences before you choose.</Text>
+    <Text style={[font.body,{color:c.muted}]}>Choose a focus, then review your preferences. Daily plans include local sights, lunch and dinner. Confirm dietary needs with each venue.</Text>
     {!ready&&!error?<ActivityIndicator accessibilityLabel="Loading travel preferences"/>:null}
     {ready?<>
+      <View style={{flexDirection:'row',flexWrap:'wrap',gap:8}}>{Object.entries(SPECIALISTS).map(([key,label])=><Chip key={key} label={label} selected={specialist===key} onPress={()=>{if(!busy){setSpecialist(key as Specialist);setAdvice(null);setPrompt(key==='trip-planner'?`Plan ${trip.destination} for ${trip.travellers} travellers. ${trip.interests}`:`Suggest ${label.toLowerCase()} options in ${trip.destination} for my trip.`);}}}/>)}</View>
+      {specialist==='trip-planner'?field(`Trip spending limit (${preferences.currency})`,budget,value=>{setBudget(value);setAdvice(null);},false,'decimal-pad'):null}
       {field('Allergies (comma separated)',preferences.allergies.join(', '),v=>change('allergies',v))}
       {field('Dietary requirements',preferences.diets.join(', '),v=>change('diets',v))}
       {field('Accessibility requirements',preferences.accessibility_requirements.join(', '),v=>change('accessibility_requirements',v))}
       {field('Travel preferences',preferences.preferences.join(', '),v=>change('preferences',v),true)}
-      <Text style={[font.caption,{color:c.muted}]}>{trip.startDate} – {trip.endDate} · {trip.travellers} travellers · {preferences.budget_minor===null?'No spending ceiling set':`Maximum ${format(preferences.budget_minor,preferences.currency)} for the party`}</Text>
-      <View style={{flexDirection:'row',flexWrap:'wrap',gap:8}}>{Object.entries(SPECIALISTS).map(([key,label])=><Chip key={key} label={label} selected={specialist===key} onPress={()=>{if(!busy){setSpecialist(key as Specialist);setAdvice(null);}}}/>)}</View>
+      <Text style={[font.caption,{color:c.muted}]}>{trip.startDate} – {trip.endDate} · {trip.travellers} travellers · {specialist==='trip-planner'?'Limit covers the whole party':preferences.budget_minor===null?'No spending ceiling set':`Maximum ${format(preferences.budget_minor,preferences.currency)} for the party`}</Text>
+
       {specialist==='currency-exchange'?<>
         {field(`Amount to exchange in ${preferences.currency}`,exchangeAmount,value=>{setExchangeAmount(value);setAdvice(null);},false,'decimal-pad')}
         {field('Currency to receive',exchangeCurrency,value=>{setExchangeCurrency(value);setAdvice(null);})}
@@ -106,11 +118,18 @@ export function TripManager({trip, language, choose}: {trip:Trip;language:string
       {advice.response.status!=='ok'?<Text style={{color:c.text}}>{advice.response.status==='unavailable'?'This service is not available yet.':'No verified matches for these preferences. Try changing your request.'}</Text>:null}
       {advice.response.trip_options?.map(option=><PlanCard key={option.tier} option={option} advice={advice} currency={preferences.currency} select={()=>{
         if(!profile)return;
+        const save=()=>{
         setBusy('Saving your chosen plan…');
         loadTravelProfile(trip.id).then(current=>{
           if(!current || current.revision!==profile.revision)throw new Error('Your preferences changed. Reload them before choosing a plan.');
-          return choose({option,advice,currency:preferences.currency,profileRevision:profile.revision});
+          return choose({option,advice,budgetMinor:current.preferences.budget_minor??undefined,currency:preferences.currency,profileRevision:profile.revision});
         }).catch(e=>setError(e instanceof Error?e.message:'Could not save plan.')).finally(()=>setBusy(''));
+        };
+        if(trip.days.some(day=>day.stops.length)) {
+          Alert.alert('Replace your itinerary?', 'Choosing this plan replaces all current stops and their costs. Your photos stay in Memories.', [
+            {text:'Cancel',style:'cancel'}, {text:'Replace itinerary',style:'destructive',onPress:save},
+          ]);
+        } else save();
       }} disabled={!!busy}/>)}
       {!advice.response.trip_options?.length?advice.response.recommendations.map(item=><Card key={item.id}><Text style={[font.headline,{color:c.text}]}>{item.name}</Text><Text style={{color:c.muted}}>{item.cost_minor===null?'Price not verified':format(item.cost_minor,item.currency??preferences.currency)} · {item.duration_seconds===null?'Travel time not verified':`${Math.ceil(item.duration_seconds/60)} minutes`}</Text><SourceLink url={item.source_url} label="View source"/>{item.maps_url?<SourceLink url={item.maps_url} label="Directions"/>:null}</Card>):null}
     </>:null}

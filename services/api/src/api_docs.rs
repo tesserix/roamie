@@ -243,6 +243,32 @@ fn document(config: Option<&PublicConfig>) -> Value {
         "Search travel destinations",
         crate::destinations::Search
     );
+    route!(
+        "/v1/memories/caption",
+        "post",
+        "Memories",
+        "Draft a postcard line from destination and note",
+        crate::postcards::Caption
+    );
+    route!(
+        "/v1/trips/{trip}/postcard",
+        "put",
+        "Memories",
+        "Store a private JPEG postcard for 30 days",
+        crate::postcards::Upload
+    );
+    route!(
+        "/v1/trips/{trip}/postcard",
+        "get",
+        "Memories",
+        "Read the current private postcard"
+    );
+    route!(
+        "/v1/trips/{trip}/postcard",
+        "delete",
+        "Memories",
+        "Remove the current private postcard"
+    );
     route!("/v1/nearby", "get", "Destinations", "Find nearby places");
     route!(
         "/v1/fx",
