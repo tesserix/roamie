@@ -34,7 +34,7 @@ export function DestinationLookup({ selected, onSelect, label = 'Destination' }:
     {selected ? <Pressable accessibilityRole="button" accessibilityLabel={`Change ${label}: ${selected.label}`} onPress={() => onSelect(null)}
       style={({ pressed }) => ({ minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8, opacity: pressed ? 0.6 : 1 })}>
       <Icon name="mappin" color={c.accent} />
-      <View style={{ flex: 1, gap: 4 }}><Text style={[font.headline, { color: c.text }]}>{selected.name}</Text><Text style={[font.caption, { color: c.muted }]}>{selected.country}</Text></View>
+      <View style={{ flex: 1, gap: 4 }}><Text style={[font.headline, { color: c.text }]}>{selected.name}</Text><Text style={[font.caption, { color: c.muted }]}>{selected.label === selected.name ? selected.country : selected.label}</Text></View>
       <Text style={[font.caption, { color: c.accent }]}>Change</Text>
     </Pressable> : <TextInput accessibilityLabel={label} value={query} maxLength={160} autoCorrect={false}
       onChangeText={text => { setQuery(text); onSelect(null); setResults([]); setStatus(text.trim().length >= 2 ? 'Searching destinations…' : 'Type a city or country.'); }}
@@ -45,7 +45,7 @@ export function DestinationLookup({ selected, onSelect, label = 'Destination' }:
       onPress={() => { setQuery(item.label); onSelect(item); setResults([]); setStatus(''); }}
       style={({ pressed }) => ({ minHeight: 56, padding: 14, borderRadius: 12, backgroundColor: pressed ? c.card : c.surface, borderColor: c.border, borderWidth: 1 })}>
       <Text style={[font.headline, { color: c.text }]}>{item.name}</Text>
-      <Text style={[font.caption, { color: c.muted }]}>{item.label} · {item.country}</Text>
+      <Text style={[font.caption, { color: c.muted }]}>{item.label.endsWith(item.country) ? item.label : `${item.label} · ${item.country}`}</Text>
     </Pressable>)}
     {status.startsWith('Search unavailable') ? <Pressable accessibilityRole="button" onPress={() => { setStatus('Searching destinations…'); setRetry(value => value + 1); }} style={{ minHeight: 48, justifyContent: 'center' }}><Text style={[font.headline, { color: c.accent }]}>Retry destination search</Text></Pressable> : null}
     {!selected && results.length ? <Text style={[font.caption, { color: c.muted }]}>Powered by Google</Text> : null}

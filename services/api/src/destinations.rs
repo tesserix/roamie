@@ -30,6 +30,68 @@ pub struct Destination {
     pub longitude: Option<f64>,
 }
 
+fn area(parts: &[Value], level: u8, key: &str) -> Option<String> {
+    let kind = format!("administrative_area_level_{level}");
+    let part = parts.iter().find(|part| {
+        part["types"]
+            .as_array()
+            .is_some_and(|types| types.iter().any(|t| t == kind.as_str()))
+    })?;
+    part[key].as_str().filter(|v| !v.is_empty()).map(Into::into)
+}
+
+// Postcodes are ignored, so "NSW 2481" and "Byron Bay NSW 2481" both name NSW.
+fn mentions(segment: &str, name: &str) -> bool {
+    let words = segment
+        .split_whitespace()
+        .filter(|word| !word.chars().any(|c| c.is_ascii_digit()))
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase();
+    let name = name.to_lowercase();
+    words == name || words.starts_with(&format!("{name} ")) || words.ends_with(&format!(" {name}"))
+}
+
+// Google often omits the district or state, so same-named places look alike.
+fn label_with_district(label: &str, code: &str, parts: &[Value]) -> String {
+    let mut segments: Vec<String> = label.split(", ").map(Into::into).collect();
+    let state = [area(parts, 1, "longText"), area(parts, 1, "shortText")];
+    let find_state = |segments: &[String]| {
+        segments
+            .iter()
+            .position(|s| state.iter().flatten().any(|name| mentions(s, name)))
+    };
+    let mut at = find_state(&segments).unwrap_or(segments.len() - 1);
+    // India's level 2 is often a revenue division, so level 3 comes first.
+    let district = if code == "IN" {
+        area(parts, 3, "longText")
+            .or_else(|| area(parts, 2, "longText"))
+            .filter(|name| !name.ends_with(" Division"))
+            .map(|name| format!("{} district", name.trim_end_matches(" District")))
+    } else {
+        // Councils and numbered districts are not places travellers recognise.
+        area(parts, 2, "longText")
+            .filter(|name| !name.contains("Council") && !name.contains(" No. "))
+    };
+    if let Some(district) = district {
+        if !segments.iter().any(|s| mentions(s, &district)) {
+            segments.insert(at, district);
+            at += 1;
+        }
+    }
+    if find_state(&segments).is_none() {
+        if let Some(name) = &state[0] {
+            segments.insert(at, name.clone());
+        }
+    }
+    let full = segments.join(", ");
+    if full.len() > 160 {
+        label.into()
+    } else {
+        full
+    }
+}
+
 pub async fn search(
     State(state): State<Arc<AppState>>,
     Json(input): Json<Search>,
@@ -98,7 +160,13 @@ pub async fn search(
         destinations.push(Destination {
             place_id: id.into(),
             name: name.into(),
-            label: label.into(),
+            label: label_with_district(
+                label,
+                code,
+                place["addressComponents"]
+                    .as_array()
+                    .map_or(&[], Vec::as_slice),
+            ),
             country_code: code.into(),
             country: country_name.into(),
             latitude: place["location"]["latitude"]
@@ -110,4 +178,84 @@ pub async fn search(
         });
     }
     Ok(Json(destinations))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parts(levels: &[(u8, &str)]) -> Vec<Value> {
+        levels
+            .iter()
+            .map(|(level, name)| json!({"longText":name,"types":[format!("administrative_area_level_{level}")]}))
+            .collect()
+    }
+
+    #[test]
+    fn indian_labels_name_the_district_before_the_state() {
+        let khordha = parts(&[(3, "Khordha"), (2, "Central Division"), (1, "Odisha")]);
+        assert_eq!(
+            label_with_district("Jatni, Odisha 752050, India", "IN", &khordha),
+            "Jatni, Khordha district, Odisha 752050, India"
+        );
+        let level_two = parts(&[(2, "Puri District"), (1, "Odisha")]);
+        assert_eq!(
+            label_with_district("Konark, Odisha, India", "IN", &level_two),
+            "Konark, Puri district, Odisha, India"
+        );
+    }
+
+    #[test]
+    fn other_countries_gain_a_missing_county_and_state() {
+        let california = json!([
+            {"longText":"Napa County","shortText":"Napa County","types":["administrative_area_level_2"]},
+            {"longText":"California","shortText":"CA","types":["administrative_area_level_1"]}
+        ]);
+        let california = california.as_array().unwrap();
+        assert_eq!(
+            label_with_district("Yountville, CA 94599, USA", "US", california),
+            "Yountville, Napa County, CA 94599, USA"
+        );
+        let tuscany = parts(&[(2, "Province of Siena"), (1, "Tuscany")]);
+        assert_eq!(
+            label_with_district("Pienza, Italy", "IT", &tuscany),
+            "Pienza, Province of Siena, Tuscany, Italy"
+        );
+        let byron = json!([{"longText":"New South Wales","shortText":"NSW","types":["administrative_area_level_1"]}]);
+        assert_eq!(
+            label_with_district(
+                "Byron Bay NSW 2481, Australia",
+                "AU",
+                byron.as_array().unwrap()
+            ),
+            "Byron Bay NSW 2481, Australia"
+        );
+        for noise in ["City of Parramatta Council", "Improvement District No. 9"] {
+            let area = parts(&[(2, noise), (1, "Alberta")]);
+            assert_eq!(
+                label_with_district("Banff, Alberta, Canada", "CA", &area),
+                "Banff, Alberta, Canada"
+            );
+        }
+        let kyoto = parts(&[(1, "Kyoto")]);
+        assert_eq!(
+            label_with_district("Kyoto, Japan", "JP", &kyoto),
+            "Kyoto, Japan"
+        );
+    }
+
+    #[test]
+    fn labels_stay_as_google_wrote_them_when_a_district_is_unknown_or_present() {
+        let division = parts(&[(2, "Central Division"), (1, "Odisha")]);
+        let khordha = parts(&[(3, "Khordha"), (1, "Odisha")]);
+        for (label, code, components) in [
+            ("Jatni, Odisha, India", "IN", &division),
+            ("Jatni, Khordha District, Odisha, India", "IN", &khordha),
+            ("Odisha, India", "IN", &parts(&[(1, "Odisha")])),
+        ] {
+            assert_eq!(label_with_district(label, code, components), label);
+        }
+        let long = format!("{}, Odisha, India", "a".repeat(140));
+        assert_eq!(label_with_district(&long, "IN", &khordha), long);
+    }
 }
