@@ -157,3 +157,34 @@ class WorkerTests(unittest.TestCase):
             self.assertIn("/app/decode_photo.py", run.call_args.args[0])
             self.assertLessEqual(run.call_args.kwargs["timeout"], 2.5)
             self.assertEqual(run.call_args.kwargs["env"], {"PATH": "/usr/bin:/bin"})
+
+    def test_no_odia_in_first_read_does_not_lock_retry_to_english(self):
+        menu = dict(text="Discussion Read E", confidence=.94)
+        noise = dict(text="EGIAA GAGA OYCSIGA PINE 49 99 GIA AOA DHEA ANACR", confidence=.02)
+        bad = dict(pages=[dict(observations=[menu, noise, noise, noise])])
+        body = [dict(text=t, confidence=.66) for t in (
+            "ଜଣେ ବୃଦ୍ଧ ଗ୍ରାମରେ ବାସ କରୁଥିଲେ ।", "ତାଙ୍କର ଦୁଇ ପୁଅ ଥିଲେ ।",
+            "ଦୁଇ ଭାଇ ଏକାଠି ଖେଳୁଥିଲେ ।")]
+        retry = dict(pages=[dict(observations=[menu, *body])])
+        scan = Mock(side_effect=[bad, retry])
+        result = process(EVENT | dict(source="auto"), scan, lambda _: None, Mock())
+        self.assertEqual(scan.call_args.args[-2], "recover")
+        self.assertEqual(result["document"]["pages"][0]["observations"], body)
+        for failed in [bad, dict(pages=[dict(observations=[menu])])]:
+            put = Mock()
+            result = process(EVENT | dict(source="auto"), Mock(side_effect=[bad, failed]), lambda _: None, put)
+            self.assertEqual(result["status"], "unreadable")
+            put.assert_not_called()
+
+    def test_other_scripts_keep_their_own_recovery_path(self):
+        from local_media import photo_languages
+        from unittest.mock import patch
+        with patch("local_media.execute", side_effect=AssertionError):
+            self.assertIn("ori", photo_languages(PHOTO, "recover").split("+"))
+        for source, text in [("auto", "The station opens at eight every morning."),
+                             ("auto", "यहाँ पर आपका स्वागत है।"), ("vi", "Xin chào Việt Nam")]:
+            doc = dict(pages=[dict(observations=[dict(text=text, confidence=.94)])])
+            scan = Mock(return_value=doc)
+            result = process(EVENT | dict(source=source), scan, lambda _: None, Mock())
+            self.assertEqual(result["document"], doc)
+            self.assertEqual(scan.call_count, 1)

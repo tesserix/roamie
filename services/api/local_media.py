@@ -89,6 +89,10 @@ SCRIPTS = {
 
 
 def photo_languages(image, source):
+    if source == "recover":
+        # Internal retry only. Repeating the same page script estimate can
+        # lock a photographed Indic paragraph to the Latin navigation.
+        return "ori+hin+ben+eng+vie"
     if source != "auto":
         if source not in MODELS:
             raise ValueError()

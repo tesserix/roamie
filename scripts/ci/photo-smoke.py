@@ -27,6 +27,19 @@ def invoke(owner, data, source="en", mime="image/png"):
         return result
 
 
+def check_story(result):
+    import unicodedata
+    text = " ".join(item["text"] for page in result.get("document", {}).get("pages", [])
+                    for item in page["observations"])
+    text = unicodedata.normalize("NFC", text)
+    anchors = ["ଗ୍ରାମରେ", "ଦୁଇ", "ଭାଇ", "ଭାଷା", "ଖେଳୁଥିଲେ", "ଘରକୁ", "ସାହାଯ୍ୟ"]
+    hits = sum(word in text for word in anchors)
+    print("story anchors", hits, "of", len(anchors), result.get("status"), flush=True)
+    if (hits < 5 or not any(word in text for word in anchors[-2:])
+            or sum(c.isascii() and c.isalpha() for c in text) > 5):
+        raise RuntimeError("Missing Odia story or included navigation")
+
+
 def smoke(invoke):
     photo = pathlib.Path("services/api/testdata/sign.png").read_bytes()
     a, b = secrets.token_hex(32), secrets.token_hex(32)
@@ -59,4 +72,7 @@ if __name__ == "__main__":
                 sum("\u0b00" <= c <= "\u0b7f" for c in text) < 80):
             raise RuntimeError("Light Odia paragraph recognition failed for " + hint)
         print("Light Odia paragraph recognized", hint)
+    for hint in ("auto", "or"):
+        check_story(invoke(secrets.token_hex(32), pathlib.Path("/tmp/story.jpg").read_bytes(),
+                           hint, "image/jpeg"))
     smoke(invoke)

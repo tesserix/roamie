@@ -46,6 +46,33 @@ def photo_score(document, source):
     return (.55 + quality(document)) * (1 + min(coverage, 200)) ** .65
 
 
+def paragraph_evidence(document):
+    """Count text independently of a short high-confidence browser heading."""
+    lines = [item for page in document["pages"] for item in page["observations"]]
+    letters = sum(c.isalpha() for item in lines for c in item["text"])
+    latin = sum(c.isascii() and c.isalpha() for item in lines for c in item["text"])
+    weak = sum(sum(c.isalpha() for c in item["text"]) for item in lines
+               if item["confidence"] < .35)
+    return letters, letters >= 32 and latin * 4 >= letters * 3 and weak * 2 >= letters
+
+
+def trim_navigation(document):
+    # Only trim a short Latin edge around a well-supported non-Latin body.
+    # Keep prices, mixed text within the passage, and standalone signs.
+    for page in document["pages"]:
+        lines = page["observations"]
+        body = [i for i, item in enumerate(lines)
+                if sum(c.isalpha() and not c.isascii() for c in item["text"]) >= 8]
+        if len(body) < 3:
+            continue
+        def navigation(item):
+            text = item["text"].strip()
+            return (text.isascii() and len(text) <= 32 and any(c.isalpha() for c in text)
+                    and not any(c.isdigit() for c in text))
+        page["observations"] = [item for i, item in enumerate(lines)
+                                if body[0] <= i <= body[-1] or not navigation(item)]
+
+
 def process(event, scan, get, put, *, documents=False):
     owner, source = event["owner"], event["source"]
     if not re.fullmatch("[0-9a-f]{64}", owner) or (source != "auto" and source not in MODELS):
@@ -60,7 +87,7 @@ def process(event, scan, get, put, *, documents=False):
              "image/webp": data.startswith(b"RIFF") and data[8:12] == b"WEBP"}
     if len(data) > 4194304 or not valid.get(mime):
         raise ValueError()
-    key = "v1/" + hashlib.sha256(f"paragraph2:{owner}:{source}:".encode() + data).hexdigest()
+    key = "v1/" + hashlib.sha256(f"paragraph3:{owner}:{source}:".encode() + data).hexdigest()
     try:
         previous = None if documents else get(key)
         if previous and 0 <= time.time() - previous["time"] < 600:
@@ -72,10 +99,13 @@ def process(event, scan, get, put, *, documents=False):
     best_score = 0
     bounds = None
     expired = False
+    suspect_letters = 0
     for layout in (("6",) if mime == "application/pdf" else ("6", "11")):
         try:
             hint = source
-            if hint == "auto" and best:
+            if hint == "auto" and suspect_letters:
+                hint = "recover"
+            elif hint == "auto" and best:
                 # English navigation can dominate script detection around a paragraph.
                 text = "".join(item["text"] for p in best["pages"] for item in p["observations"])
                 if sum("\u0b00" <= c <= "\u0b7f" for c in text) >= 12:
@@ -99,6 +129,14 @@ def process(event, scan, get, put, *, documents=False):
                     if top <= sum(p["y"] for p in item["polygon"]["points"]) / 2 <= bottom
                 ]
         bounds = candidate.pop("focus_bounds", None)
+        if not documents:
+            trim_navigation(candidate)
+            letters, weak_latin = paragraph_evidence(candidate)
+            if weak_latin and source == "auto":
+                suspect_letters = letters
+                continue
+            if suspect_letters and letters < max(18, suspect_letters // 4):
+                continue  # The retry recovered only a heading.
         score = quality(candidate) if documents else photo_score(candidate, hint)
         if score > best_score:
             best, best_score = candidate, score
@@ -171,7 +209,7 @@ def recognize(data, mime, source, layout, *, focus=True):
             print("ocr_preparation_timeout_using_original", flush=True)
         else:
             data = normalized
-            if focus and layout == "6":
+            if focus and (layout == "6" or source == "recover"):
                 _, dimensions, _, pixels = normalized.split(b"\n", 3)
                 width, height = map(int, dimensions.split())
                 top, bottom = paragraph_region(pixels, width, height)
@@ -181,7 +219,7 @@ def recognize(data, mime, source, layout, *, focus=True):
             mime = "image/x-portable-graymap"
     seconds = max(.5, deadline - time.monotonic())
     result = subprocess.run(
-        [sys.executable, "-I", "/app/local_media.py", "ocr", mime, source, layout],
+        [sys.executable, "-I", "/app/local_media.py", "ocr", mime, source, "6" if source == "recover" else layout],
         input=data, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
         env={"PATH": "/usr/bin:/bin", "OCR_SECONDS": str(seconds - .25)},
         timeout=seconds, check=True)
