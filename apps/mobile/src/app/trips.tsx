@@ -32,6 +32,14 @@ import { createTrip, reviseTrip, stopCount, stayDates, modeName, newId, tripTota
 import { renderMemory, memoryCapabilities, type MemoryOptions } from '@/lib/trip-api';
 import { choosePhotos, chooseMusic, discardVideo, deletePhotos, exportTrip, photoData, saveToPhotos, saveVideo, shareFile, suggestPhotos, tripDirectory } from '@/lib/trip-media';
 
+// One place shows its full address so the district and state stay visible.
+function routeLabel(trip: Trip) {
+  if (trip.stays && trip.stays.length > 1) return trip.stays.map(stay => stay.destination.name).join(' → ');
+  const place = trip.stays?.[0]?.destination ?? trip.destinationDetails;
+  if (!place) return trip.destination;
+  return place.label.startsWith(place.name) ? place.label : `${place.name}, ${place.label}`;
+}
+
 function Field({ label, value, change, placeholder, numeric = false, multiline = false }: { label: string; value: string; change: (s: string) => void; placeholder?: string; numeric?: boolean; multiline?: boolean }) {
   const c = useColors();
   return <View style={{ gap: 5 }}><Text style={[font.caption, { color: c.muted }]}>{label}</Text><TextInput accessibilityLabel={label} value={value} onChangeText={change} placeholder={placeholder} placeholderTextColor={c.faint} keyboardType={numeric ? 'decimal-pad' : 'default'} multiline={multiline} maxLength={multiline ? 500 : 160} style={{ minHeight: 48, borderWidth: 1, borderColor: c.border, borderRadius: 12, padding: 12, color: c.text, backgroundColor: c.surface }} /></View>;
@@ -201,7 +209,7 @@ function TripDetails({ trip, back, edit }: { trip: Trip; back: () => void; edit:
     await shareFile(file.uri, 'image/png');
   }
   const photos = suggested ?? trip.photos;
-  const route = trip.stays?.length ? trip.stays.map(stay => stay.destination.name).join(' → ') : trip.destinationDetails ? `${trip.destinationDetails.name}, ${trip.destinationDetails.country}` : trip.destination;
+  const route = routeLabel(trip);
   const dateLabel = (date: string, year = false) => new Date(`${date}T12:00:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'short', ...(year ? { year: 'numeric' as const } : {}) });
   const currentDestination = trip.stays?.find(stay => stay.destination.label === trip.days[day].destination)?.destination.name ?? trip.days[day].destination ?? trip.destination;
   return <View style={{ flex: 1, backgroundColor: c.background, paddingTop: insets.top + 8 }}>
@@ -396,7 +404,7 @@ export default function Trips() {
         </Pressable>
       </View>}
       renderItem={({ item }) => {
-        const destination = item.stays && item.stays.length > 1 ? item.stays.map(stay => stay.destination.name).join(' → ') : item.destinationDetails ? `${item.destinationDetails.name}, ${item.destinationDetails.country}` : item.destination;
+        const destination = routeLabel(item);
         const date = (value: string) => new Date(`${value}T12:00:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
         return <Card style={{ padding: 20, borderRadius: 24, gap: 18 }}>
           <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 14 }}>

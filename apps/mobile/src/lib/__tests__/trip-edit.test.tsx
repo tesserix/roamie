@@ -102,3 +102,12 @@ test('a currency change never relabels stop costs as the new currency', () => {
   const revised = reviseTrip(original, { ...request([{ destination: puri, days: 2 }, { destination: konark, days: 1 }]), currency: 'AUD' });
   expect(revised.days[0].stops[0]).toMatchObject({ title: 'Beach', costMinor: 0, costUnknown: true, transport: [] });
 });
+
+test('a single destination shows its state on the trip list and the trip', async () => {
+  const trip = createTrip(request([{ destination: puri, days: 2 }]));
+  jest.mocked(AsyncStorage.getItem).mockImplementation(async key => key === tripStorageKey('traveller') ? JSON.stringify([trip]) : null);
+  await render(<StoreProvider accountId="traveller"><TripsProvider accountId="traveller"><Trips /></TripsProvider></StoreProvider>);
+  expect(await screen.findByText('Puri, Odisha, India')).toBeTruthy();
+  await fireEvent.press(screen.getByRole('button', { name: 'Open Odisha' }));
+  expect(screen.getByText('Puri, Odisha, India')).toBeTruthy();
+});

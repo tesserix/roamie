@@ -46,3 +46,8 @@ it('shows a compact selected place and lets the traveller change it', async () =
  await fireEvent.press(screen.getByRole('button', { name: 'Change Destination: Tokyo, Japan' }));
  expect(change).toHaveBeenCalledWith(null);
 });
+it('keeps the district and state visible after a place is picked', async () => {
+ const label = 'Jatni, Khordha district, Odisha 752050, India';
+ await render(<DestinationLookup selected={{placeId:'jatni',name:'Jatni',label,countryCode:'IN',country:'India'}} onSelect={jest.fn()} />);
+ expect(screen.getByText(label)).toBeTruthy();
+});
