@@ -3988,7 +3988,8 @@ async fn camera_rate_limit_stops_before_ocr_or_another_model_call() {
     let mut s = state("http://unused", "http://unused", None);
     let mutable = Arc::get_mut(&mut s).unwrap();
     mutable.ocr = None;
-    mutable.ai = Some(gemini::Gemini::with_gateway(gateway));
+    mutable.ai = Some(gemini::Gemini::with_gateway(gateway.clone()));
+    mutable.jev = Some(crate::decisions::Jev::with_gateway(gateway));
     let data =
         base64::engine::general_purpose::STANDARD.encode(include_bytes!("../testdata/sign.png"));
     let photo = json!({"data":data,"to":"en"});
