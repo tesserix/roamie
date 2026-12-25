@@ -12,11 +12,11 @@ import { LanguagePicker } from '@/components/language-picker';
 import { stopSpeaking } from '@/lib/voice';
 import { languageName } from '@/lib/languages';
 import { type Photo, toJpeg } from '@/lib/photo';
-import { whole } from '@/lib/photo-crop';
+import { type Selection, whole } from '@/lib/photo-crop';
 import { placeLabels } from '@/lib/sign-layout';
 
 type Read =
-  | { status: 'reading' }
+  | { status: 'reading'; retrying?: boolean }
   | { status: 'error'; message: string }
   | { status: 'ready'; detected: string; gist: string; lines: SignLine[]; reviewRequired?: boolean };
 
@@ -34,7 +34,8 @@ export function CameraTranslate({ mine, bottom }: { mine: string; bottom: number
   const [read, setRead] = useState<Read>({ status: 'reading' });
   const [cropFirst, setCropFirst] = useState(true);
   const [editing, setEditing] = useState<Pick<Photo, 'uri' | 'width' | 'height'> | null>(null);
-  const original = useRef<Pick<Photo, 'uri' | 'width' | 'height'> | null>(null);
+  const [original, setOriginal] = useState<Pick<Photo, 'uri' | 'width' | 'height'> | null>(null);
+  const [selection, setSelection] = useState<Selection>(whole);
   const recent = useRef(new Map<string, Awaited<ReturnType<typeof translateSign>>>());
   const [overlay, setOverlay] = useState(true);
 
@@ -99,8 +100,9 @@ export function CameraTranslate({ mine, bottom }: { mine: string; bottom: number
     showPhoto(next, source);
   }
 
-  function showPhoto(next: Photo, source: Pick<Photo, 'uri' | 'width' | 'height'>) {
-    original.current = source;
+  function showPhoto(next: Photo, source: Pick<Photo, 'uri' | 'width' | 'height'>, crop = whole) {
+    setOriginal(source);
+    setSelection(crop);
     recent.current.clear();
     setEditing(null);
     setPhoto(next);
@@ -108,9 +110,10 @@ export function CameraTranslate({ mine, bottom }: { mine: string; bottom: number
     void translate(next);
   }
 
-  async function translate(p: Photo, target = to, source = from) {
+  async function translate(p: Photo, target = to, source = from, refresh = false) {
     request.current?.abort();
     const key = source + '>' + target;
+    if (refresh) recent.current.delete(key);
     const cached = recent.current.get(key);
     if (cached) {
       setOverlay(!cached.reviewRequired && canOverlay(cached.lines));
@@ -121,7 +124,18 @@ export function CameraTranslate({ mine, bottom }: { mine: string; bottom: number
     request.current = controller;
     setRead({ status: 'reading' });
     try {
-      const result = await translateSign(p.base64, p.mimeType, target, source || undefined, controller.signal);
+      const send = () => translateSign(p.base64, p.mimeType, target, source || undefined, controller.signal);
+      let result: Awaited<ReturnType<typeof translateSign>>;
+      try {
+        result = await send();
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        if (!(error instanceof ApiError && error.retryable)) throw error;
+        setRead({ status: 'reading', retrying: true });
+        await new Promise<void>(resolve => setTimeout(resolve, 650));
+        if (controller.signal.aborted) return;
+        result = await send();
+      }
       if (controller.signal.aborted) return;
       // Only small completed responses for this photo. Never retain image bytes here.
       if (!result.reviewRequired && recent.current.size >= 3) {
@@ -166,10 +180,10 @@ export function CameraTranslate({ mine, bottom }: { mine: string; bottom: number
 
   if (editing) {
     return (
-      <PhotoCrop image={editing} bottom={bottom} cancel={() => setEditing(null)}
-        apply={async selection => {
-          const next = await toJpeg(editing.uri, selection === whole ? undefined : selection);
-          if (mounted.current) showPhoto(next, editing);
+      <PhotoCrop image={editing} initial={editing === original ? selection : whole} bottom={bottom} cancel={() => setEditing(null)}
+        apply={async crop => {
+          const next = await toJpeg(editing.uri, crop === whole ? undefined : crop);
+          if (mounted.current) showPhoto(next, editing, crop);
         }} />
     );
   }
@@ -230,14 +244,15 @@ export function CameraTranslate({ mine, bottom }: { mine: string; bottom: number
         {read.status === 'reading' ? (
           <View style={styles.scrim}>
             <ActivityIndicator color="#FFFFFF" size="large" />
-            <Text style={{ color: '#FFFFFF', fontWeight: '600', fontSize: 16 }}>Reading the text…</Text>
+            <Text style={{ color: '#FFFFFF', fontWeight: '600', fontSize: 16 }}>{read.retrying ? 'Retrying translation…' : 'Reading the text…'}</Text>
           </View>
         ) : null}
       </View>
 
       <View style={styles.actions}>
         {ready && canOverlay(ready.lines) ? <Chip label={overlay ? "Original" : "Show translation"} icon="eye" selected={!overlay} onPress={() => setOverlay((o) => !o)} /> : null}
-        <Chip label="Crop" onPress={() => { stopSpeaking(); setEditing(original.current); }} />
+        {ready ? <Chip label="Retry" onPress={() => { stopSpeaking(); void translate(photo, to, from, true); }} /> : null}
+        <Chip label="Crop" onPress={() => { stopSpeaking(); setEditing(original); }} />
         <Chip label="New photo" icon="camera.fill" onPress={() => take(true)} />
         <Chip label="Photos" icon="photo" onPress={() => take(false)} />
       </View>
@@ -248,8 +263,8 @@ export function CameraTranslate({ mine, bottom }: { mine: string; bottom: number
           title={read.message}
           action={
             <View style={{ gap: space.sm }}>
-              <Button label="Choose language in photo" onPress={() => setPicking('from')} />
-              <Button label="Try again" kind="secondary" onPress={() => translate(photo)} />
+              <Button label="Try again" onPress={() => translate(photo, to, from, true)} />
+              <Button label="Choose language in photo" kind="secondary" onPress={() => setPicking('from')} />
             </View>
           }
         />
