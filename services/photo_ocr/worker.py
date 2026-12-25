@@ -243,7 +243,7 @@ def recognize(data, mime, source, layout, *, focus=True):
     seconds = max(.5, deadline - time.monotonic())
     result = subprocess.run(
         [sys.executable, "-I", "/app/local_media.py", "ocr", mime, source,
-         "6" if source in ("recover", "ori-only") else ("7" if layout == "11" and source == "ar" else layout)],
+         "6" if source in ("recover", "ori-only") else ("13" if layout == "11" and source == "ar" else layout)],
         input=data, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
         env={"PATH": "/usr/bin:/bin", "OCR_SECONDS": str(seconds - .25)},
         timeout=seconds, check=True)

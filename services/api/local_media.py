@@ -92,11 +92,12 @@ def short_photo_model(image):
     """Compare small script families on one short line within the OCR deadline."""
     best = None
     best_score = 0
-    for models in ("ori+ben", "khm+lao", "mya+sin", "tam+tha", "ara+urd+fas", "eng+vie"):
+    for models in ("ori+ben", "khm+lao", "mya+sin", "tam", "urd+ara+fas", "eng+vie"):
         if time.monotonic() + .45 > DEADLINE:
             break
         try:
-            lines = scan(image, models, "7", mean_score=True)["observations"]
+            mode = "13" if models == "urd+ara+fas" else "7"
+            lines = scan(image, models, mode, mean_score=True)["observations"]
         except (ValueError, subprocess.CalledProcessError):
             continue
         for line in lines:
@@ -236,7 +237,7 @@ def ocr(data, mime, source=None, layout="6"):
         if source == "recover":
             width, height = map(int, data.split(b"\n", 2)[1].split())
             if width >= 4 * height:
-                layout = "7"
+                layout = "13" if models == "urd+ara+fas" else "7"
         pages = [scan(data, models, layout)]
     elif data.startswith((b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff")) or (
         data[:4] == b"RIFF" and data[8:12] == b"WEBP"

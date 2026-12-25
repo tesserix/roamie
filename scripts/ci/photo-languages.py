@@ -73,6 +73,12 @@ def check(folder):
             import time
             pgm = worker.prepare(base64.b64decode(data), "image/png", "6")
             print("synthetic Arabic size", pgm.split(b"\n", 3)[1], flush=True)
+            pixels = pgm.split(b"\n", 3)[-1]
+            print("Arabic ink", min(pixels), max(pixels), sum(v < 128 for v in pixels))
+            for mode in ("6", "7", "13"):
+                call = subprocess.run(["tesseract", "stdin", "stdout", "-l", "ara", "--psm", mode, "tsv"],
+                                      input=pgm, capture_output=True)
+                print("Arabic TSV", mode, call.returncode, call.stdout.decode()[-450:], call.stderr.decode()[:150])
             for models in ("ara", "ara+eng", "urd+ara+fas"):
                 local_media.DEADLINE = time.monotonic() + 5
                 try:
