@@ -5,6 +5,7 @@ import pathlib
 import re
 import subprocess
 import sys
+import time
 import unicodedata
 
 # Keep the images independent of the expected translation and provider.
@@ -48,6 +49,25 @@ SAMPLES = {
 }
 
 
+DENSE = [
+    "सकाळी गावातील लोक बाजारात भाजी आणि फळे घेण्यासाठी जातात.",
+    "शाळेतील मुलांना मराठी भाषा शिकायला खूप आवडते.",
+    "रेल्वे स्थानकाजवळ प्रवाशांसाठी पिण्याच्या पाण्याची सोय आहे.",
+    "पावसाळ्यात डोंगरावर अनेक छोटे मोठे धबधबे दिसतात.",
+    "दर रविवारी सकाळी सार्वजनिक वाचनालय उघडे असते.",
+    "शहरातून गावाकडे जाणारी शेवटची बस रात्री नऊ वाजता सुटते.",
+    "समुद्र किनाऱ्यावर फिरायला जाण्यासाठी संध्याकाळची वेळ चांगली आहे.",
+    "स्थानिक कलाकारांनी रंगमंचावर सुंदर कार्यक्रम सादर केला.",
+    "आज सकाळी मुलांनी शाळेच्या आवारात नवीन झाडे लावली.",
+    "शेतकरी बाजारात ताजी फळे आणि हिरव्या भाज्या विकतात.",
+    "रस्त्याच्या दोन्ही बाजूला मोठी आणि सावली देणारी झाडे आहेत.",
+    "सर्व प्रवाशांनी आपले सामान स्वतःजवळ ठेवावे.",
+    "संग्रहालय पाहण्यासाठी तिकीट खिडकीवर रांगेत उभे राहावे.",
+    "नदीच्या पलीकडे असलेल्या गावात जाण्यासाठी नवीन पूल बांधला आहे.",
+    "उद्या सकाळी आठ वाजता मुख्य प्रवेशद्वाराजवळ सगळ्यांनी भेटावे.",
+]
+
+
 def render(folder):
     folder.mkdir(exist_ok=True)
     picker = pathlib.Path("apps/mobile/src/lib/languages.ts").read_text().split("};", 1)[0]
@@ -55,6 +75,15 @@ def render(folder):
     for code, text in SAMPLES.items():
         subprocess.run(["pango-view", "--no-display", "--margin=28", "--font=Noto Sans 34",
                         "--text=" + text, "--output=" + str(folder / (code + ".png"))], check=True)
+
+    subprocess.run(["pango-view", "--no-display", "--margin=22", "--spacing=18",
+                    "--background=#343434", "--foreground=white", "--font=Noto Sans Devanagari 23",
+                    "--text=" + "\n".join(f"{i}. {line}" for i, line in enumerate(DENSE, 1)),
+                    "--output=" + str(folder / "dense.png")], check=True)
+
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-i", str(folder / "dense.png"),
+                    "-vf", "scale=1400:-2,format=gray,rotate=0.016:fillcolor=0x343434,noise=alls=15:all_seed=42,format=gray",
+                    "-frames:v", "1", str(folder / "tilted.png")], check=True)
 
 
 def normalize(text):
@@ -74,18 +103,36 @@ def check(folder, read, *, automatic_only=False):
             print("fixture", code, source, round(score, 2), result["status"], flush=True)
             if score < .75:
                 failures.append((code, source))
+    for name in ("dense.png", "tilted.png"):
+        data = (folder / name).read_bytes()
+        for source in (("auto",) if automatic_only else ("auto", "mr")):
+            start = time.monotonic()
+            result = read(data, source)
+            elapsed = round((time.monotonic() - start) * 1000)
+            text = normalize(" ".join(item["text"] for page in result.get("document", {}).get("pages", [])
+                                      for item in page["observations"]))
+            scores = [difflib.SequenceMatcher(None, normalize(line), text, autojunk=False)
+                      .find_longest_match().size / len(normalize(line)) for line in DENSE]
+            hits = sum(score >= .35 for score in scores)
+            similarity = difflib.SequenceMatcher(None, normalize(" ".join(DENSE)), text, autojunk=False).ratio()
+            print("dense Marathi", name, source, result["status"], hits, "of", len(scores),
+                  round(similarity, 2), elapsed, "ms", flush=True)
+            if similarity < .8 or hits < 13 or min(scores[0], scores[-1]) < .35:
+                failures.append((name, source))
     if failures:
         raise RuntimeError(f"Photo recognition below threshold {failures}")
 
 
 def container_check(folder):
     import worker
+    from functools import partial
     assert worker.MODELS.keys() == SAMPLES.keys()
 
     def read(data, source):
         event = dict(owner="a"*64, source=source, mime="image/png",
                      data=base64.b64encode(data).decode())
-        return worker.process(event, worker.recognize, lambda _: None, lambda *_: None)
+        scan = partial(worker.recognize, until=time.monotonic() + 9.1)
+        return worker.process(event, scan, lambda _: None, lambda *_: None)
 
     check(folder, read)
 
