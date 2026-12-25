@@ -46,6 +46,9 @@ jobs:
           docker build --build-arg ROAMIE_API_IMAGE=debian:trixie-slim --target photo-ocr -f docker/aws.Dockerfile -t photo-ocr .
           docker run --rm --network none --read-only --tmpfs /tmp -i --entrypoint python photo-ocr -c 'import worker,sys; assert worker.recognize(sys.stdin.buffer.read(), "application/pdf", "en", "6")["pages"][0]["observations"]' < services/api/testdata/statement.pdf
           bash scripts/ci/photo-fixture.sh
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+          python3 scripts/ci/photo-languages.py render /tmp/ocr-languages
+          docker run --rm --network none --read-only --tmpfs /tmp -v /tmp/ocr-languages:/samples:ro -v "$PWD:/fixtures:ro" -w /fixtures -e PYTHONPATH=/app --entrypoint python photo-ocr scripts/ci/photo-languages.py check /samples
           docker run --rm --network none --read-only --tmpfs /tmp -v /tmp/story.jpg:/tmp-story.jpg:ro -v /tmp/light.jpg:/tmp-light.jpg:ro -v /tmp/paragraph.jpg:/tmp-fixture.jpg:ro -v "$PWD:/fixtures:ro" -w /fixtures -e PYTHONPATH=/app --entrypoint python photo-ocr services/photo_ocr/container_smoke.py
 
   media:

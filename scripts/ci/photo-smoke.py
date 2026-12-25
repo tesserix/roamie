@@ -2,6 +2,7 @@
 import base64
 import json
 import pathlib
+import runpy
 import secrets
 import subprocess
 import tempfile
@@ -76,3 +77,8 @@ if __name__ == "__main__":
         check_story(invoke(secrets.token_hex(32), pathlib.Path("/tmp/story.jpg").read_bytes(),
                            hint, "image/jpeg"))
     smoke(invoke)
+    # Exercise every picker language sequentially without retaining any photos.
+    check = runpy.run_path("scripts/ci/photo-languages.py")["check"]
+    check(pathlib.Path("/tmp/ocr-languages"),
+          lambda data, source: invoke(secrets.token_hex(32), data, source),
+          automatic_only=True)
