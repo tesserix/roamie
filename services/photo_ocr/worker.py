@@ -65,10 +65,14 @@ def trim_navigation(document):
                 if sum(c.isalpha() and not c.isascii() for c in item["text"]) >= 8]
         if len(body) < 3:
             continue
+
         def navigation(item):
             text = item["text"].strip()
-            return (text.isascii() and len(text) <= 32 and any(c.isalpha() for c in text)
+            latin = sum(c.isascii() and c.isalpha() for c in text)
+            return (len(text) <= 32 and latin >= 2 and latin * 2 >= len(text)
                     and not any(c.isdigit() for c in text))
+
+
         page["observations"] = [item for i, item in enumerate(lines)
                                 if body[0] <= i <= body[-1] or not navigation(item)]
 

@@ -159,7 +159,7 @@ class WorkerTests(unittest.TestCase):
             self.assertEqual(run.call_args.kwargs["env"], {"PATH": "/usr/bin:/bin"})
 
     def test_no_odia_in_first_read_does_not_lock_retry_to_english(self):
-        menu = dict(text="Discussion Read E", confidence=.94)
+        menu = dict(text="Discussion Read ଏ", confidence=.94)
         noise = dict(text="EGIAA GAGA OYCSIGA PINE 49 99 GIA AOA DHEA ANACR", confidence=.02)
         bad = dict(pages=[dict(observations=[menu, noise, noise, noise])])
         body = [dict(text=t, confidence=.66) for t in (
