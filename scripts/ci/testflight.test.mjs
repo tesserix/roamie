@@ -48,3 +48,14 @@ test('the release rejects an IPA without the scene lifecycle', async () => {
   const check = workflow.indexOf('UIApplicationSceneManifest');
   assert.ok(check > -1 && check < workflow.indexOf('eas-cli@28.5.0 submit'));
 });
+
+test('the camera patch uses one pinned revision through verification and signing', async () => {
+  const { readFileSync } = await import('node:fs');
+  const workflow = readFileSync(new URL('../../.github/workflows/testflight.yml', import.meta.url), 'utf8');
+  const verify = readFileSync(new URL('../../.github/workflows/mobile-verify.yml', import.meta.url), 'utf8');
+  assert.ok(workflow.includes("inputs.camera_patch && '7998bbadc4fda33923ee3bfe6ffb550d645340cf' || github.sha"));
+  assert.equal(workflow.split('needs.preflight.outputs.revision').length, 4);
+  assert.ok(workflow.includes('test "$(git rev-parse HEAD)" = "$VERIFIED_REVISION"'));
+  assert.ok(verify.includes('test "$(git rev-parse HEAD)" = "$EXPECTED_REVISION"'));
+  assert.ok(verify.includes('inputs.revision || github.sha'));
+});
