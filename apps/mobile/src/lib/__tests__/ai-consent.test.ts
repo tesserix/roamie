@@ -138,3 +138,17 @@ test('writing a postcard line needs AI consent but viewing a private card does n
  expect(usesAI('/v1/memories/caption','POST')).toBe(true);
  expect(usesAI('/v1/trips/example/postcard','GET')).toBe(false);
 });
+
+test('old AI consent cannot release a photo to India fallback providers', async () => {
+  stored.set(`roamie.ai-consent.2026-10-21.${encodeURIComponent(account)}`, 'allowed');
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  const consent = requireAIConsent(account);
+  for (let i = 0; i < 6; i++) await Promise.resolve();
+  const disclosure = alert.mock.calls[0];
+  expect(disclosure[1]).toContain('Anthropic and OpenAI');
+  expect(disclosure[1]).toContain('Mumbai or Hyderabad');
+  expect(fetch).not.toHaveBeenCalled();
+  disclosure[2]?.find(button => button.text === 'Allow and continue')?.onPress?.();
+  await consent;
+  expect(stored.get(aiConsentKey(account))).toBe('allowed');
+});
