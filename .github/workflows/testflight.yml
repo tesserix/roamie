@@ -2,6 +2,11 @@ name: TestFlight
 
 on:
   workflow_dispatch:
+    inputs:
+      camera_patch:
+        description: Build 74 plus the reviewed camera patch only
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -16,9 +21,13 @@ jobs:
     environment: testflight
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    outputs:
+      revision: ${{ steps.source.outputs.commit }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        id: source
         with:
+          ref: ${{ inputs.camera_patch && '7998bbadc4fda33923ee3bfe6ffb550d645340cf' || github.sha }}
           persist-credentials: false
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
         with:
@@ -39,9 +48,11 @@ jobs:
   verify:
     needs: preflight
     uses: ./.github/workflows/mobile-verify.yml
+    with:
+      revision: ${{ needs.preflight.outputs.revision }}
 
   submit:
-    needs: verify
+    needs: [preflight, verify]
     if: github.ref == 'refs/heads/main' && github.repository == 'tesserix/roamie'
     runs-on: xcode-27
     timeout-minutes: 120
@@ -52,6 +63,7 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
+          ref: ${{ needs.preflight.outputs.revision }}
           persist-credentials: false
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
         with:
