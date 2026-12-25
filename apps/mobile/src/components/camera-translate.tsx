@@ -20,6 +20,15 @@ type Read =
   | { status: 'error'; message: string }
   | { status: 'ready'; passage: string; detected: string; gist: string; lines: SignLine[]; reviewRequired?: boolean };
 
+// Keep one utterance. Replace visual wraps with spaces and give the reader
+// sentence breaks without adding spoken directions or changing any words.
+function narration(text: string) {
+  return text.trim().replace(/\s+/gu, ' ')
+    .replace(/([।॥。！？!?؟][”’»"')]*) /gu, '$1\n')
+    .replace(/(\S+\.) (?=[A-Z])/gu, (match, end: string) =>
+      /^(?:[A-Z]|Dr|Mr|Ms|Mrs|Prof|Sr|Jr|St|etc|(?:[a-z]\.)+[a-z])\.$/i.test(end) ? match : end + '\n');
+}
+
 const PICK: ImagePicker.ImagePickerOptions = { mediaTypes: ['images'] };
 
 export function CameraTranslate({ mine, bottom }: { mine: string; bottom: number }) {
@@ -249,7 +258,7 @@ export function CameraTranslate({ mine, bottom }: { mine: string; bottom: number
           <View style={[styles.list, lift, { backgroundColor: c.surface }]}>
             <View style={styles.line}>
               <Text selectable style={[font.body, { color: c.text, flex: 1 }]}>{ready.passage}</Text>
-              <SpeakButton text={ready.passage} lang={to} id="sign-passage" tone="plain" />
+              <SpeakButton studioVoice text={narration(ready.passage)} lang={to} id="sign-passage" tone="plain" />
             </View>
             <View style={{ alignItems: 'flex-start', paddingBottom: space.md, gap: space.sm }}>
               <Chip label={showSource ? 'Hide original text' : 'Show original text'} onPress={() => setShowSource(value => !value)} />
@@ -278,7 +287,7 @@ export function CameraTranslate({ mine, bottom }: { mine: string; bottom: number
                 <Text style={[font.overline, { color: c.muted }]}>AI explanation</Text>
                 <Text selectable style={[font.body, { color: c.text, fontSize: 17, fontWeight: '500' }]}>{ready.gist}</Text>
               </View>
-              <SpeakButton text={ready.gist} lang={to} />
+              <SpeakButton studioVoice text={narration(ready.gist)} lang={to} />
             </View>
           ) : null}
         </>

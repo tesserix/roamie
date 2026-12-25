@@ -29,7 +29,8 @@ function genderOf(v: Speech.Voice): VoiceGender | undefined {
 function score(v: Speech.Voice, region?: string, gender?: VoiceGender) {
   const id = v.identifier.toLowerCase();
   if (id.includes('eloquence')) return 0;
-  const quality = id.includes('premium') ? 3 : v.quality === Speech.VoiceQuality.Enhanced ? 2 : 1;
+  // Keep a regional preference within the enhanced and premium tiers.
+  const quality = id.includes('premium') ? 4 : v.quality === Speech.VoiceQuality.Enhanced ? 3 : 1;
   return quality + (region && v.language.toUpperCase().endsWith(`-${region}`) ? 1.5 : 0) + (gender && genderOf(v) === gender ? 10 : 0);
 }
 
@@ -192,13 +193,14 @@ export function speak(text: string, lang: string, key = text, gender?: VoiceGend
       }
       await activate();
       if (finished) return;
+      let started = false;
       const fallback = () => {
         if (finished || generated) return;
-        if (preferStudio || !canSynthesize) done(false);
+        // Once the listener has heard speech, switching engines would repeat the passage.
+        if (started || preferStudio || !canSynthesize) done(false);
         else void playGenerated().catch(studioFailed);
         void Promise.resolve(Speech.stop()).catch(() => {});
       };
-      let started = false;
       startup = setTimeout(fallback, 4000);
       try {
         Speech.speak(text, {

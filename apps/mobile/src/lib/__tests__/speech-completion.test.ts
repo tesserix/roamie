@@ -322,3 +322,13 @@ test('voice slots evict old clips and ignore large files or low storage', () => 
     expect(tickets()?.hit).toBeDefined();
   } finally { Object.defineProperty(Paths, 'availableDiskSpace', { value: space }); }
 });
+
+test('a device voice that has already spoken never restarts the passage in a different voice', async () => {
+  const result = speak('First sentence. Second sentence.', 'en');
+  for (let i = 0; i < 20; i++) await Promise.resolve();
+  const options = jest.mocked(Speech.speak).mock.calls[0][1];
+  options?.onStart?.();
+  options?.onError?.(new Error('Interrupted'));
+  expect(synthesizeSpeech).not.toHaveBeenCalled();
+  expect(await result).toBe(false);
+});
