@@ -298,8 +298,23 @@ test('Hindi camera translation reads the entire Odia passage and explanation wit
   await fireEvent.press(screen.getByRole('button', { name: 'Choose from photos' }));
   await fireEvent.press(screen.getByRole('button', { name: 'Translate selection' }));
   const readers = await screen.findAllByTestId('reader');
+  expect(screen.getByText('ବର୍ଷା ଛାଡ଼ିଲା। ମୀନା ଡଙ୍ଗା ତିଆରି କଲା।')).toBeTruthy();
   expect(readers.map(reader => JSON.parse(reader.props.accessibilityLabel))).toEqual([
-    { text: 'ବର୍ଷା ଛାଡ଼ିଲା। ମୀନା ଡଙ୍ଗା ତିଆରି କଲା।', lang: 'or', studioVoice: true },
+    { text: 'ବର୍ଷା ଛାଡ଼ିଲା।\nମୀନା ଡଙ୍ଗା ତିଆରି କଲା।', lang: 'or', studioVoice: true },
     { text: 'କାଗଜ ଡଙ୍ଗାର କାହାଣୀ', lang: 'or', studioVoice: true },
+  ]);
+});
+
+test('camera speech joins visual line wraps and keeps prices, initials and quoted sentences intact', async () => {
+  jest.mocked(translateSign).mockResolvedValueOnce({
+    detected: 'hi', gist: '“Ready?” She asked.',
+    lines: [{ original: 'किराया', translation: 'Dr. Rai paid\n12.50. Then he left.', romanized: '', box: { x: 0, y: 0, w: 1, h: 0.2 } }],
+  });
+  await render(<CameraTranslate mine="en" bottom={0} />);
+  await fireEvent.press(screen.getByRole('button', { name: 'Choose from photos' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Translate selection' }));
+  const readers = await screen.findAllByTestId('reader');
+  expect(readers.map(reader => JSON.parse(reader.props.accessibilityLabel).text)).toEqual([
+    'Dr. Rai paid 12.50.\nThen he left.', '“Ready?”\nShe asked.',
   ]);
 });
