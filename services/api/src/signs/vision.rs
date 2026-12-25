@@ -48,8 +48,29 @@ impl Reading {
     }
 }
 
+// Count separated bands of high-contrast glyph edges on a bounded thumbnail.
+// Both light and dark backgrounds work. No OCR or paid classification call.
+fn dense(page: &image::GrayImage) -> bool {
+    let mut bands = 0;
+    let mut gap = 4;
+    let mut rows = 0;
+    for row in page.as_raw().chunks(page.width() as usize) {
+        let edges = row.windows(2).filter(|pair| pair[0].abs_diff(pair[1]) > 55);
+        if edges.count() < (row.len() / 18).max(20) {
+            gap += 1;
+            continue;
+        }
+        if gap >= 4 {
+            bands += 1;
+        }
+        gap = 0;
+        rows += 1;
+    }
+    bands >= 8 && rows >= 48
+}
+
 // Re-encode without metadata. Keep the data URL and schema inside the gateway's 1 MiB envelope.
-fn jpeg(bytes: Vec<u8>) -> Option<String> {
+fn jpeg(bytes: Vec<u8>) -> Option<(String, bool)> {
     let reader = image::ImageReader::new(std::io::Cursor::new(&bytes))
         .with_guessed_format()
         .ok()?;
@@ -69,7 +90,9 @@ fn jpeg(bytes: Vec<u8>) -> Option<String> {
             .encode_image(&rgb)
             .ok()?;
         if encoded.len() <= 740_000 {
-            return Some(base64::engine::general_purpose::STANDARD.encode(encoded));
+            let page = image.thumbnail(960, 960).into_luma8();
+            let data = base64::engine::general_purpose::STANDARD.encode(encoded);
+            return Some((data, dense(&page)));
         }
     }
     None
@@ -89,12 +112,14 @@ pub async fn read(jev: &Jev, ai: &Gemini, req: &SignRequest) -> Result<Option<Si
         return Ok(None);
     }
     let (bytes, _) = req.image()?;
-    let Ok(Some(data)) = tokio::task::spawn_blocking(move || jpeg(bytes)).await else {
+    let Ok(Some((data, complex))) = tokio::task::spawn_blocking(move || jpeg(bytes)).await else {
         return Ok(None);
     };
     let source = req.from.as_ref().map_or("auto", Lang::as_str);
+    let mut input = Gemini::inline("image/jpeg", &data);
+    input["dense"] = json!(complex);
     let parts = vec![
-        Gemini::inline("image/jpeg", &data),
+        input,
         Gemini::text(format!("Source: {source}. Target: {}.", req.to.as_str())),
     ];
     let schema = json!({
@@ -111,6 +136,9 @@ pub async fn read(jev: &Jev, ai: &Gemini, req: &SignRequest) -> Result<Option<Si
     let request = ai.json::<Reading>(PROMPT, parts, schema);
     let answer = match tokio::time::timeout(Duration::from_secs(11), request).await {
         Ok(Ok(answer)) if answer.valid(req) => answer,
+        Ok(Err(error @ (Error::RateLimited(_) | Error::Unavailable("Camera policy")))) => {
+            return Err(error);
+        }
         _ => {
             tracing::info!("camera vision unavailable or incomplete, using OCR");
             return Ok(None);
@@ -159,6 +187,24 @@ pub async fn read(jev: &Jev, ai: &Gemini, req: &SignRequest) -> Result<Option<Si
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dense_pages_use_the_stronger_route_without_a_model_probe() {
+        let mut page = image::GrayImage::from_pixel(800, 600, image::Luma([255]));
+        for line in 0..15 {
+            for y in line * 36..line * 36 + 15 {
+                for x in 25..760 {
+                    if x % 10 < 4 {
+                        page.put_pixel(x, y, image::Luma([20]));
+                    }
+                }
+            }
+            if line == 2 {
+                assert!(!dense(&page));
+            }
+        }
+        assert!(dense(&page));
+    }
 
     #[test]
     fn reject_partial_output_copies_and_wrong_target_script() {

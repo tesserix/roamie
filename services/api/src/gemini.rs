@@ -252,7 +252,9 @@ async fn gateway_json<T: DeserializeOwned>(
                     .join("\n"),
             ),
         };
-        let (name, tokens) = if photo {
+        let (name, tokens) = if photo && parts[0]["dense"] == true {
+            ("roamie_photo_dense", 4096)
+        } else if photo {
             ("roamie_photo", 4096)
         } else {
             ("roamie_response", 2048)
@@ -280,6 +282,16 @@ async fn gateway_json<T: DeserializeOwned>(
             std::time::Duration::from_secs(45),
         )
         .await?;
+    let camera = matches!(
+        body["response_format"]["json_schema"]["name"].as_str(),
+        Some("roamie_photo" | "roamie_photo_dense")
+    );
+    if camera && response.status().as_u16() == 429 {
+        return Err(Error::RateLimited(60));
+    }
+    if camera && matches!(response.status().as_u16(), 401 | 403) {
+        return Err(Error::Unavailable("Camera policy"));
+    }
     if !response.status().is_success() {
         return Err(Error::Upstream("model gateway unavailable".into()));
     }
