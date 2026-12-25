@@ -40,12 +40,16 @@ fn area(parts: &[Value], level: u8, key: &str) -> Option<String> {
     part[key].as_str().filter(|v| !v.is_empty()).map(Into::into)
 }
 
-// A segment may carry a postcode or abbreviation, e.g. "NSW 2000".
+// Postcodes are ignored, so "NSW 2481" and "Byron Bay NSW 2481" both name NSW.
 fn mentions(segment: &str, name: &str) -> bool {
-    let (segment, name) = (segment.trim().to_lowercase(), name.to_lowercase());
-    segment == name
-        || segment.starts_with(&format!("{name} "))
-        || segment.ends_with(&format!(" {name}"))
+    let words = segment
+        .split_whitespace()
+        .filter(|word| !word.chars().any(|c| c.is_ascii_digit()))
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase();
+    let name = name.to_lowercase();
+    words == name || words.starts_with(&format!("{name} ")) || words.ends_with(&format!(" {name}"))
 }
 
 // Google often omits the district or state, so same-named places look alike.
@@ -65,7 +69,9 @@ fn label_with_district(label: &str, code: &str, parts: &[Value]) -> String {
             .filter(|name| !name.ends_with(" Division"))
             .map(|name| format!("{} district", name.trim_end_matches(" District")))
     } else {
+        // Councils and numbered districts are not places travellers recognise.
         area(parts, 2, "longText")
+            .filter(|name| !name.contains("Council") && !name.contains(" No. "))
     };
     if let Some(district) = district {
         if !segments.iter().any(|s| mentions(s, &district)) {
@@ -215,6 +221,22 @@ mod tests {
             label_with_district("Pienza, Italy", "IT", &tuscany),
             "Pienza, Province of Siena, Tuscany, Italy"
         );
+        let byron = json!([{"longText":"New South Wales","shortText":"NSW","types":["administrative_area_level_1"]}]);
+        assert_eq!(
+            label_with_district(
+                "Byron Bay NSW 2481, Australia",
+                "AU",
+                byron.as_array().unwrap()
+            ),
+            "Byron Bay NSW 2481, Australia"
+        );
+        for noise in ["City of Parramatta Council", "Improvement District No. 9"] {
+            let area = parts(&[(2, noise), (1, "Alberta")]);
+            assert_eq!(
+                label_with_district("Banff, Alberta, Canada", "CA", &area),
+                "Banff, Alberta, Canada"
+            );
+        }
         let kyoto = parts(&[(1, "Kyoto")]);
         assert_eq!(
             label_with_district("Kyoto, Japan", "JP", &kyoto),
