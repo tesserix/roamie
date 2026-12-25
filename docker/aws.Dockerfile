@@ -39,11 +39,14 @@ RUN python -m pip install --no-cache-dir --require-hashes -r /tmp/requirements.t
 
 FROM python-base AS photo-dependencies
 COPY services/photo_ocr/requirements.txt /tmp/photo.txt
-RUN python -m pip install --no-cache-dir --only-binary=:all: --require-hashes --target=/photo -r /tmp/photo.txt
+# OCR does not use ImageMath. Exclude it until Pillow ships a fix for CVE-2026-137940.
+RUN python -m pip install --no-cache-dir --no-compile --only-binary=:all: --require-hashes --target=/photo -r /tmp/photo.txt \
+    && rm /photo/PIL/ImageMath.py /photo/PIL/_imagingmath*.so
 
 FROM media AS photo-ocr
 COPY --from=photo-dependencies /photo/ /usr/local/lib/python3.13/site-packages/
 RUN python -I -c "from PIL import __version__, features; assert __version__ == '13.0.0' and features.check('webp')"
+RUN python -I -c "from importlib.util import find_spec; assert find_spec('PIL._imagingmath') is None and find_spec('PIL.ImageMath') is None"
 WORKDIR /app
 COPY services/photo_ocr/decode_photo.py /app/decode_photo.py
 COPY services/photo_ocr/worker.py /app/worker.py
