@@ -572,7 +572,10 @@ async fn sign_translate(
     let translated = match signs::vision::read(jev, ai, &req).await? {
         Some(result) => result,
         None => {
-            let ocr = s.ocr.as_ref().ok_or(Error::Unavailable("Photo translation"))?;
+            let ocr = s
+                .ocr
+                .as_ref()
+                .ok_or(Error::Unavailable("Photo translation"))?;
             let ocr = customer_ocr(&s, ocr, &customer.sub)?;
             signs::translate(&ocr, jev, ai, &req).await?
         }

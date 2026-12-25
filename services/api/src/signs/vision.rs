@@ -39,7 +39,12 @@ impl Reading {
                         || source.chars().filter(|c| c.is_alphabetic()).count() < 8
                         || !source.eq_ignore_ascii_case(target))
             })
-            && self.lines.iter().map(|line| line.original.len()).sum::<usize>() <= 12000
+            && self
+                .lines
+                .iter()
+                .map(|line| line.original.len())
+                .sum::<usize>()
+                <= 12000
     }
 }
 
@@ -112,20 +117,35 @@ pub async fn read(jev: &Jev, ai: &Gemini, req: &SignRequest) -> Result<Option<Si
         }
     };
     let detected = Lang::parse(&answer.language).ok_or(Error::Unreadable)?;
-    let text = answer.lines.iter().map(|line| crate::documents::redact(&line.original))
-        .collect::<Vec<_>>().join("\n");
-    let review = jev.document_review(json!({
-        "purpose":"sign translation", "text":text, "review_required":answer.uncertain
-    })).await?;
+    let text = answer
+        .lines
+        .iter()
+        .map(|line| crate::documents::redact(&line.original))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let review = jev
+        .document_review(json!({
+            "purpose":"sign translation", "text":text, "review_required":answer.uncertain
+        }))
+        .await?;
     if review.choice() == Decision::Retake {
         return Ok(None);
     }
-    let lines = answer.lines.into_iter().map(|line| SignLine {
-        original: line.original,
-        translation: line.translation,
-        romanized: String::new(),
-        rect: Rect { x: 0.0, y: 0.0, w: 1.0, h: 1.0 },
-    }).collect();
+    let lines = answer
+        .lines
+        .into_iter()
+        .map(|line| SignLine {
+            original: line.original,
+            translation: line.translation,
+            romanized: String::new(),
+            rect: Rect {
+                x: 0.0,
+                y: 0.0,
+                w: 1.0,
+                h: 1.0,
+            },
+        })
+        .collect();
     Ok(Some(SignResponse {
         detected,
         gist: answer.gist,

@@ -3905,12 +3905,13 @@ async fn camera_uses_platform_vision_without_ocr_and_reviews_the_passage() {
     mutable.ocr = None;
     mutable.ai = Some(gemini::Gemini::with_gateway(gateway.clone()));
     mutable.jev = Some(crate::decisions::Jev::with_gateway(gateway));
-    let data = base64::engine::general_purpose::STANDARD.encode(include_bytes!("../testdata/sign.png"));
-    let (status, body) = call(
-        s,
-        "POST",
-        "/v1/signs/translate",
-        Some(json!({"data":data,"to":"en"})),
+    let data =
+        base64::engine::general_purpose::STANDARD.encode(include_bytes!("../testdata/sign.png"));
+    let photo = json!({"data":data,"to":"en"});
+    let (status, body) = crate::gateway::scope(
+        "synthetic-customer".into(),
+        "signs/translate".into(),
+        call(s, "POST", "/v1/signs/translate", Some(photo)),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -3918,5 +3919,47 @@ async fn camera_uses_platform_vision_without_ocr_and_reviews_the_passage() {
     assert_eq!(body["lines"][1]["translation"], "The train goes to Pune.");
     assert_eq!(body["reviewRequired"], true);
     assert!(body.get("ocrJobId").is_none());
+    task.abort();
+}
+
+#[tokio::test]
+async fn partial_vision_read_retries_through_customer_ocr_once() {
+    use axum::{routing::post, Json, Router};
+    use base64::Engine;
+    let app = Router::new()
+        .route("/oauth2/token", post(|| async {
+            Json(json!({"access_token":"fixture-machine","token_type":"Bearer","expires_in":1800}))
+        }))
+        .route("/v1/chat/completions", post(|Json(body): Json<Value>| async move {
+            let answer = if body["messages"][1]["content"].is_array() {
+                json!({"language":"mr","complete":false,"uncertain":true,"gist":"Partial.",
+                    "lines":[{"original":"मुंबई","translation":"Mumbai"}]})
+            } else {
+                json!({"language":"mr","gist":"Rail travel.","lines":[
+                    {"index":0,"translation":"The train goes to Pune.","romanized":""}]})
+            };
+            Json(json!({"choices":[{"message":{"content":answer.to_string()}}]}))
+        }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let gateway = crate::gateway::Gateway::camera_fixture(format!(
+        "http://{}",
+        listener.local_addr().unwrap()
+    ));
+    let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let ocr = ocr_service("accepted", json!([observation("गाडी पुणे येथे जाते.", 0)])).await;
+    let mut s = with_ocr(state("http://unused", "http://unused", None), &ocr);
+    Arc::get_mut(&mut s).unwrap().ai = Some(gemini::Gemini::with_gateway(gateway));
+    let data =
+        base64::engine::general_purpose::STANDARD.encode(include_bytes!("../testdata/sign.png"));
+    let photo = json!({"data":data,"to":"en"});
+    let (status, body) = crate::gateway::scope(
+        "synthetic-customer".into(),
+        "signs/translate".into(),
+        call(s, "POST", "/v1/signs/translate", Some(photo)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["ocrJobId"], "job_1");
+    assert_eq!(body["lines"][0]["translation"], "The train goes to Pune.");
     task.abort();
 }
