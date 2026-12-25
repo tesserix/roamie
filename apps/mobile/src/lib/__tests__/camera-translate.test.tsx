@@ -21,7 +21,8 @@ jest.mock('../api', () => ({ ApiError: class extends Error {}, translateSign: je
 jest.mock('../../components/ui', () => {
   const { Pressable, Text, View } = jest.requireActual<typeof import('react-native')>('react-native');
   const button = ({ label, onPress }: { label: string; onPress: () => void }) => <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress}><Text>{label}</Text></Pressable>;
-  return { Badge: () => null, Icon: () => null, SpeakButton: () => null, Button: button, Chip: button, Message: ({ action }: { action: React.ReactNode }) => <View>{action}</View> };
+  return { Badge: () => null, Icon: () => null, SpeakButton: ({ text, lang, studioVoice }: { text: string; lang: string; studioVoice?: boolean }) =>
+    <View testID="reader" accessibilityLabel={JSON.stringify({ text, lang, studioVoice })} />, Button: button, Chip: button, Message: ({ action }: { action: React.ReactNode }) => <View>{action}</View> };
 });
 
 test('uncertain photo text asks the traveller to check the original', async () => {
@@ -283,4 +284,23 @@ test('a failed review never presents a toolbar as a translation or caches the re
   await press('To · Hindi');
   await press('en');
   expect(translate).toHaveBeenCalledTimes(3);
+});
+
+
+test('Hindi camera translation reads the entire Odia passage and explanation with the studio voice', async () => {
+  jest.mocked(translateSign).mockResolvedValueOnce({
+    detected: 'hi', gist: 'କାଗଜ ଡଙ୍ଗାର କାହାଣୀ',
+    lines: ['ବର୍ଷା ଛାଡ଼ିଲା।', 'ମୀନା ଡଙ୍ଗା ତିଆରି କଲା।'].map((translation, i) => ({
+      original: ['बारिश थमी।', 'मीना ने नाव बनाई।'][i], translation, romanized: '',
+      box: { x: 0, y: i * 0.2, w: 1, h: 0.2 },
+    })),
+  });
+  await render(<CameraTranslate mine="or" bottom={0} />);
+  await fireEvent.press(screen.getByRole('button', { name: 'Choose from photos' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Translate selection' }));
+  const readers = await screen.findAllByTestId('reader');
+  expect(readers.map(reader => JSON.parse(reader.props.accessibilityLabel))).toEqual([
+    { text: 'ବର୍ଷା ଛାଡ଼ିଲା। ମୀନା ଡଙ୍ଗା ତିଆରି କଲା।', lang: 'or', studioVoice: true },
+    { text: 'କାଗଜ ଡଙ୍ଗାର କାହାଣୀ', lang: 'or', studioVoice: true },
+  ]);
 });

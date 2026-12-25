@@ -51,3 +51,11 @@ describe('pickVoice', () => {
     expect(pickVoice(only, 'en')).toBe('com.apple.voice.compact.en-US.Samantha');
   });
 });
+
+it('chooses enhanced speech over a compact regional voice for the same gender', () => {
+  const voices = [
+    v('com.apple.voice.compact.en-GB.Serena', 'en-GB'),
+    v('com.apple.voice.enhanced.en-US.Samantha', 'en-US', 'Enhanced'),
+  ] as never[];
+  expect(pickVoice(voices, 'en', 'GB', 'female')).toBe('com.apple.voice.enhanced.en-US.Samantha');
+});
