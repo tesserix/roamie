@@ -165,7 +165,8 @@ class WorkerTests(unittest.TestCase):
         body = [dict(text=t, confidence=.66) for t in (
             "ଜଣେ ବୃଦ୍ଧ ଗ୍ରାମରେ ବାସ କରୁଥିଲେ ।", "ତାଙ୍କର ଦୁଇ ପୁଅ ଥିଲେ ।",
             "ଦୁଇ ଭାଇ ଏକାଠି ଖେଳୁଥିଲେ ।")]
-        retry = dict(pages=[dict(observations=[menu, *body])])
+        toolbar = dict(text="0015 ।55୦୮ ମନ୍ଥେଠ ୮୦୮", confidence=.15)
+        retry = dict(pages=[dict(observations=[toolbar, *body])])
         scan = Mock(side_effect=[bad, retry])
         result = process(EVENT | dict(source="auto"), scan, lambda _: None, Mock())
         self.assertEqual(scan.call_args.args[-2], "recover")
@@ -200,3 +201,13 @@ class WorkerTests(unittest.TestCase):
             result = process(EVENT | dict(source=source), scan, lambda _: None, Mock())
             self.assertEqual(scan.call_args.args[-2], "ori-only")
             self.assertEqual(result["document"], clean)
+
+    def test_preserves_dates_and_prices_on_the_edge_of_a_passage(self):
+        from services.photo_ocr.worker import trim_navigation
+        date = dict(text="2026-12-25", confidence=.31)
+        price = dict(text="USD 125.45", confidence=.3)
+        body = dict(text="ଗୋଟିଏ ଗ୍ରାମରେ ଜଣେ ବୃଦ୍ଧ ବାସ କରୁଥିଲେ ।", confidence=.74)
+        rows = [date, body, body, body, price]
+        doc = dict(pages=[dict(observations=rows)])
+        trim_navigation(doc)
+        self.assertEqual(doc["pages"][0]["observations"], rows)

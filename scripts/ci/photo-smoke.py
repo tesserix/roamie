@@ -35,7 +35,7 @@ def check_story(result):
     anchors = ["ଗ୍ରାମରେ", "ଦୁଇ", "ଭାଇ", "ଭାଷା", "ଖେଳୁଥିଲେ", "ଘରକୁ", "ସାହାଯ୍ୟ"]
     hits = sum(word in text for word in anchors)
     print("story anchors", hits, "of", len(anchors), result.get("status"), flush=True)
-    if (hits < 5 or not any(word in text for word in anchors[-2:])
+    if (not text.startswith("ଗୋଟିଏ ଗ୍ରାମରେ") or hits < 5 or not any(word in text for word in anchors[-2:])
             or sum(c.isascii() and c.isalpha() for c in text) > 5):
         raise RuntimeError("Missing Odia story or included navigation")
 

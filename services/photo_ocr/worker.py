@@ -69,8 +69,13 @@ def trim_navigation(document):
         def navigation(item):
             text = item["text"].strip()
             latin = sum(c.isascii() and c.isalpha() for c in text)
-            return (len(text) <= 32 and latin >= 2 and latin * 2 >= len(text)
-                    and not any(c.isdigit() for c in text))
+            digits = [c for c in text if c.isdecimal()]
+            # A forced script can turn browser controls into a short jumble
+            # of Latin and local digits. Preserve real dates and prices.
+            mixed_digits = {c.isascii() for c in digits} == {False, True}
+            if mixed_digits and len(digits) >= 5 and len(text) <= 32:
+                return len(digits) * 2 >= len(text) and any(c.isalpha() for c in text)
+            return len(text) <= 32 and latin >= 2 and latin * 2 >= len(text) and not digits
 
         page["observations"] = [item for i, item in enumerate(lines)
                                 if body[0] <= i <= body[-1] or not navigation(item)]
@@ -106,7 +111,7 @@ def process(event, scan, get, put, *, documents=False):
     for layout in (("6",) if mime == "application/pdf" else ("6", "11")):
         try:
             hint = source
-            if hint == "auto" and suspect_letters:
+            if hint == "auto" and not documents and (suspect_letters or expired):
                 hint = "recover"
             elif hint in ("auto", "or") and best and not documents:
                 # English navigation can dominate script detection around a paragraph.
@@ -144,14 +149,15 @@ def process(event, scan, get, put, *, documents=False):
             if suspect_letters and letters < max(18, suspect_letters // 4):
                 continue  # The retry recovered only a heading.
         score = quality(candidate) if documents else photo_score(candidate, hint)
+        prefer_script = False
         if hint == "ori-only" and score and best:
             # Prefer the dedicated recognizer only if it retained the passage.
             def odia_count(doc):
                 return sum("\u0b00" <= c <= "\u0b7f" for p in doc["pages"]
                            for item in p["observations"] for c in item["text"])
             if odia_count(candidate) >= .9 * odia_count(best) and quality(candidate) >= .25:
-                score = max(score, best_score + .01)
-        if score > best_score:
+                prefer_script = True
+        if score > best_score or prefer_script:
             best, best_score = candidate, score
         if best and quality(best) >= .8 and all(
                 o["confidence"] >= .6 for p in best["pages"] for o in p["observations"]):

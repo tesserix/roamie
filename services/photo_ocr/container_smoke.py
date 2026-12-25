@@ -80,8 +80,6 @@ for source in ("auto", "or"):
     request = dict(owner="d"*64, source=source, mime="image/jpeg",
                    data=base64.b64encode(image).decode())
     result = worker.process(request, diagnostic_scan, cache.get, cache.__setitem__)
-    print("synthetic story lines", [o["text"] for p in result.get("document", {}).get("pages", [])
-                                    for o in p["observations"]], flush=True)
     runpy.run_path("scripts/ci/photo-smoke.py")["check_story"](result)
 
 
@@ -97,6 +95,4 @@ def misclassified_first_pass(data, mime, hint, layout):
 
 result = worker.process(request | dict(source="auto", owner="c"*64),
                         misclassified_first_pass, cache.get, cache.__setitem__)
-print("synthetic recovered lines", [o["text"] for p in result.get("document", {}).get("pages", [])
-                                     for o in p["observations"]], flush=True)
 runpy.run_path("scripts/ci/photo-smoke.py")["check_story"](result)
