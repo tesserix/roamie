@@ -72,7 +72,6 @@ def trim_navigation(document):
             return (len(text) <= 32 and latin >= 2 and latin * 2 >= len(text)
                     and not any(c.isdigit() for c in text))
 
-
         page["observations"] = [item for i, item in enumerate(lines)
                                 if body[0] <= i <= body[-1] or not navigation(item)]
 
@@ -109,10 +108,13 @@ def process(event, scan, get, put, *, documents=False):
             hint = source
             if hint == "auto" and suspect_letters:
                 hint = "recover"
-            elif hint == "auto" and best:
+            elif hint in ("auto", "or") and best and not documents:
                 # English navigation can dominate script detection around a paragraph.
                 text = "".join(item["text"] for p in best["pages"] for item in p["observations"])
-                if sum("\u0b00" <= c <= "\u0b7f" for c in text) >= 12:
+                odia = sum("\u0b00" <= c <= "\u0b7f" for c in text)
+                if odia >= 48 and odia * 4 >= len(text.replace(" ", "")) * 3:
+                    hint = "ori-only"
+                elif odia >= 12:
                     hint = "or"
             candidate = scan(data, mime, hint, layout)
         except subprocess.TimeoutExpired:
@@ -142,6 +144,13 @@ def process(event, scan, get, put, *, documents=False):
             if suspect_letters and letters < max(18, suspect_letters // 4):
                 continue  # The retry recovered only a heading.
         score = quality(candidate) if documents else photo_score(candidate, hint)
+        if hint == "ori-only" and score and best:
+            # Prefer the dedicated recognizer only if it retained the passage.
+            def odia_count(doc):
+                return sum("\u0b00" <= c <= "\u0b7f" for p in doc["pages"]
+                           for item in p["observations"] for c in item["text"])
+            if odia_count(candidate) >= .9 * odia_count(best) and quality(candidate) >= .25:
+                score = max(score, best_score + .01)
         if score > best_score:
             best, best_score = candidate, score
         if best and quality(best) >= .8 and all(
@@ -213,7 +222,7 @@ def recognize(data, mime, source, layout, *, focus=True):
             print("ocr_preparation_timeout_using_original", flush=True)
         else:
             data = normalized
-            if focus and (layout == "6" or source == "recover"):
+            if focus and (layout == "6" or source in ("recover", "ori-only")):
                 _, dimensions, _, pixels = normalized.split(b"\n", 3)
                 width, height = map(int, dimensions.split())
                 top, bottom = paragraph_region(pixels, width, height)
@@ -223,7 +232,7 @@ def recognize(data, mime, source, layout, *, focus=True):
             mime = "image/x-portable-graymap"
     seconds = max(.5, deadline - time.monotonic())
     result = subprocess.run(
-        [sys.executable, "-I", "/app/local_media.py", "ocr", mime, source, "6" if source == "recover" else layout],
+        [sys.executable, "-I", "/app/local_media.py", "ocr", mime, source, "6" if source in ("recover", "ori-only") else layout],
         input=data, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
         env={"PATH": "/usr/bin:/bin", "OCR_SECONDS": str(seconds - .25)},
         timeout=seconds, check=True)

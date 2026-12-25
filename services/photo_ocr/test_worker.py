@@ -179,8 +179,10 @@ class WorkerTests(unittest.TestCase):
     def test_other_scripts_keep_their_own_recovery_path(self):
         from local_media import photo_languages
         from unittest.mock import patch
-        with patch("local_media.execute", side_effect=AssertionError):
-            self.assertIn("ori", photo_languages(PHOTO, "recover").split("+"))
+        with patch("local_media.scan", return_value={"observations": [
+                {"text": "ଦୁଇ ଭାଇ ପ୍ରତିଦିନ ସକାଳେ ଏକାଠି ବିଦ୍ୟାଳୟକୁ", "confidence": .61}]}) as probe:
+            self.assertEqual(photo_languages(b"P5\n4 20\n255\n" + b"x"*80, "recover"), "ori")
+            self.assertLess(len(probe.call_args.args[0]), 80)
         for source, text in [("auto", "The station opens at eight every morning."),
                              ("auto", "यहाँ पर आपका स्वागत है।"), ("vi", "Xin chào Việt Nam")]:
             doc = dict(pages=[dict(observations=[dict(text=text, confidence=.94)])])
@@ -188,3 +190,13 @@ class WorkerTests(unittest.TestCase):
             result = process(EVENT | dict(source=source), scan, lambda _: None, Mock())
             self.assertEqual(result["document"], doc)
             self.assertEqual(scan.call_count, 1)
+
+    def test_dense_odia_passage_uses_single_script_retry_without_latin_intrusions(self):
+        line = "ସାନ ଭାଇ ନିଜ ସାଙ୍ଗମାନଙ୍କ ସହିତ ଖେଳୁଥିଲେ ।"
+        first = dict(pages=[dict(observations=[dict(text=line + " APIUER", confidence=.5)] * 4)])
+        clean = dict(pages=[dict(observations=[dict(text=line, confidence=.46)] * 4)])
+        for source in ["auto", "or"]:
+            scan = Mock(side_effect=[first, clean])
+            result = process(EVENT | dict(source=source), scan, lambda _: None, Mock())
+            self.assertEqual(scan.call_args.args[-2], "ori-only")
+            self.assertEqual(result["document"], clean)
