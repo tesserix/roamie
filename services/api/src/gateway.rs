@@ -209,6 +209,17 @@ impl Gateway {
     }
 
     #[cfg(test)]
+    pub fn camera_fixture(origin: String) -> Self {
+        let mut gateway = Self::for_test(origin.clone());
+        gateway.machine = Some(Arc::new(Machine::new(
+            format!("{origin}/oauth2/token"),
+            "fixture".into(),
+            "fixture-secret".into(),
+        )));
+        gateway
+    }
+
+    #[cfg(test)]
     pub fn for_test(origin: String) -> Self {
         Self {
             http: reqwest::Client::builder()

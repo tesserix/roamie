@@ -10,6 +10,8 @@ use crate::ocr::{Line, Ocr, Rect};
 use crate::phrasebook::{Entry, Surface};
 use crate::translate::{pronunciation, STYLE};
 
+pub mod vision;
+
 const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
 const MIME_TYPES: [&str; 3] = ["image/jpeg", "image/png", "image/webp"];
 
@@ -17,6 +19,7 @@ const MIME_TYPES: [&str; 3] = ["image/jpeg", "image/png", "image/webp"];
 #[serde(rename_all = "camelCase")]
 pub struct SignRequest {
     pub data: String,
+    pub camera_consent: Option<String>,
     pub from: Option<Lang>,
     pub to: Lang,
 }
@@ -28,7 +31,8 @@ pub struct SignResponse {
     pub gist: String,
     pub lines: Vec<SignLine>,
     pub review_required: bool,
-    pub ocr_job_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ocr_job_id: Option<String>,
     pub review: crate::decisions::DocumentReview,
 }
 
@@ -174,7 +178,7 @@ pub async fn translate(
         gist: gists.join(" "),
         lines,
         review_required,
-        ocr_job_id: extraction.job_id,
+        ocr_job_id: Some(extraction.job_id),
         review,
     })
 }
@@ -386,6 +390,7 @@ mod tests {
     fn req(data: &str) -> SignRequest {
         SignRequest {
             data: data.into(),
+            camera_consent: None,
             from: None,
             to: Lang::parse("en").unwrap(),
         }

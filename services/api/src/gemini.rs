@@ -222,7 +222,17 @@ async fn gateway_json<T: DeserializeOwned>(
 ) -> Result<T> {
     json_schema(&mut schema);
     let body = if gateway.is_platform() {
+        let photo = parts.first().is_some_and(|part| {
+            part["inlineData"]["mimeType"] == "image/jpeg" && part["inlineData"]["data"].is_string()
+        });
         let text = match parts.as_slice() {
+            [image, context] if photo && context["text"].is_string() => {
+                let data = image["inlineData"]["data"].as_str().unwrap_or_default();
+                json!([
+                    {"type":"image_url","image_url":{"url":format!("data:image/jpeg;base64,{data}")}},
+                    {"type":"text","text":context["text"]}
+                ])
+            }
             [audio, context]
                 if audio["inlineData"]["mimeType"] == "audio/mpeg"
                     && audio["inlineData"]["data"].is_string()
@@ -242,9 +252,20 @@ async fn gateway_json<T: DeserializeOwned>(
                     .join("\n"),
             ),
         };
-        json!({"model":"vertex-chat","max_tokens":2048,"temperature":0.2,
+        let (name, tokens) = if photo && parts[0]["fallback"] == "claude" {
+            ("roamie_photo_in_v1_claude", 4096)
+        } else if photo && parts[0]["fallback"] == "openai" {
+            ("roamie_photo_in_v1_openai", 4096)
+        } else if photo && parts[0]["dense"] == true {
+            ("roamie_photo_dense", 4096)
+        } else if photo {
+            ("roamie_photo", 4096)
+        } else {
+            ("roamie_response", 2048)
+        };
+        json!({"model":"vertex-chat","max_tokens":tokens,"temperature":0.2,
           "messages":[{"role":"system","content":system},{"role":"user","content":text}],
-          "response_format":{"type":"json_schema","json_schema":{"name":"roamie_response","schema":schema}}})
+          "response_format":{"type":"json_schema","json_schema":{"name":name,"schema":schema}}})
     } else {
         let content: Vec<Value> = parts.into_iter().map(|part| {
         if let Some(text) = part.get("text") {
@@ -265,6 +286,16 @@ async fn gateway_json<T: DeserializeOwned>(
             std::time::Duration::from_secs(45),
         )
         .await?;
+    let camera = matches!(
+        body["response_format"]["json_schema"]["name"].as_str(),
+        Some("roamie_photo" | "roamie_photo_dense")
+    );
+    if camera && response.status().as_u16() == 429 {
+        return Err(Error::RateLimited(60));
+    }
+    if camera && matches!(response.status().as_u16(), 401 | 403) {
+        return Err(Error::Unavailable("Camera policy"));
+    }
     if !response.status().is_success() {
         return Err(Error::Upstream("model gateway unavailable".into()));
     }

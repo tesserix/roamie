@@ -3867,3 +3867,185 @@ async fn photo_honours_odia_text_even_when_the_model_labels_output_english() {
         assert_eq!(calls.load(Ordering::SeqCst), 1);
     }
 }
+
+#[tokio::test]
+async fn camera_uses_platform_vision_without_ocr_and_reviews_the_passage() {
+    use axum::{http::HeaderMap, routing::post, Json, Router};
+    use base64::Engine;
+    let app = Router::new()
+        .route("/oauth2/token", post(|| async {
+            Json(json!({"access_token":"fixture-machine","token_type":"Bearer","expires_in":1800}))
+        }))
+        .route("/v1/chat/completions", post(|headers: HeaderMap, Json(body): Json<Value>| async move {
+            assert_eq!(headers["authorization"], "Bearer fixture-machine");
+            let content = &body["messages"][1]["content"];
+            let answer = if content.is_array() {
+                assert_eq!(body["max_tokens"], 4096);
+                assert_eq!(body["response_format"]["json_schema"]["name"], "roamie_photo");
+                assert!(content[0]["image_url"]["url"].as_str().unwrap().starts_with("data:image/jpeg;base64,/9j"));
+                assert_eq!(content[1]["text"], "Source: auto. Target: en.");
+                json!({"language":"mr","complete":true,"uncertain":false,"gist":"Travel in Maharashtra.",
+                    "lines":[{"original":"मुंबई ही राजधानी आहे.","translation":"Mumbai is the capital."},
+                             {"original":"गाडी पुणे येथे जाते.","translation":"The train goes to Pune."}]})
+            } else {
+                assert!(content.as_str().unwrap().contains("मुंबई"));
+                assert!(!content.as_str().unwrap().contains("base64"));
+                json!({"choice":"review"})
+            };
+            Json(json!({"choices":[{"message":{"content":answer.to_string()}}]}))
+        }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let gateway = crate::gateway::Gateway::camera_fixture(format!(
+        "http://{}",
+        listener.local_addr().unwrap()
+    ));
+    let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let mut s = state("http://unused", "http://unused", None);
+    let mutable = Arc::get_mut(&mut s).unwrap();
+    mutable.ocr = None;
+    mutable.ai = Some(gemini::Gemini::with_gateway(gateway.clone()));
+    mutable.jev = Some(crate::decisions::Jev::with_gateway(gateway));
+    let data =
+        base64::engine::general_purpose::STANDARD.encode(include_bytes!("../testdata/sign.png"));
+    let photo = json!({"data":data,"to":"en"});
+    let (status, body) = crate::gateway::scope(
+        "synthetic-customer".into(),
+        "signs/translate".into(),
+        call(s, "POST", "/v1/signs/translate", Some(photo)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["detected"], "mr");
+    assert_eq!(body["lines"][1]["translation"], "The train goes to Pune.");
+    assert_eq!(body["reviewRequired"], true);
+    assert!(body.get("ocrJobId").is_none());
+    task.abort();
+}
+
+#[tokio::test]
+async fn partial_vision_read_retries_through_customer_ocr_once() {
+    use axum::{routing::post, Json, Router};
+    use base64::Engine;
+    let app = Router::new()
+        .route("/oauth2/token", post(|| async {
+            Json(json!({"access_token":"fixture-machine","token_type":"Bearer","expires_in":1800}))
+        }))
+        .route("/v1/chat/completions", post(|Json(body): Json<Value>| async move {
+            let answer = if body["messages"][1]["content"].is_array() {
+                json!({"language":"mr","complete":false,"uncertain":true,"gist":"Partial.",
+                    "lines":[{"original":"मुंबई","translation":"Mumbai"}]})
+            } else {
+                json!({"language":"mr","gist":"Rail travel.","lines":[
+                    {"index":0,"translation":"The train goes to Pune.","romanized":""}]})
+            };
+            Json(json!({"choices":[{"message":{"content":answer.to_string()}}]}))
+        }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let gateway = crate::gateway::Gateway::camera_fixture(format!(
+        "http://{}",
+        listener.local_addr().unwrap()
+    ));
+    let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let ocr = ocr_service("accepted", json!([observation("गाडी पुणे येथे जाते.", 0)])).await;
+    let mut s = with_ocr(state("http://unused", "http://unused", None), &ocr);
+    Arc::get_mut(&mut s).unwrap().ai = Some(gemini::Gemini::with_gateway(gateway));
+    let data =
+        base64::engine::general_purpose::STANDARD.encode(include_bytes!("../testdata/sign.png"));
+    let photo = json!({"data":data,"to":"en"});
+    let (status, body) = crate::gateway::scope(
+        "synthetic-customer".into(),
+        "signs/translate".into(),
+        call(s, "POST", "/v1/signs/translate", Some(photo)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["ocrJobId"], "job_1");
+    assert_eq!(body["lines"][0]["translation"], "The train goes to Pune.");
+    task.abort();
+}
+
+#[tokio::test]
+async fn camera_rate_limit_stops_before_ocr_or_another_model_call() {
+    use axum::{routing::post, Json, Router};
+    use base64::Engine;
+    let app = Router::new()
+        .route(
+            "/oauth2/token",
+            post(|| async {
+                Json(json!({"access_token":"fixture-machine","token_type":"Bearer","expires_in":1800}))
+            }),
+        )
+        .route(
+            "/v1/chat/completions",
+            post(|| async { StatusCode::TOO_MANY_REQUESTS }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let gateway = crate::gateway::Gateway::camera_fixture(format!(
+        "http://{}",
+        listener.local_addr().unwrap()
+    ));
+    let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let mut s = state("http://unused", "http://unused", None);
+    let mutable = Arc::get_mut(&mut s).unwrap();
+    mutable.ocr = None;
+    mutable.ai = Some(gemini::Gemini::with_gateway(gateway.clone()));
+    mutable.jev = Some(crate::decisions::Jev::with_gateway(gateway));
+    let data =
+        base64::engine::general_purpose::STANDARD.encode(include_bytes!("../testdata/sign.png"));
+    let photo = json!({"data":data,"to":"en"});
+    let (status, _) = crate::gateway::scope(
+        "synthetic-customer".into(),
+        "signs/translate".into(),
+        call(s, "POST", "/v1/signs/translate", Some(photo)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    task.abort();
+}
+
+#[tokio::test]
+async fn camera_consent_allows_only_one_india_fallback_for_an_incomplete_read() {
+    use axum::{routing::post, Json, Router};
+    use base64::Engine;
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counter = calls.clone();
+    let app = Router::new()
+        .route("/oauth2/token", post(|| async {
+            Json(json!({"access_token":"fixture-machine","token_type":"Bearer","expires_in":1800}))
+        }))
+        .route("/v1/chat/completions", post(move |Json(body): Json<Value>| async move {
+            let name = &body["response_format"]["json_schema"]["name"];
+            let answer = if name == "roamie_response" {
+                json!({"choice":"accept"})
+            } else {
+                let n = counter.fetch_add(1, Ordering::SeqCst);
+                assert_eq!(name, if n == 0 { "roamie_photo" } else { "roamie_photo_in_v1_claude" });
+                json!({"language":"mr","complete":n == 1,"uncertain":false,"gist":"Rail travel.",
+                    "lines":[{"original":"गाडी पुणे येथे जाते.","translation":"The train goes to Pune."}]})
+            };
+            Json(json!({"choices":[{"message":{"content":answer.to_string()}}]}))
+        }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let gateway = crate::gateway::Gateway::camera_fixture(format!(
+        "http://{}",
+        listener.local_addr().unwrap()
+    ));
+    let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let mut s = state("http://unused", "http://unused", None);
+    let mutable = Arc::get_mut(&mut s).unwrap();
+    mutable.ai = Some(gemini::Gemini::with_gateway(gateway.clone()));
+    mutable.jev = Some(crate::decisions::Jev::with_gateway(gateway));
+    let data =
+        base64::engine::general_purpose::STANDARD.encode(include_bytes!("../testdata/sign.png"));
+    let photo = json!({"data":data,"to":"en","cameraConsent":"india-v1"});
+    let (status, body) = crate::gateway::scope(
+        "synthetic-customer".into(),
+        "signs/translate".into(),
+        call(s, "POST", "/v1/signs/translate", Some(photo)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    assert_eq!(body["detected"], "mr");
+    task.abort();
+}
