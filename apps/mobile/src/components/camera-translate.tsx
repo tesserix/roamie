@@ -249,7 +249,7 @@ export function CameraTranslate({ mine, bottom }: { mine: string; bottom: number
           <View style={[styles.list, lift, { backgroundColor: c.surface }]}>
             <View style={styles.line}>
               <Text selectable style={[font.body, { color: c.text, flex: 1 }]}>{ready.passage}</Text>
-              <SpeakButton text={ready.passage} lang={to} id="sign-passage" tone="plain" />
+              <SpeakButton studioVoice text={ready.passage} lang={to} id="sign-passage" tone="plain" />
             </View>
             <View style={{ alignItems: 'flex-start', paddingBottom: space.md, gap: space.sm }}>
               <Chip label={showSource ? 'Hide original text' : 'Show original text'} onPress={() => setShowSource(value => !value)} />
@@ -278,7 +278,7 @@ export function CameraTranslate({ mine, bottom }: { mine: string; bottom: number
                 <Text style={[font.overline, { color: c.muted }]}>AI explanation</Text>
                 <Text selectable style={[font.body, { color: c.text, fontSize: 17, fontWeight: '500' }]}>{ready.gist}</Text>
               </View>
-              <SpeakButton text={ready.gist} lang={to} />
+              <SpeakButton studioVoice text={ready.gist} lang={to} />
             </View>
           ) : null}
         </>

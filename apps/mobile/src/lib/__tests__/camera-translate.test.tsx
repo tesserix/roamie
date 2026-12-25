@@ -286,7 +286,6 @@ test('a failed review never presents a toolbar as a translation or caches the re
   expect(translate).toHaveBeenCalledTimes(3);
 });
 
-
 test('Hindi camera translation reads the entire Odia passage and explanation with the studio voice', async () => {
   jest.mocked(translateSign).mockResolvedValueOnce({
     detected: 'hi', gist: 'କାଗଜ ଡଙ୍ଗାର କାହାଣୀ',
