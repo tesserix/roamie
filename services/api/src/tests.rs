@@ -1301,6 +1301,64 @@ async fn ocr_service_with_status(
 }
 
 #[tokio::test]
+async fn marathi_photo_uses_gateway_review_then_returns_english_in_reading_order() {
+    use axum::{http::HeaderMap, routing::post, Json, Router};
+    let reviewed = Arc::new(AtomicBool::new(false));
+    let before_translation = reviewed.clone();
+    let app = Router::new()
+        .route("/v1/decisions", post(move |headers: HeaderMap, Json(body): Json<Value>| async move {
+            assert_eq!(headers["x-roamie-ai-capability"], "signs/translate");
+            assert_eq!(body["model"], "jev-1.13.0");
+            assert!(!body.to_string().contains("/9j/AAAA"));
+            reviewed.store(true, Ordering::SeqCst);
+            Json(json!({"model":"jev-1.13.0","answers":{"readability":{"type":"choice","choice":"accept","confidence":0.9,"probabilities":{"accept":0.9,"review":0.08,"retake":0.02}}},"usage":{"input_tokens":40,"output_tokens":10}}))
+        }))
+        .route("/v1/chat/completions", post(move |headers: HeaderMap, Json(body): Json<Value>| async move {
+            assert!(before_translation.load(Ordering::SeqCst));
+            assert_eq!(headers["authorization"], "Bearer synthetic-customer");
+            assert_eq!(body["model"], "roamie-structured");
+            let prompt = body["messages"].to_string();
+            assert!(prompt.contains("English") && prompt.contains("मुंबई") && prompt.contains("पुणे"));
+            assert!(!prompt.contains("/9j/AAAA"));
+            let answer = json!({"language":"mr","gist":"Travel in Maharashtra.","lines":[
+                {"index":1,"translation":"The train goes to Pune.","romanized":""},
+                {"index":0,"translation":"Mumbai is the capital.","romanized":""}
+            ]});
+            Json(json!({"choices":[{"message":{"content":answer.to_string()}}]}))
+        }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let gateway =
+        crate::gateway::Gateway::for_test(format!("http://{}", listener.local_addr().unwrap()));
+    let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let ocr = ocr_service_with_status(
+        "accepted",
+        "review_required",
+        json!([
+            observation("मुंबई ही राजधानी आहे.", 0),
+            observation("गाडी पुणे येथे जाते.", 1)
+        ]),
+    )
+    .await;
+    let mut s = with_ocr(state("http://unused", "http://unused", None), &ocr);
+    let mutable = Arc::get_mut(&mut s).unwrap();
+    mutable.ai = Some(gemini::Gemini::with_gateway(gateway.clone()));
+    mutable.jev = Some(crate::decisions::Jev::with_gateway(gateway));
+    let (status, body) = crate::gateway::scope(
+        "synthetic-customer".into(),
+        "signs/translate".into(),
+        call(s, "POST", "/v1/signs/translate", Some(sign_photo())),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["detected"], "mr");
+    assert_eq!(body["lines"][0]["translation"], "Mumbai is the capital.");
+    assert_eq!(body["lines"][1]["translation"], "The train goes to Pune.");
+    assert_eq!(body["reviewRequired"], true);
+    assert_eq!(body["gist"], "Travel in Maharashtra.");
+    task.abort();
+}
+
+#[tokio::test]
 async fn photo_translation_preserves_ocr_review_status() {
     let ocr = ocr_service_with_status(
         "accepted",
