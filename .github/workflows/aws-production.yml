@@ -6,7 +6,7 @@ on:
       operation:
         description: Verify OIDC, publish the first image, or update the existing API
         type: choice
-        options: [verify, publish, deploy, publish-embeddings, publish-ocr, smoke-ocr]
+        options: [verify, publish, deploy, deploy-camera, publish-embeddings, publish-ocr, smoke-ocr]
         required: true
         default: verify
 permissions: {}
@@ -30,7 +30,16 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         if: inputs.operation != 'verify'
         with:
+          ref: ${{ inputs.operation == 'deploy-camera' && 'db992a30197188e3930e7443813241f98f1d93b6' || github.sha }}
           persist-credentials: false
+      - name: Verify the isolated camera release before publishing
+        if: inputs.operation == 'deploy-camera'
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = db992a30197188e3930e7443813241f98f1d93b6
+          rustup toolchain install 1.97 --profile minimal
+          rustup default 1.97
+          cargo test --locked -p roamie-api
       - name: Build and check the private OCR image
         if: inputs.operation == 'publish-ocr'
         run: |
@@ -43,7 +52,7 @@ jobs:
           docker build --platform linux/amd64 --provenance=false --sbom=false -t roamie:production services/embeddings
           docker run --rm --network none --read-only --tmpfs /tmp --user 10001:10001 --entrypoint python roamie:production -m unittest -v test_encoder
       - name: Build and smoke-test the Lambda image
-        if: inputs.operation == 'publish' || inputs.operation == 'deploy'
+        if: inputs.operation == 'publish' || inputs.operation == 'deploy' || inputs.operation == 'deploy-camera'
         run: |
           set -euo pipefail
           docker build --platform linux/amd64 -f docker/api.Dockerfile -t roamie:base .
@@ -81,7 +90,7 @@ jobs:
           set -euo pipefail
           registry="$AWS_ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com"
           repository="$registry/$API"
-          tag="$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          tag="$(git rev-parse HEAD)-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           if [[ "${{ inputs.operation }}" == "publish-embeddings" ]]; then tag="embeddings-$tag"; fi
           if [[ "${{ inputs.operation }}" == "publish-ocr" ]]; then tag="ocr-$tag"; fi
           test "$(aws ecr describe-repositories --repository-names "$API" --query 'repositories[0].imageTagMutability' --output text)" = IMMUTABLE
@@ -94,11 +103,15 @@ jobs:
           echo "digest=$digest" >> "$GITHUB_ENV"
           echo "Published $repository@$digest" >> "$GITHUB_STEP_SUMMARY"
       - name: Update only the existing Lambda code
-        if: inputs.operation == 'deploy'
+        if: inputs.operation == 'deploy' || inputs.operation == 'deploy-camera'
         run: |
           set -euo pipefail
           repository="$AWS_ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com/$API"
           revision=$(aws lambda get-function-configuration --function-name "$API" --query RevisionId --output text)
+          if [[ "${{ inputs.operation }}" == "deploy-camera" ]]; then
+            baseline=$(aws lambda get-function-configuration --function-name "$API" --query CodeSha256 --output text)
+            test "$baseline" = d31e14da0e1115dfa252e21acf78896f2a9f9a61ca487095f0351f3e9942d4fe
+          fi
           aws lambda update-function-code --function-name "$API" --revision-id "$revision" \
             --image-uri "$repository@$digest" --query FunctionArn --output text
           aws lambda wait function-updated --function-name "$API"
