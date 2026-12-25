@@ -82,7 +82,7 @@ def render(folder):
                     "--output=" + str(folder / "dense.png")], check=True)
 
     subprocess.run(["ffmpeg", "-loglevel", "error", "-i", str(folder / "dense.png"),
-                    "-vf", "scale=1460:-2,rotate=0.016:fillcolor=0x343434,noise=alls=15:all_seed=42",
+                    "-vf", "scale=1400:-2,format=gray,rotate=0.016:fillcolor=0x343434,noise=alls=15:all_seed=42,format=gray",
                     "-frames:v", "1", str(folder / "tilted.png")], check=True)
 
 
