@@ -9,7 +9,7 @@ export const features = {
   'Translation and camera': ['text-translate', 'recent-translations', 'camera-translate', 'sign-layout', 'show-them', 'photo', 'photo-crop'],
   'Offline and SOS': ['communication-cards', 'offline-language-picker', 'offline-languages', 'offline-playback', 'offline-routing', 'offline-speech', 'offline-translation', 'sos'],
   'Nearby and location': ['location', 'nearby', 'nearby-places', 'interest-list', 'destination-lookup', 'stop-place-lookup'],
-  'Trip planning': ['planning-jobs', 'travel-loading', 'trip-date-picker', 'trip-lifecycle', 'trip-store', 'trip-ui', 'trips', 'trip-readiness', 'trip-readiness-ui'],
+  'Trip planning': ['planning-jobs', 'travel-loading', 'trip-date-picker', 'trip-lifecycle', 'trip-store', 'trip-ui', 'trips', 'trip-readiness', 'trip-readiness-ui', 'trip-edit'],
   'Trip manager and sharing': ['trip-manager', 'trip-manager-exchange', 'trip-manager-ui', 'trip-exports', 'trip-media', 'trip-memory-card'],
   'Budget and statements': ['wallet', 'money', 'statement', 'statement-review'],
   'Group expenses': ['group-budget', 'group-budget-screen', 'group-budget-ui', 'group-currency'],

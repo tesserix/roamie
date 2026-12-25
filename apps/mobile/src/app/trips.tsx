@@ -24,11 +24,11 @@ import { TripManager, PlanCard } from '@/components/trip-manager';
 import { DestinationCover, TripPostcard } from '@/components/trip-postcard';
 import { TripMemoryCard } from '@/components/trip-memory-card';
 import { font, radius, space, useColors } from '@/constants/theme';
-import { format, toMinor } from '@/lib/money';
+import { decimals, format, toMinor } from '@/lib/money';
 import { useStore } from '@/lib/store';
 import { useTrips } from '@/lib/trip-store';
 import { groupTrips } from '@/lib/trip-lifecycle';
-import { createTrip, stayDates, modeName, newId, tripTotal, updateStop, type MemoryPhoto, type PlanRequest, type Trip, type TripStop } from '@/lib/trips';
+import { createTrip, reviseTrip, stopCount, stayDates, modeName, newId, tripTotal, updateStop, type MemoryPhoto, type PlanRequest, type Trip, type TripStop } from '@/lib/trips';
 import { renderMemory, memoryCapabilities, type MemoryOptions } from '@/lib/trip-api';
 import { choosePhotos, chooseMusic, discardVideo, deletePhotos, exportTrip, photoData, saveToPhotos, saveVideo, shareFile, suggestPhotos, tripDirectory } from '@/lib/trip-media';
 
@@ -36,28 +36,36 @@ function Field({ label, value, change, placeholder, numeric = false, multiline =
   const c = useColors();
   return <View style={{ gap: 5 }}><Text style={[font.caption, { color: c.muted }]}>{label}</Text><TextInput accessibilityLabel={label} value={value} onChangeText={change} placeholder={placeholder} placeholderTextColor={c.faint} keyboardType={numeric ? 'decimal-pad' : 'default'} multiline={multiline} maxLength={multiline ? 500 : 160} style={{ minHeight: 48, borderWidth: 1, borderColor: c.border, borderRadius: 12, padding: 12, color: c.text, backgroundColor: c.surface }} /></View>;
 }
-function NewTrip({ done, cancel }: { done: (id: string) => void; cancel: () => void }) {
+function TripForm({ original, done, cancel }: { original?: Trip; done: (id: string) => void; cancel: () => void }) {
   const c = useColors(), store = useTrips(), { profile } = useStore();
   const today = localDate();
-  const [request, setRequest] = useState<PlanRequest>({ title: '', destination: '', startDate: '', endDate: '', currency: profile?.homeCurrency ?? 'USD', budgetMinor: 0, diet: profile?.diet ?? 'none', interests: '', travellers: 1 });
+  const prefs = original?.preferences;
+  const [request, setRequest] = useState<PlanRequest>(() => original ?? { title: '', destination: '', startDate: '', endDate: '', currency: profile?.homeCurrency ?? 'USD', budgetMinor: 0, diet: profile?.diet ?? 'none', interests: '', travellers: 1 });
   const [interestDraft, setInterestDraft] = useState('');
-  const [details, setDetails] = useState(false), [styles, setStyles] = useState<string[]>([]), [foods, setFoods] = useState<string[]>(profile?.diet && profile.diet !== 'none' ? [profile.diet[0].toUpperCase() + profile.diet.slice(1)] : []);
-  const [children, setChildren] = useState('0'), [luggage, setLuggage] = useState('0');
+  const [details, setDetails] = useState(false), [styles, setStyles] = useState<string[]>(prefs?.styles ?? []), [foods, setFoods] = useState<string[]>(() => { const diet = original?.diet ?? profile?.diet; return prefs?.foodPreferences ?? (diet && diet !== 'none' ? [diet[0].toUpperCase() + diet.slice(1)] : []); });
+  const [children, setChildren] = useState(String(prefs?.children ?? 0)), [luggage, setLuggage] = useState(String(prefs?.luggage ?? 0));
   const toggle = (values: string[], value: string) => values.includes(value) ? values.filter(item => item !== value) : [...values, value];
-  const [stays, setStays] = useState<{key: string; destination: Destination | null; days: string}[]>(() => [{key:newId(), destination:null, days:'1'}]);
+  const [stays, setStays] = useState<{key: string; destination: Destination | null; days: string}[]>(() => {
+    const saved = original?.stays ?? (original ? [{ destination: original.destinationDetails ?? null, days: original.days.length }] : [{ destination: null, days: 1 }]);
+    return saved.map(stay => ({ key: newId(), destination: stay.destination, days: String(stay.days) }));
+  });
   const destination = stays[0].destination;
   let ranges: {start: string; end: string}[] = [];
   try { ranges = stayDates(request.startDate, stays.map(stay => Number(stay.days))); } catch {}
   const updateStay = (key: string, patch: Partial<(typeof stays)[number]>) => setStays(values => values.map(stay => stay.key === key ? {...stay,...patch} : stay));
   const moveStay = (index: number) => setStays(values => { const next = [...values]; [next[index-1],next[index]] = [next[index],next[index-1]]; return next; });
-  const [budget, setBudget] = useState(''), [people, setPeople] = useState('1'), [error, setError] = useState(''), [busy, setBusy] = useState(false);
+  const [budget, setBudget] = useState(() => original?.budgetMinor ? String(original.budgetMinor / 10 ** decimals(original.currency)) : ''), [people, setPeople] = useState(String(original?.travellers ?? 1)), [error, setError] = useState(''), [busy, setBusy] = useState(false);
   const field = (key: keyof PlanRequest) => (value: string) => setRequest(r => ({ ...r, [key]: key === 'currency' ? value.toUpperCase() : value }));
-  async function create() { setBusy(true); setError(''); try { if (!request.startDate) throw new Error('Choose your departure date.'); if (request.startDate < localDate()) throw new Error('Choose today or a future departure date.'); if (!destination || stays.some(stay => !stay.destination)) throw new Error('Search and select every destination first.'); const periods = stayDates(request.startDate, stays.map(stay => Number(stay.days))); const amount = budget ? toMinor(budget, request.currency) : 0; if (amount === null) throw new Error('Enter a valid budget.'); const trip = createTrip({ ...request, interests: combineInterests(request.interests, interestDraft), destination: destination.label, endDate: periods[periods.length-1].end, stays: stays.map(stay => ({destination:stay.destination!,days:Number(stay.days)})), diet: foods.map(food => food.toLowerCase()).find(food => ['vegetarian', 'vegan', 'jain', 'pescatarian', 'halal', 'kosher'].includes(food)) ?? 'none', budgetMinor: amount, travellers: Number(people), preferences: { styles, foodPreferences: foods, adults: Number(people) - Number(children), children: Number(children), luggage: Number(luggage) } }); await store.save({ ...trip, destinationDetails: destination }); done(trip.id); } catch (e) { setError(e instanceof Error ? e.message : 'Could not save your trip.'); } finally { setBusy(false); } }
-  return <Screen title="Where to next?" subtitle="Make room for a little adventure."><KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}><ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: space.md, paddingTop: 12, paddingBottom: TAB_CLEARANCE + 24, gap: 28 }}>
+  async function submit() { setBusy(true); setError(''); try { if (!request.startDate) throw new Error('Choose your departure date.'); if (request.startDate !== original?.startDate && request.startDate < localDate()) throw new Error('Choose today or a future departure date.'); if (!destination || stays.some(stay => !stay.destination)) throw new Error('Search and select every destination first.'); const periods = stayDates(request.startDate, stays.map(stay => Number(stay.days))); const amount = budget ? toMinor(budget, request.currency) : 0; if (amount === null) throw new Error('Enter a valid budget.'); const next = { ...request, interests: combineInterests(request.interests, interestDraft), destination: destination.label, endDate: periods[periods.length-1].end, stays: stays.map(stay => ({destination:stay.destination!,days:Number(stay.days)})), diet: foods.map(food => food.toLowerCase()).find(food => ['vegetarian', 'vegan', 'jain', 'pescatarian', 'halal', 'kosher'].includes(food)) ?? 'none', budgetMinor: amount, travellers: Number(people), preferences: { styles, foodPreferences: foods, adults: Number(people) - Number(children), children: Number(children), luggage: Number(luggage) }, destinationDetails: destination };
+    const trip = original ? reviseTrip(original, next) : { ...createTrip(next), destinationDetails: destination };
+    const removed = original ? stopCount(original) - stopCount(trip) : 0;
+    if (removed > 0 && !await confirmRemoval(removed)) return;
+    await store.save(trip); done(trip.id); } catch (e) { setError(e instanceof Error ? e.message : 'Could not save your trip.'); } finally { setBusy(false); } }
+  return <Screen title={original ? 'Edit your trip' : 'Where to next?'} subtitle={original ? 'Change anything. Your photos stay with the trip.' : 'Make room for a little adventure.'}><KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}><ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: space.md, paddingTop: 12, paddingBottom: TAB_CLEARANCE + 24, gap: 28 }}>
     <View style={{ gap: 20 }}>
     <Text accessibilityRole="header" style={[font.headline, { color: c.text }]}>The essentials</Text>
     <Field label="Trip name" value={request.title} change={field('title')} placeholder="My Japan adventure" />
-    <TripDatePicker value={request.startDate} minimumDate={today} onChange={field('startDate')} />
+    <TripDatePicker value={request.startDate} minimumDate={original && original.startDate < today ? original.startDate : today} onChange={field('startDate')} />
     </View>
     <View style={{ gap: 16 }}>
     <View style={{ gap: 6 }}><Text accessibilityRole="header" style={[font.headline, { color: c.text }]}>Your route</Text><Text style={[font.caption, { color: c.muted }]}>Choose your stops and time in each place.</Text></View>
@@ -80,6 +88,7 @@ function NewTrip({ done, cancel }: { done: (id: string) => void; cancel: () => v
     <Text accessibilityRole="header" style={[font.headline, { color: c.text }]}>People & budget</Text>
     <Field label="Travellers (1–12)" value={people} change={setPeople} numeric />
     <SearchPicker title="Currency" value={request.currency} options={CURRENCIES} onChange={field('currency')} />
+    {original && request.currency !== original.currency && stopCount(original) > 0 ? <Text style={[font.caption, { color: c.muted }]}>Stop costs in {original.currency} will be cleared. Enter your budget in {request.currency}.</Text> : null}
     <Field label={'Trip budget (optional) · ' + request.currency} value={budget} change={setBudget} numeric />
     </View>
     <View style={{ gap: 20 }}>
@@ -99,10 +108,11 @@ function NewTrip({ done, cancel }: { done: (id: string) => void; cancel: () => v
     </View>
     <View style={{ gap: 12, paddingTop: 8 }}>
     {error ? <Text accessibilityRole="alert" style={{ color: c.danger }}>{error}</Text> : null}
-    <Button label="Create my trip" busy={busy} onPress={() => { void create(); }} /><Button label="Cancel" kind="secondary" onPress={cancel} />
+    <Button label={original ? 'Save changes' : 'Create my trip'} busy={busy} onPress={() => { void submit(); }} /><Button label="Cancel" kind="secondary" onPress={cancel} />
     </View>
   </ScrollView></KeyboardAvoidingView></Screen>;
 }
+const confirmRemoval = (count: number) => new Promise<boolean>(resolve => Alert.alert(`Remove ${count} planned ${count === 1 ? 'stop' : 'stops'}?`, 'They belong to days or destinations you removed.', [{ text: 'Keep editing', style: 'cancel', onPress: () => resolve(false) }, { text: 'Save changes', style: 'destructive', onPress: () => resolve(true) }], { cancelable: false }));
 function StopEditor({ trip, day, original, close, saved }: { trip: Trip; day: number; original?: TripStop; close: () => void; saved: (trip: Trip) => Promise<void> }) {
   const c = useColors(), insets = useSafeAreaInsets();
   const [stop, setStop] = useState<TripStop>(original ?? { id: newId(), time: '09:00', minutes: 60, kind: 'sight', title: '', note: '', costMinor: 0, place: null, transport: [] });
@@ -126,7 +136,7 @@ function MemoryPlayer({ uri, disabled, discard }: { uri: string; disabled: boole
   const player = useVideoPlayer(uri);
   return <><VideoView player={player} style={{ width: '100%', aspectRatio: 9 / 16, borderRadius: 16 }} nativeControls contentFit="contain" /><Button label="Discard video" kind="secondary" disabled={disabled} onPress={() => Alert.alert('Discard this preview?', 'Your photos and any video already saved or shared will stay.', [{ text: 'Keep video', style: 'cancel' }, { text: 'Discard', style: 'destructive', onPress: async () => { try { player.pause(); await player.replaceAsync(null); discard(); } catch { Alert.alert('Could not discard', 'Close the preview and try again.'); } } }])} /></>;
 }
-function TripDetails({ trip, back }: { trip: Trip; back: () => void }) {
+function TripDetails({ trip, back, edit }: { trip: Trip; back: () => void; edit: () => void }) {
   const [showManager,setShowManager] = useState(false);
   const {profile} = useStore();
   const store = useTrips(), c = useColors(), insets = useSafeAreaInsets();
@@ -206,6 +216,7 @@ function TripDetails({ trip, back }: { trip: Trip; back: () => void }) {
         <Text accessibilityRole="header" style={[font.largeTitle, { color: c.text }]}>{trip.title}</Text>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}><Icon name="mappin.and.ellipse" size={18} color={c.accent} /><Text style={[font.body, { color: c.muted, flex: 1 }]}>{route}</Text></View>
         <Text style={[font.caption, { color: c.muted }]}>{dateLabel(trip.startDate, true)} – {dateLabel(trip.endDate, true)}</Text>
+        <Button label="Edit trip details" kind="secondary" disabled={!!busy || !!suggested} onPress={edit} />
       </View>
       <View style={{ flexDirection: 'row', gap: 4, backgroundColor: c.surface, borderRadius: 18, padding: 4 }}>
         {([{ key: 'calendar', label: 'Your days' }, { key: 'memories', label: 'Memories' }] as const).map(option => <Pressable key={option.key} accessibilityRole="tab" accessibilityLabel={option.label} accessibilityState={{ selected: tab === option.key }} onPress={() => { setTab(option.key); setPdf(null); }} style={({ pressed }) => ({ flex: 1, minHeight: 48, borderRadius: 14, alignItems: 'center', justifyContent: 'center', padding: 10, backgroundColor: tab === option.key ? c.accent : 'transparent', opacity: pressed ? 0.7 : 1 })}>
@@ -333,7 +344,7 @@ function TripDetails({ trip, back }: { trip: Trip; back: () => void }) {
 }
 export default function Trips() {
   const store = useTrips(), c = useColors();
-  const [selected, setSelected] = useState<string | null>(null), [creating, setCreating] = useState(false);
+  const [selected, setSelected] = useState<string | null>(null), [creating, setCreating] = useState(false), [editing, setEditing] = useState(false);
   const reminderRouter = useRouter();
   const {reminderTrip} = useLocalSearchParams<{reminderTrip?:string}>();
   const [now, setNow] = useState(() => new Date());
@@ -346,8 +357,9 @@ export default function Trips() {
   }, [now]);
   const trip = store.trips.find(t => t.id === reminderTrip) ?? store.trips.find(t => t.id === selected);
   if (!store.ready) return <Screen title="Your trips"><View style={{ padding: space.md, gap: space.md }}><Text style={{ color: c.muted }}>{store.error ?? 'Opening your trips…'}</Text>{store.error && <Button label="Try again" onPress={store.reload} />}</View></Screen>;
-  if (creating) return <NewTrip cancel={() => setCreating(false)} done={id => { setSelected(id); setCreating(false); }} />;
-  if (trip) return <TripDetails key={trip.id} trip={trip} back={() => { setSelected(null); if (reminderTrip) reminderRouter.setParams({reminderTrip: undefined}); }} />;
+  if (creating) return <TripForm cancel={() => setCreating(false)} done={id => { setSelected(id); setCreating(false); }} />;
+  if (trip && editing) return <TripForm key={trip.id} original={trip} cancel={() => setEditing(false)} done={() => setEditing(false)} />;
+  if (trip) return <TripDetails key={trip.id} trip={trip} edit={() => setEditing(true)} back={() => { setSelected(null); if (reminderTrip) reminderRouter.setParams({reminderTrip: undefined}); }} />;
   if (!store.trips.length) return <Screen title="Your trips" subtitle="Good days. Great memories.">
     <ScrollView contentContainerStyle={{ flexGrow: 1, paddingHorizontal: space.md, paddingTop: 28, paddingBottom: TAB_CLEARANCE + 24, gap: 28 }}>
       <View style={{ backgroundColor: c.accentSoft, borderRadius: radius.lg, padding: space.lg, gap: space.lg }}>
