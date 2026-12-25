@@ -70,12 +70,25 @@ def check(folder):
         data = base64.b64encode((folder / (code + ".png")).read_bytes()).decode()
         for source in (code, "auto"):
             event = dict(owner="a"*64, source=source, mime="image/png", data=data)
-            result = worker.process(event, worker.recognize, lambda _: None, lambda *_: None)
+            attempts = []
+
+            def read(*args):
+                try:
+                    doc = worker.recognize(*args)
+                except subprocess.SubprocessError as error:
+                    attempts.append((args[-2:], type(error).__name__, getattr(error, "returncode", None)))
+                    raise
+                attempts.append((args[-2:], round(worker.quality(doc), 2),
+                                 [o["text"] for page in doc["pages"] for o in page["observations"]]))
+                return doc
+
+            result = worker.process(event, read, lambda _: None, lambda *_: None)
             text = " ".join(item["text"] for page in result.get("document", {}).get("pages", [])
                             for item in page["observations"])
             score = difflib.SequenceMatcher(None, normalize(expected), normalize(text)).ratio()
             print("fixture", code, source, round(score, 2), result["status"], flush=True)
             if score < .75:
+                print("synthetic attempts", code, source, attempts, flush=True)
                 failures.append((code, source))
     if failures:
         raise RuntimeError(f"Photo recognition below threshold {failures}")

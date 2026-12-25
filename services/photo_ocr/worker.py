@@ -121,6 +121,10 @@ def process(event, scan, get, put, *, documents=False):
                     hint = "ori-only"
                 elif odia >= 12:
                     hint = "or"
+                elif hint == "auto" and quality(best) < .65:
+                    hint = "recover"
+            elif layout == "11" and not documents and not best:
+                hint = "recover" if source == "auto" else source
             candidate = scan(data, mime, hint, layout)
         except subprocess.TimeoutExpired:
             expired = True
@@ -238,7 +242,8 @@ def recognize(data, mime, source, layout, *, focus=True):
             mime = "image/x-portable-graymap"
     seconds = max(.5, deadline - time.monotonic())
     result = subprocess.run(
-        [sys.executable, "-I", "/app/local_media.py", "ocr", mime, source, "6" if source in ("recover", "ori-only") else layout],
+        [sys.executable, "-I", "/app/local_media.py", "ocr", mime, source,
+         "6" if source in ("recover", "ori-only") else ("7" if layout == "11" and source == "ar" else layout)],
         input=data, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
         env={"PATH": "/usr/bin:/bin", "OCR_SECONDS": str(seconds - .25)},
         timeout=seconds, check=True)

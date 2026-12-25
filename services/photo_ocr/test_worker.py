@@ -211,3 +211,11 @@ class WorkerTests(unittest.TestCase):
         doc = dict(pages=[dict(observations=rows)])
         trim_navigation(doc)
         self.assertEqual(doc["pages"][0]["observations"], rows)
+
+    def test_auto_rechecks_short_low_confidence_sign_without_reusing_osd(self):
+        uncertain = dict(pages=[dict(observations=[dict(text="AGG HOQ GIA", confidence=.1)])])
+        sign = dict(pages=[dict(observations=[dict(text="ស្ថានីយរថភ្លើង", confidence=.78)])])
+        scan = Mock(side_effect=[uncertain, sign])
+        result = process(EVENT | dict(source="auto"), scan, lambda _: None, Mock())
+        self.assertEqual(scan.call_args.args[-2], "recover")
+        self.assertEqual(result["document"], sign)

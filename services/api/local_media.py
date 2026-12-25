@@ -88,6 +88,27 @@ SCRIPTS = {
 }
 
 
+def short_photo_model(image):
+    """Compare small script families on one short line within the OCR deadline."""
+    best = None
+    best_score = 0
+    for models in ("ori+ben", "khm+lao", "mya+sin", "urd+ara+fas", "eng+vie"):
+        if time.monotonic() + .45 > DEADLINE:
+            break
+        try:
+            lines = scan(image, models, "7", mean_score=True)["observations"]
+        except (ValueError, subprocess.CalledProcessError):
+            continue
+        for line in lines:
+            if sum(c.isalpha() for c in line["text"]) < 3:
+                continue
+            if line["confidence"] > best_score:
+                best, best_score = models, line["confidence"]
+        if best_score >= .92:
+            break
+    return best if best_score >= .45 else None
+
+
 def photo_languages(image, source):
     if source == "recover":
         # Internal retry only. Repeating the same page script estimate can
@@ -96,6 +117,8 @@ def photo_languages(image, source):
         if image.startswith(b"P5\n"):
             _, dims, _, raster = image.split(b"\n", 3)
             width, height = map(int, dims.split())
+            if width >= 4 * height:
+                return short_photo_model(image) or models
             start, end = height // 3, 2 * height // 3
             sample = f"P5\n{width} {end-start}\n255\n".encode() + raster[start*width:end*width]
             try:
@@ -131,7 +154,7 @@ def photo_languages(image, source):
     return "eng+vie+ori+hin+jpn+tha"
 
 
-def scan(image, languages=None, layout="6"):
+def scan(image, languages=None, layout="6", *, mean_score=False):
     tsv = execute(
         [
             "tesseract",
@@ -171,7 +194,7 @@ def scan(image, languages=None, layout="6"):
                 text=" ".join(text),
                 reading_order=i,
                 # Floor to whole percentages so uncertain text stays below review thresholds.
-                confidence=int(min(confidence)) / 100,
+                confidence=int(sum(confidence) / len(confidence) if mean_score else min(confidence)) / 100,
                 polygon=dict(points=points),
             )
         )
@@ -209,7 +232,12 @@ def ocr(data, mime, source=None, layout="6"):
                 )
             )
     elif mime == "image/x-portable-graymap" and data.startswith(b"P5\n"):
-        pages = [scan(data, photo_languages(data, source), layout)]
+        models = photo_languages(data, source)
+        if source == "recover":
+            width, height = map(int, data.split(b"\n", 2)[1].split())
+            if width >= 4 * height:
+                layout = "7"
+        pages = [scan(data, models, layout)]
     elif data.startswith((b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff")) or (
         data[:4] == b"RIFF" and data[8:12] == b"WEBP"
     ):
