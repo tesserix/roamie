@@ -4002,3 +4002,50 @@ async fn camera_rate_limit_stops_before_ocr_or_another_model_call() {
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
     task.abort();
 }
+
+#[tokio::test]
+async fn camera_consent_allows_only_one_india_fallback_for_an_incomplete_read() {
+    use axum::{routing::post, Json, Router};
+    use base64::Engine;
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counter = calls.clone();
+    let app = Router::new()
+        .route("/oauth2/token", post(|| async {
+            Json(json!({"access_token":"fixture-machine","token_type":"Bearer","expires_in":1800}))
+        }))
+        .route("/v1/chat/completions", post(move |Json(body): Json<Value>| async move {
+            let name = &body["response_format"]["json_schema"]["name"];
+            let answer = if name == "roamie_response" {
+                json!({"choice":"accept"})
+            } else {
+                let n = counter.fetch_add(1, Ordering::SeqCst);
+                assert_eq!(name, if n == 0 { "roamie_photo" } else { "roamie_photo_in_v1_claude" });
+                json!({"language":"mr","complete":n == 1,"uncertain":false,"gist":"Rail travel.",
+                    "lines":[{"original":"गाडी पुणे येथे जाते.","translation":"The train goes to Pune."}]})
+            };
+            Json(json!({"choices":[{"message":{"content":answer.to_string()}}]}))
+        }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let gateway = crate::gateway::Gateway::camera_fixture(format!(
+        "http://{}",
+        listener.local_addr().unwrap()
+    ));
+    let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let mut s = state("http://unused", "http://unused", None);
+    let mutable = Arc::get_mut(&mut s).unwrap();
+    mutable.ai = Some(gemini::Gemini::with_gateway(gateway.clone()));
+    mutable.jev = Some(crate::decisions::Jev::with_gateway(gateway));
+    let data =
+        base64::engine::general_purpose::STANDARD.encode(include_bytes!("../testdata/sign.png"));
+    let photo = json!({"data":data,"to":"en","cameraConsent":"india-v1"});
+    let (status, body) = crate::gateway::scope(
+        "synthetic-customer".into(),
+        "signs/translate".into(),
+        call(s, "POST", "/v1/signs/translate", Some(photo)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    assert_eq!(body["detected"], "mr");
+    task.abort();
+}

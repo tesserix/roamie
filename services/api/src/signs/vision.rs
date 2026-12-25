@@ -116,12 +116,6 @@ pub async fn read(jev: &Jev, ai: &Gemini, req: &SignRequest) -> Result<Option<Si
         return Ok(None);
     };
     let source = req.from.as_ref().map_or("auto", Lang::as_str);
-    let mut input = Gemini::inline("image/jpeg", &data);
-    input["dense"] = json!(complex);
-    let parts = vec![
-        input,
-        Gemini::text(format!("Source: {source}. Target: {}.", req.to.as_str())),
-    ];
     let schema = json!({
         "type":"object",
         "properties":{
@@ -133,16 +127,34 @@ pub async fn read(jev: &Jev, ai: &Gemini, req: &SignRequest) -> Result<Option<Si
         },
         "required":["language","gist","complete","uncertain","lines"]
     });
-    let request = ai.json::<Reading>(PROMPT, parts, schema);
-    let answer = match tokio::time::timeout(Duration::from_secs(11), request).await {
-        Ok(Ok(answer)) if answer.valid(req) => answer,
-        Ok(Err(error @ (Error::RateLimited(_) | Error::Unavailable("Camera policy")))) => {
-            return Err(error);
-        }
-        _ => {
+    // One extra provider at most. All attempts share one time budget.
+    let allowed = req.camera_consent.as_deref() == Some("india-v1");
+    let start = tokio::time::Instant::now();
+    let mut retry = None;
+    let answer = loop {
+        let mut input = Gemini::inline("image/jpeg", &data);
+        input["dense"] = json!(complex);
+        input["fallback"] = json!(retry);
+        let parts = vec![
+            input,
+            Gemini::text(format!("Source: {source}. Target: {}.", req.to.as_str())),
+        ];
+        let request = ai.json::<Reading>(PROMPT, parts, schema.clone());
+        let seconds = if retry.is_some() || !allowed { 11 } else { 7 };
+        let deadline = start + Duration::from_secs(seconds);
+        let next = match tokio::time::timeout_at(deadline, request).await {
+            Ok(Ok(answer)) if answer.valid(req) => break answer,
+            Ok(Err(error @ (Error::RateLimited(_) | Error::Unavailable("Camera policy")))) => {
+                return Err(error);
+            }
+            Ok(Ok(_)) => "claude",
+            _ => "openai",
+        };
+        if !allowed || retry.is_some() {
             tracing::info!("camera vision unavailable or incomplete, using OCR");
             return Ok(None);
         }
+        retry = Some(next);
     };
     let detected = Lang::parse(&answer.language).ok_or(Error::Unreadable)?;
     let text = answer
@@ -210,6 +222,7 @@ mod tests {
     fn reject_partial_output_copies_and_wrong_target_script() {
         let req = SignRequest {
             data: String::new(),
+            camera_consent: None,
             from: None,
             to: Lang::parse("en").unwrap(),
         };

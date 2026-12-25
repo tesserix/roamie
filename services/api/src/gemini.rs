@@ -252,7 +252,11 @@ async fn gateway_json<T: DeserializeOwned>(
                     .join("\n"),
             ),
         };
-        let (name, tokens) = if photo && parts[0]["dense"] == true {
+        let (name, tokens) = if photo && parts[0]["fallback"] == "claude" {
+            ("roamie_photo_in_v1_claude", 4096)
+        } else if photo && parts[0]["fallback"] == "openai" {
+            ("roamie_photo_in_v1_openai", 4096)
+        } else if photo && parts[0]["dense"] == true {
             ("roamie_photo_dense", 4096)
         } else if photo {
             ("roamie_photo", 4096)
