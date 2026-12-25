@@ -219,3 +219,13 @@ class WorkerTests(unittest.TestCase):
         result = process(EVENT | dict(source="auto"), scan, lambda _: None, Mock())
         self.assertEqual(scan.call_args.args[-2], "recover")
         self.assertEqual(result["document"], sign)
+
+    def test_short_sign_probes_include_tamil_and_arabic(self):
+        import local_media
+        from unittest.mock import patch
+        with patch.object(local_media, "scan", side_effect=ValueError) as scan:
+            with patch.object(local_media.time, "monotonic", return_value=0):
+                local_media.short_photo_model(PHOTO)
+        models = "+".join(call.args[1] for call in scan.call_args_list).split("+")
+        self.assertIn("ara", models)
+        self.assertIn("tam", models)

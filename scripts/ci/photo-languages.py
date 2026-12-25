@@ -68,6 +68,17 @@ def check(folder):
     failures = []
     for code, expected in SAMPLES.items():
         data = base64.b64encode((folder / (code + ".png")).read_bytes()).decode()
+        if code == "ar":
+            import local_media
+            import time
+            pgm = worker.prepare(base64.b64decode(data), "image/png", "6")
+            print("synthetic Arabic size", pgm.split(b"\n", 3)[1], flush=True)
+            for models in ("ara", "ara+eng", "urd+ara+fas"):
+                local_media.DEADLINE = time.monotonic() + 5
+                try:
+                    print("Arabic model", models, local_media.scan(pgm, models), flush=True)
+                except (ValueError, subprocess.SubprocessError) as error:
+                    print("Arabic model", models, type(error).__name__, flush=True)
         for source in (code, "auto"):
             event = dict(owner="a"*64, source=source, mime="image/png", data=data)
             attempts = []

@@ -92,7 +92,7 @@ def short_photo_model(image):
     """Compare small script families on one short line within the OCR deadline."""
     best = None
     best_score = 0
-    for models in ("ori+ben", "khm+lao", "mya+sin", "urd+ara+fas", "eng+vie"):
+    for models in ("ori+ben", "khm+lao", "mya+sin", "tam+tha", "ara+urd+fas", "eng+vie"):
         if time.monotonic() + .45 > DEADLINE:
             break
         try:
@@ -137,7 +137,7 @@ def photo_languages(image, source):
     if source != "auto":
         if source not in MODELS:
             raise ValueError()
-        return "eng" if source == "en" else MODELS[source] + "+eng"
+        return MODELS[source] if source in ("en", "ar") else MODELS[source] + "+eng"
     # Orientation/script detection needs enough characters. Small signs and
     # mixed screenshots fall back to a bounded multilingual recognizer.
     try:
