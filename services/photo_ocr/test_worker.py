@@ -12,6 +12,13 @@ POOR = {"pages": [{"observations": [{"confidence": .31, "text": "Xin"}]}]}
 
 
 class WorkerTests(unittest.TestCase):
+    def test_dense_text_needs_many_separate_rows(self):
+        from services.photo_ocr.worker import dense_page
+        stripe = (b"\xff\xff\x00\x00" * 180) * 12 + b"\xff" * 720 * 12
+        self.assertTrue(dense_page(stripe * 15, 720))
+        self.assertFalse(dense_page(stripe * 3, 720))
+        self.assertFalse(dense_page(b"\xff" * 720 * 400, 720))
+
     def test_reuses_only_same_owner_source_and_bytes(self):
         store = {}
         scan = Mock(return_value=GOOD)
