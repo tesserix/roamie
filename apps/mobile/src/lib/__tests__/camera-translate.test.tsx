@@ -1,7 +1,7 @@
 import { expect, jest, test } from '@jest/globals';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { CameraTranslate } from '../../components/camera-translate';
-import { translateSign } from '../api';
+import { ApiError, translateSign } from '../api';
 
 jest.mock('../voice', () => ({ stopSpeaking: jest.fn() }));
 jest.mock('expo-image', () => ({ Image: () => null }));
@@ -203,4 +203,60 @@ test('read the passage together and never reuse uncertain recognition', async ()
   await press('To · Hindi');
   await press('en');
   expect(translateSign).toHaveBeenCalledTimes(3);
+});
+
+test('retry refreshes a cached result and reopening crop retains the selection', async () => {
+  const translate = jest.mocked(translateSign).mockClear();
+  const press = (name: string) => fireEvent.press(screen.getByRole('button', { name }));
+  await render(<CameraTranslate mine="en" bottom={0} />);
+  await press('From · Detect language');
+  await press('or');
+  await press('Choose from photos');
+  await fireEvent(screen.getByRole('adjustable', { name: 'Top left corner' }), 'accessibilityAction', { nativeEvent: { actionName: 'decrement' } });
+  await press('Translate selection');
+  await screen.findByText('Exit');
+  await press('Retry');
+  await screen.findByText('Exit');
+  expect(translate).toHaveBeenCalledTimes(2);
+  await press('Crop');
+  await press('Translate selection');
+  await screen.findByText('Exit');
+  expect(translate).toHaveBeenCalledTimes(3);
+  expect(translate).toHaveBeenLastCalledWith('CROP', 'image/jpeg', 'en', 'or', expect.any(AbortSignal));
+});
+
+test('a transient failure retries only once and manual retry uses the same image', async () => {
+  const temporary = Object.assign(new ApiError('Unavailable'), { retryable: true });
+  const translate = jest.mocked(translateSign).mockClear()
+    .mockRejectedValueOnce(temporary).mockRejectedValueOnce(temporary);
+  const press = (name: string) => fireEvent.press(screen.getByRole('button', { name }));
+  await render(<CameraTranslate mine="en" bottom={0} />);
+  await press('Choose from photos');
+  await press('Translate selection');
+  expect(await screen.findByText('Retrying translation…')).toBeTruthy();
+  await screen.findByText('Try again');
+  expect(translate).toHaveBeenCalledTimes(2);
+  await press('Try again');
+  await screen.findByText('Exit');
+  expect(translate).toHaveBeenCalledTimes(3);
+  expect(translate).toHaveBeenLastCalledWith('/9j/JPEG', 'image/jpeg', 'en', undefined, expect.any(AbortSignal));
+});
+
+test('language change cancels a pending retry and unreadable text never auto retries', async () => {
+  jest.useFakeTimers();
+  try {
+    const translate = jest.mocked(translateSign).mockClear()
+      .mockRejectedValueOnce(Object.assign(new ApiError('Timeout'), { retryable: true }))
+      .mockRejectedValueOnce(Object.assign(new ApiError('No text'), { retryable: false }));
+    const press = (name: string) => fireEvent.press(screen.getByRole('button', { name }));
+    await render(<CameraTranslate mine="en" bottom={0} />);
+    await press('Take a photo');
+    await press('Translate selection');
+    expect(screen.getByText('Retrying translation…')).toBeTruthy();
+    await press('To · English');
+    await press('hi');
+    await act(async () => { await jest.advanceTimersByTimeAsync(2000); });
+    expect(translate).toHaveBeenCalledTimes(2);
+    expect(screen.getByText('Try again')).toBeTruthy();
+  } finally { jest.useRealTimers(); }
 });

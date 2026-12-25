@@ -28,3 +28,9 @@ export function pixels(box: Selection, width: number, height: number) {
     height: clamp(Math.round(box.bottom * height) - originY, 1, height - originY),
   };
 }
+
+// PanResponder reports cumulative screen distances. Never integrate deltas
+// against a selection already clamped at the photo edge.
+export function dragSelection(start: Selection, handle: Handle, width: number, height: number) {
+  return (dx: number, dy: number) => adjust(start, handle, dx / width, dy / height);
+}
