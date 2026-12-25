@@ -204,6 +204,32 @@ def scan(image, languages=None, layout="6", *, mean_score=False):
     return dict(observations=observations)
 
 
+def dense_models(image):
+    """Estimate script on a small band before decoding the full page once."""
+    _, dims, _, raster = image.split(b"\n", 3)
+    width, height = map(int, dims.split())
+    rows = max(1, height // 5)
+    start = (height - rows) // 2 * width
+    sample = f"P5\n{width} {rows}\n255\n".encode() + raster[start:start + rows * width]
+    models = photo_languages(sample, "auto")
+    if models == "hin+mar+eng":
+        try:
+            lines = scan(sample, "mar")["observations"]
+        except (ValueError, subprocess.CalledProcessError):
+            return models
+        words = set(re.findall(r"[\u0900-\u0963]+", " ".join(line["text"] for line in lines)))
+        if words & {"आहे", "आहेत", "आणि", "येथे", "मध्ये", "मराठी"}:
+            return "mar"
+        if words & {"छ", "छन्", "नेपाल", "हाम्रो", "नेपाली"}:
+            return "nep"
+        if words & {"है", "हैं", "और", "यह", "में"}:
+            return "hin"
+        return "hin+mar"
+    if models.endswith("+eng"):
+        return models.removesuffix("+eng")
+    return models
+
+
 def ocr(data, mime, source=None, layout="6"):
     if mime == "application/pdf" and data.startswith(b"%PDF-"):
         info = execute(["pdfinfo", "-"], data, 65536)
@@ -233,7 +259,12 @@ def ocr(data, mime, source=None, layout="6"):
                 )
             )
     elif mime == "image/x-portable-graymap" and data.startswith(b"P5\n"):
-        models = photo_languages(data, source)
+        if os.environ.get("OCR_DENSE") == "1" and source == "auto":
+            models = dense_models(data)
+        elif os.environ.get("OCR_DENSE") == "1" and source in MODELS:
+            models = MODELS[source]
+        else:
+            models = photo_languages(data, source)
         if source == "recover":
             width, height = map(int, data.split(b"\n", 2)[1].split())
             if width >= 4 * height:

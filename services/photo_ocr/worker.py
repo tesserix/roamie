@@ -221,6 +221,23 @@ def paragraph_region(pixels, width, height):
     return max(0, group[0][0] - margin), min(height, group[-1][1] + margin)
 
 
+def dense_page(pixels, width):
+    """Count separated text bands with many glyph edges, ignoring flat backgrounds."""
+    if width < 480:
+        return False
+    mask = pixels.translate(bytes(int(i >= 145) for i in range(256)))
+    bands = rows = 0
+    previous = -5
+    for y in range(len(mask) // width):
+        if mask[y * width:(y + 1) * width].count(b"\x01\x00") < max(32, width // 32):
+            continue
+        if y - previous > 4:
+            bands += 1
+        previous = y
+        rows += 1
+    return bands >= 9 and rows >= 80
+
+
 def recognize(data, mime, source, layout, *, focus=True, until=None):
     # Budget preparation and OCR together, including cold starts.
     now = time.monotonic()
@@ -232,6 +249,7 @@ def recognize(data, mime, source, layout, *, focus=True, until=None):
     if limit <= .25:
         raise subprocess.TimeoutExpired("photo", limit)
     deadline = now + limit
+    dense = False
     top, bottom, height = 0, 1, 1
     if mime != "application/pdf":
         try:
@@ -243,7 +261,13 @@ def recognize(data, mime, source, layout, *, focus=True, until=None):
             if focus and (layout == "6" or source in ("recover", "ori-only")):
                 _, dimensions, _, pixels = normalized.split(b"\n", 3)
                 width, height = map(int, dimensions.split())
-                top, bottom = paragraph_region(pixels, width, height)
+                dense = layout == "6" and until is not None and dense_page(pixels, width)
+                if dense:
+                    # A second, sparse pass cannot finish a full page. Let the
+                    # first read use the shared deadline and retain all margins.
+                    deadline = until
+                else:
+                    top, bottom = paragraph_region(pixels, width, height)
                 if top or bottom != height:
                     header = f"P5\n{width} {bottom - top}\n255\n".encode()
                     data = header + pixels[top * width:bottom * width]
@@ -259,7 +283,8 @@ def recognize(data, mime, source, layout, *, focus=True, until=None):
     result = subprocess.run(
         [sys.executable, "-I", "/app/local_media.py", "ocr", mime, source, mode],
         input=data, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-        env={"PATH": "/usr/bin:/bin", "OCR_SECONDS": str(seconds - .25)},
+        env={"PATH": "/usr/bin:/bin", "OCR_SECONDS": str(seconds - .25),
+             "OCR_DENSE": "1" if dense else "0"},
         timeout=seconds, check=True)
     if len(result.stdout) > 1024 * 1024:
         raise ValueError()

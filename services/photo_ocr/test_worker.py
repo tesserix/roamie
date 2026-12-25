@@ -19,6 +19,17 @@ class WorkerTests(unittest.TestCase):
         self.assertFalse(dense_page(stripe * 3, 720))
         self.assertFalse(dense_page(b"\xff" * 720 * 400, 720))
 
+    def test_dense_script_does_not_force_hindi_for_marathi(self):
+        import local_media
+        from unittest.mock import patch
+        page = b"P5\n100 900\n255\n" + b"x" * 90000
+        for text, model in [("येथे प्रवासी आहेत", "mar"), ("यह एक शहर है", "hin"),
+                            ("हाम्रो देश नेपाल हो", "nep")]:
+            with patch.object(local_media, "photo_languages", return_value="hin+mar+eng"), \
+                 patch.object(local_media, "scan", return_value={"observations": [{"text": text}]}) as probe:
+                self.assertEqual(local_media.dense_models(page), model)
+                self.assertLess(len(probe.call_args.args[0]), len(page) // 2)
+
     def test_reuses_only_same_owner_source_and_bytes(self):
         store = {}
         scan = Mock(return_value=GOOD)
