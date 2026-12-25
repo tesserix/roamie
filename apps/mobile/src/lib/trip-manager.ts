@@ -37,6 +37,18 @@ export function initialPreferences(trip: Trip, language: string): TravelPreferen
     preferences: [`Party: ${trip.travellers} travellers; ${trip.preferences?.adults ?? trip.travellers} adults; children ${trip.preferences?.children ?? 0}; luggage ${trip.preferences?.luggage ?? 0}`, ...(trip.preferences?.styles ?? []), ...(trip.preferences?.foodPreferences ?? []), ...trip.interests.split(',').map(s => s.trim()).filter(Boolean)].slice(0,20),
     language, start_date: trip.startDate, end_date: trip.endDate, photo_consent: false, selected_photo_ids: [] };
 }
+// Dates always come from the trip; money and party size only once the traveller has edited it.
+export function currentPreferences(saved: TravelPreferences, trip: Trip): TravelPreferences {
+  const dated = { ...saved, start_date: trip.startDate, end_date: trip.endDate };
+  if (!trip.revised) return dated;
+  const budget = trip.budgetMinor || (saved.currency === trip.currency ? saved.budget_minor : null);
+  const party = initialPreferences(trip, saved.language).preferences[0];
+  return { ...dated, currency: trip.currency, budget_minor: budget, preferences: [party, ...saved.preferences.filter(value => !value.startsWith('Party: '))] };
+}
+export function sameRoute(request: ManagerRequest, trip: Trip): boolean {
+  if (!request.stays) return true;
+  return JSON.stringify(request.stays.map(stay => [stay.destination, stay.days])) === JSON.stringify((trip.stays ?? [{ destination: { label: trip.destination }, days: trip.days.length }]).map(stay => [stay.destination.label, stay.days]));
+}
 function normalizeDiets(diets: string[]): string[] {
   return [...new Set(diets.map(diet => diet.trim().toLowerCase()).filter(Boolean))];
 }

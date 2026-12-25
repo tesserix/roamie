@@ -4,7 +4,7 @@ import { Text, TextInput } from '@/components/typography';
 import { Button, Card, Chip } from './ui';
 import { font, useColors } from '@/constants/theme';
 import { decimals, format, toMinor } from '@/lib/money';
-import { askTripManager, buildManagerRequest, initialPreferences, loadTravelProfile, saveTravelProfile, SPECIALISTS, planTotal, type Advice, type SavedTravelProfile, type Specialist, type TripOption, type TravelPreferences, type ChosenPlan } from '@/lib/trip-manager';
+import { askTripManager, buildManagerRequest, initialPreferences, currentPreferences, sameRoute, loadTravelProfile, saveTravelProfile, SPECIALISTS, planTotal, type Advice, type SavedTravelProfile, type Specialist, type TripOption, type TravelPreferences, type ChosenPlan } from '@/lib/trip-manager';
 import {cancelPlanning, loadPlanningJob, resumePlanning, startPlanning} from '@/lib/planning-jobs';
 import type { Trip } from '@/lib/trips';
 
@@ -26,13 +26,13 @@ export function TripManager({trip, language, choose}: {trip:Trip;language:string
     const task=new AbortController(); controller.current=task;
     loadTravelProfile(trip.id,task.signal).then(async saved=>{
       if(task.signal.aborted)return;
-      const initial=saved?.preferences ?? initialPreferences(trip,language);
+      const initial=saved ? currentPreferences(saved.preferences,trip) : initialPreferences(trip,language);
       setBudget(initial.budget_minor==null?'':String(initial.budget_minor/10**decimals(initial.currency)));
       setProfile(saved); setPreferences(initial); setReady(true);
-      if(saved) {
+      if(saved && saved.preferences.start_date===trip.startDate && saved.preferences.end_date===trip.endDate) {
         setCancellable(true);setBusy('Checking your saved planning request…');
         const job=await loadPlanningJob(trip.id,task.signal);
-        if(job && ['queued','running','completed'].includes(job.status)) {
+        if(job && ['queued','running','completed'].includes(job.status) && sameRoute(job.input.request,trip)) {
           setPrompt(job.input.request.prompt);
           const result=await resumePlanning(saved,job,task.signal,setBusy,id=>{planningJob.current=id;});
           if(!task.signal.aborted)setAdvice(result);

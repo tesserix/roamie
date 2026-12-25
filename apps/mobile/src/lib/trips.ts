@@ -5,7 +5,7 @@ export type { PlanRequest, TravelMode } from './trip-contract';
 export type TripStop = WireStop & { costUnknown?: boolean };
 export type TripDay = Omit<WireDay, 'stops'> & { stops: TripStop[] };
 export type MemoryPhoto = { id: string; uri: string; width: number; height: number; caption: string; creationTime: number };
-export type Trip = PlanRequest & { id: string; managerPlan?: ChosenPlan; destinationDetails?: Destination; days: TripDay[]; photos: MemoryPhoto[]; notice: string; updatedAt: string };
+export type Trip = PlanRequest & { id: string; managerPlan?: ChosenPlan; revised?: boolean; destinationDetails?: Destination; days: TripDay[]; photos: MemoryPhoto[]; notice: string; updatedAt: string };
 export const tripStorageKey = (account: string) => `roamie.trips.v1.${encodeURIComponent(account)}`;
 export const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 
@@ -37,6 +37,26 @@ export function createTrip(request: PlanRequest): Trip {
   const days = dates.map((date, i) => ({ date, destination: destinations[i], stops: [] }));
   if (!request.title.trim() || request.title.length > 120 || !request.destination.trim() || request.destination.length > 160 || !/^[A-Z]{3}$/.test(request.currency) || !Number.isSafeInteger(request.budgetMinor) || request.budgetMinor < 0 || request.budgetMinor > 1e9 || !Number.isInteger(request.travellers) || request.travellers < 1 || request.travellers > 12 || request.interests.length > 600) throw new Error('Check the trip name, destination, budget and travellers.');
   return { ...request, title: request.title.trim(), destination: request.destination.trim(), id: newId(), days, photos: [], notice: 'Your own plan. Add stops, or ask Roamie for a draft.', updatedAt: new Date().toISOString() };
+}
+export const stopCount = (trip: Trip) => trip.days.reduce((total, day) => total + day.stops.length, 0);
+// Stops stay with the nth day of their destination, so new dates or order keep them.
+export function reviseTrip(original: Trip, request: PlanRequest & { destinationDetails?: Destination }): Trip {
+  const draft = createTrip(request);
+  const keys = (trip: Trip) => {
+    const seen = new Map<string, number>();
+    return trip.days.map(day => {
+      const destination = day.destination ?? trip.destination;
+      const visit = seen.get(destination) ?? 0;
+      seen.set(destination, visit + 1);
+      return `${destination}\n${visit}`;
+    });
+  };
+  const stops = new Map(keys(original).map((key, index) => [key, original.days[index].stops]));
+  const revised = keys(draft);
+  const carried = (stop: TripStop) => draft.currency === original.currency ? stop : { ...stop, costMinor: 0, costUnknown: true, transport: [] };
+  const days = draft.days.map((day, index) => ({ ...day, stops: (stops.get(revised[index]) ?? []).map(carried) }));
+  const unchanged = (trip: Trip) => JSON.stringify([trip.startDate, trip.currency, trip.travellers, trip.diet, trip.budgetMinor, keys(trip)]);
+  return { ...draft, id: original.id, revised: true, days, photos: original.photos, notice: original.notice, managerPlan: unchanged(original) === unchanged(draft) ? original.managerPlan : undefined };
 }
 function minute(time: string): number {
   if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time)) throw new Error('Use a time like 09:30.');
