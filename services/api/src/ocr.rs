@@ -311,6 +311,9 @@ async fn private_photo(
     .ok()?;
     let raw = crate::lambda::invoke(http, URL, body, 2 * 1024 * 1024).await?;
     let reply: Reply = serde_json::from_slice(&raw).ok()?;
+    if reply.status == "unreadable" {
+        return Some(Err(Error::Unreadable));
+    }
     if reply.status == "timeout" {
         return Some(Err(Error::PhotoTimeout));
     }
