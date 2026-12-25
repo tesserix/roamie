@@ -18,7 +18,7 @@ test('only reviewed manual main releases can get production credentials', () => 
 
 test('camera-only rollout pins source and refuses a changed API baseline', () => {
   const workflow = readFileSync(new URL('../../.github/workflows/aws-production.yml', import.meta.url), 'utf8');
-  assert.ok(workflow.includes("inputs.operation == 'deploy-camera' && 'db992a30197188e3930e7443813241f98f1d93b6' || github.sha"));
+  assert.ok(workflow.includes("inputs.operation == 'deploy-camera' && '315ad41230450f8fdf70839ddc4860141ab65e6b' || github.sha"));
   assert.ok(workflow.includes("test \"$baseline\" = d31e14da0e1115dfa252e21acf78896f2a9f9a61ca487095f0351f3e9942d4fe"));
   assert.ok(workflow.includes("inputs.operation == 'deploy' || inputs.operation == 'deploy-camera'"));
   assert.ok(workflow.includes("cargo test --locked -p roamie-api"));

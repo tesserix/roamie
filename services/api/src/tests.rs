@@ -3963,3 +3963,41 @@ async fn partial_vision_read_retries_through_customer_ocr_once() {
     assert_eq!(body["lines"][0]["translation"], "The train goes to Pune.");
     task.abort();
 }
+
+#[tokio::test]
+async fn camera_rate_limit_stops_before_ocr_or_another_model_call() {
+    use axum::{routing::post, Json, Router};
+    use base64::Engine;
+    let app = Router::new()
+        .route(
+            "/oauth2/token",
+            post(|| async {
+                Json(json!({"access_token":"fixture-machine","token_type":"Bearer","expires_in":1800}))
+            }),
+        )
+        .route(
+            "/v1/chat/completions",
+            post(|| async { StatusCode::TOO_MANY_REQUESTS }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let gateway = crate::gateway::Gateway::camera_fixture(format!(
+        "http://{}",
+        listener.local_addr().unwrap()
+    ));
+    let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let mut s = state("http://unused", "http://unused", None);
+    let mutable = Arc::get_mut(&mut s).unwrap();
+    mutable.ocr = None;
+    mutable.ai = Some(gemini::Gemini::with_gateway(gateway));
+    let data =
+        base64::engine::general_purpose::STANDARD.encode(include_bytes!("../testdata/sign.png"));
+    let photo = json!({"data":data,"to":"en"});
+    let (status, _) = crate::gateway::scope(
+        "synthetic-customer".into(),
+        "signs/translate".into(),
+        call(s, "POST", "/v1/signs/translate", Some(photo)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    task.abort();
+}
