@@ -241,9 +241,13 @@ def recognize(data, mime, source, layout, *, focus=True):
                     data = header + pixels[top * width:bottom * width]
             mime = "image/x-portable-graymap"
     seconds = max(.5, deadline - time.monotonic())
+    mode = layout
+    if source in ("recover", "ori-only"):
+        mode = "6"
+    elif source == "ar" and layout == "11" and focus:
+        mode = "13"  # Raw line segmentation recovers joined Arabic glyphs.
     result = subprocess.run(
-        [sys.executable, "-I", "/app/local_media.py", "ocr", mime, source,
-         "6" if source in ("recover", "ori-only") else ("13" if layout == "11" and source == "ar" else layout)],
+        [sys.executable, "-I", "/app/local_media.py", "ocr", mime, source, mode],
         input=data, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
         env={"PATH": "/usr/bin:/bin", "OCR_SECONDS": str(seconds - .25)},
         timeout=seconds, check=True)
