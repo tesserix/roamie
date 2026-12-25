@@ -566,11 +566,17 @@ async fn sign_translate(
     Extension(customer): Extension<auth::Customer>,
     Json(req): Json<signs::SignRequest>,
 ) -> Result<Json<signs::SignResponse>> {
-    let (Some(ocr), Some(jev), Some(ai)) = (s.ocr.as_ref(), s.jev.as_ref(), s.ai.as_ref()) else {
+    let (Some(jev), Some(ai)) = (s.jev.as_ref(), s.ai.as_ref()) else {
         return Err(Error::Unavailable("Photo translation"));
     };
-    let ocr = customer_ocr(&s, ocr, &customer.sub)?;
-    let translated = signs::translate(&ocr, jev, ai, &req).await?;
+    let translated = match signs::vision::read(jev, ai, &req).await? {
+        Some(result) => result,
+        None => {
+            let ocr = s.ocr.as_ref().ok_or(Error::Unavailable("Photo translation"))?;
+            let ocr = customer_ocr(&s, ocr, &customer.sub)?;
+            signs::translate(&ocr, jev, ai, &req).await?
+        }
+    };
     if let Some(book) = &s.phrasebook {
         book.for_customer(&customer.sub)
             .remember(translated.phrases(&req.to))
