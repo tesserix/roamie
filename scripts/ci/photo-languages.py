@@ -5,6 +5,7 @@ import pathlib
 import re
 import subprocess
 import sys
+import time
 import unicodedata
 
 # Keep the images independent of the expected translation and provider.
@@ -75,11 +76,14 @@ def render(folder):
         subprocess.run(["pango-view", "--no-display", "--margin=28", "--font=Noto Sans 34",
                         "--text=" + text, "--output=" + str(folder / (code + ".png"))], check=True)
 
-
     subprocess.run(["pango-view", "--no-display", "--margin=22", "--spacing=18",
                     "--background=#343434", "--foreground=white", "--font=Noto Sans Devanagari 23",
                     "--text=" + "\n".join(f"{i}. {line}" for i, line in enumerate(DENSE, 1)),
                     "--output=" + str(folder / "dense.png")], check=True)
+
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-i", str(folder / "dense.png"),
+                    "-vf", "scale=1460:-2,rotate=0.016:fillcolor=0x343434,noise=alls=15:all_seed=42",
+                    "-frames:v", "1", str(folder / "tilted.png")], check=True)
 
 
 def normalize(text):
@@ -99,24 +103,28 @@ def check(folder, read, *, automatic_only=False):
             print("fixture", code, source, round(score, 2), result["status"], flush=True)
             if score < .75:
                 failures.append((code, source))
-    data = (folder / "dense.png").read_bytes()
-    for source in (("auto",) if automatic_only else ("auto", "mr")):
-        result = read(data, source)
-        text = normalize(" ".join(item["text"] for page in result.get("document", {}).get("pages", [])
-                                  for item in page["observations"]))
-        scores = [difflib.SequenceMatcher(None, normalize(line), text, autojunk=False)
-                  .find_longest_match().size / len(normalize(line)) for line in DENSE]
-        hits = sum(score >= .35 for score in scores)
-        print("dense Marathi", source, result["status"], hits, "of", len(scores), flush=True)
-        if hits < 13 or min(scores[0], scores[-1]) < .35:
-            failures.append(("dense", source))
+    for name in ("dense.png", "tilted.png"):
+        data = (folder / name).read_bytes()
+        for source in (("auto",) if automatic_only else ("auto", "mr")):
+            start = time.monotonic()
+            result = read(data, source)
+            elapsed = round((time.monotonic() - start) * 1000)
+            text = normalize(" ".join(item["text"] for page in result.get("document", {}).get("pages", [])
+                                      for item in page["observations"]))
+            scores = [difflib.SequenceMatcher(None, normalize(line), text, autojunk=False)
+                      .find_longest_match().size / len(normalize(line)) for line in DENSE]
+            hits = sum(score >= .35 for score in scores)
+            similarity = difflib.SequenceMatcher(None, normalize(" ".join(DENSE)), text, autojunk=False).ratio()
+            print("dense Marathi", name, source, result["status"], hits, "of", len(scores),
+                  round(similarity, 2), elapsed, "ms", flush=True)
+            if similarity < .8 or hits < 13 or min(scores[0], scores[-1]) < .35:
+                failures.append((name, source))
     if failures:
         raise RuntimeError(f"Photo recognition below threshold {failures}")
 
 
 def container_check(folder):
     import worker
-    import time
     from functools import partial
     assert worker.MODELS.keys() == SAMPLES.keys()
 
