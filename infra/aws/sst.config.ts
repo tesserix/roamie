@@ -225,7 +225,7 @@ export default $config({
       vpcId, description: "Roamie media load balancer ingress",
     });
     const media = new sst.aws.Service("Media", {
-      cluster, image: config.image, architecture: "x86_64", cpu: "1 vCPU", memory: "2 GB",
+      cluster, image: config.image, architecture: "x86_64", cpu: "0.5 vCPU", memory: "1 GB",
       environment, ssm: secretArns,
       scaling: { min: 1, max: 1 },
       wait: true,
