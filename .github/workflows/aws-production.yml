@@ -30,13 +30,13 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         if: inputs.operation != 'verify'
         with:
-          ref: ${{ inputs.operation == 'deploy-camera' && 'f12c9a042d1b1052b89f0f799bb55d373b2ea099' || github.sha }}
+          ref: ${{ inputs.operation == 'deploy-camera' && 'b989661060830c91ea176722b1f7381f6f2f8015' || github.sha }}
           persist-credentials: false
       - name: Verify the isolated camera release before publishing
         if: inputs.operation == 'deploy-camera'
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = f12c9a042d1b1052b89f0f799bb55d373b2ea099
+          test "$(git rev-parse HEAD)" = b989661060830c91ea176722b1f7381f6f2f8015
           rustup toolchain install 1.97 --profile minimal
           rustup default 1.97
           cargo test --locked -p roamie-api

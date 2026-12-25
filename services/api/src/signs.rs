@@ -19,6 +19,7 @@ const MIME_TYPES: [&str; 3] = ["image/jpeg", "image/png", "image/webp"];
 #[serde(rename_all = "camelCase")]
 pub struct SignRequest {
     pub data: String,
+    pub camera_consent: Option<String>,
     pub from: Option<Lang>,
     pub to: Lang,
 }
@@ -389,6 +390,7 @@ mod tests {
     fn req(data: &str) -> SignRequest {
         SignRequest {
             data: data.into(),
+            camera_consent: None,
             from: None,
             to: Lang::parse("en").unwrap(),
         }
