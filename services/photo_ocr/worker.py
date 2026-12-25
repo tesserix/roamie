@@ -46,6 +46,41 @@ def photo_score(document, source):
     return (.55 + quality(document)) * (1 + min(coverage, 200)) ** .65
 
 
+def paragraph_evidence(document):
+    """Count text independently of a short high-confidence browser heading."""
+    lines = [item for page in document["pages"] for item in page["observations"]]
+    letters = sum(c.isalpha() for item in lines for c in item["text"])
+    latin = sum(c.isascii() and c.isalpha() for item in lines for c in item["text"])
+    weak = sum(sum(c.isalpha() for c in item["text"]) for item in lines
+               if item["confidence"] < .35)
+    return letters, letters >= 32 and latin * 4 >= letters * 3 and weak * 2 >= letters
+
+
+def trim_navigation(document):
+    # Only trim a short Latin edge around a well-supported non-Latin body.
+    # Keep prices, mixed text within the passage, and standalone signs.
+    for page in document["pages"]:
+        lines = page["observations"]
+        body = [i for i, item in enumerate(lines)
+                if sum(c.isalpha() and not c.isascii() for c in item["text"]) >= 8]
+        if len(body) < 3:
+            continue
+
+        def navigation(item):
+            text = item["text"].strip()
+            latin = sum(c.isascii() and c.isalpha() for c in text)
+            digits = [c for c in text if c.isdecimal()]
+            # A forced script can turn browser controls into a short jumble
+            # of Latin and local digits. Preserve real dates and prices.
+            mixed_digits = {c.isascii() for c in digits} == {False, True}
+            if mixed_digits and len(digits) >= 5 and len(text) <= 32:
+                return len(digits) * 2 >= len(text) and any(c.isalpha() for c in text)
+            return len(text) <= 32 and latin >= 2 and latin * 2 >= len(text) and not digits
+
+        page["observations"] = [item for i, item in enumerate(lines)
+                                if body[0] <= i <= body[-1] or not navigation(item)]
+
+
 def process(event, scan, get, put, *, documents=False):
     owner, source = event["owner"], event["source"]
     if not re.fullmatch("[0-9a-f]{64}", owner) or (source != "auto" and source not in MODELS):
@@ -60,7 +95,7 @@ def process(event, scan, get, put, *, documents=False):
              "image/webp": data.startswith(b"RIFF") and data[8:12] == b"WEBP"}
     if len(data) > 4194304 or not valid.get(mime):
         raise ValueError()
-    key = "v1/" + hashlib.sha256(f"paragraph2:{owner}:{source}:".encode() + data).hexdigest()
+    key = "v1/" + hashlib.sha256(f"paragraph3:{owner}:{source}:".encode() + data).hexdigest()
     try:
         previous = None if documents else get(key)
         if previous and 0 <= time.time() - previous["time"] < 600:
@@ -72,13 +107,19 @@ def process(event, scan, get, put, *, documents=False):
     best_score = 0
     bounds = None
     expired = False
+    suspect_letters = 0
     for layout in (("6",) if mime == "application/pdf" else ("6", "11")):
         try:
             hint = source
-            if hint == "auto" and best:
+            if hint == "auto" and not documents and (suspect_letters or expired):
+                hint = "recover"
+            elif hint in ("auto", "or") and best and not documents:
                 # English navigation can dominate script detection around a paragraph.
                 text = "".join(item["text"] for p in best["pages"] for item in p["observations"])
-                if sum("\u0b00" <= c <= "\u0b7f" for c in text) >= 12:
+                odia = sum("\u0b00" <= c <= "\u0b7f" for c in text)
+                if odia >= 48 and odia * 4 >= len(text.replace(" ", "")) * 3:
+                    hint = "ori-only"
+                elif odia >= 12:
                     hint = "or"
             candidate = scan(data, mime, hint, layout)
         except subprocess.TimeoutExpired:
@@ -99,8 +140,24 @@ def process(event, scan, get, put, *, documents=False):
                     if top <= sum(p["y"] for p in item["polygon"]["points"]) / 2 <= bottom
                 ]
         bounds = candidate.pop("focus_bounds", None)
+        if not documents:
+            trim_navigation(candidate)
+            letters, weak_latin = paragraph_evidence(candidate)
+            if weak_latin and source == "auto":
+                suspect_letters = letters
+                continue
+            if suspect_letters and letters < max(18, suspect_letters // 4):
+                continue  # The retry recovered only a heading.
         score = quality(candidate) if documents else photo_score(candidate, hint)
-        if score > best_score:
+        prefer_script = False
+        if hint == "ori-only" and score and best:
+            # Prefer the dedicated recognizer only if it retained the passage.
+            def odia_count(doc):
+                return sum("\u0b00" <= c <= "\u0b7f" for p in doc["pages"]
+                           for item in p["observations"] for c in item["text"])
+            if odia_count(candidate) >= .9 * odia_count(best) and quality(candidate) >= .25:
+                prefer_script = True
+        if score > best_score or prefer_script:
             best, best_score = candidate, score
         if best and quality(best) >= .8 and all(
                 o["confidence"] >= .6 for p in best["pages"] for o in p["observations"]):
@@ -171,7 +228,7 @@ def recognize(data, mime, source, layout, *, focus=True):
             print("ocr_preparation_timeout_using_original", flush=True)
         else:
             data = normalized
-            if focus and layout == "6":
+            if focus and (layout == "6" or source in ("recover", "ori-only")):
                 _, dimensions, _, pixels = normalized.split(b"\n", 3)
                 width, height = map(int, dimensions.split())
                 top, bottom = paragraph_region(pixels, width, height)
@@ -181,7 +238,7 @@ def recognize(data, mime, source, layout, *, focus=True):
             mime = "image/x-portable-graymap"
     seconds = max(.5, deadline - time.monotonic())
     result = subprocess.run(
-        [sys.executable, "-I", "/app/local_media.py", "ocr", mime, source, layout],
+        [sys.executable, "-I", "/app/local_media.py", "ocr", mime, source, "6" if source in ("recover", "ori-only") else layout],
         input=data, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
         env={"PATH": "/usr/bin:/bin", "OCR_SECONDS": str(seconds - .25)},
         timeout=seconds, check=True)

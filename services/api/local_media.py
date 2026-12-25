@@ -89,6 +89,28 @@ SCRIPTS = {
 
 
 def photo_languages(image, source):
+    if source == "recover":
+        # Internal retry only. Repeating the same page script estimate can
+        # lock a photographed Indic paragraph to the Latin navigation.
+        models = "ori+hin+ben+eng+vie"
+        if image.startswith(b"P5\n"):
+            _, dims, _, raster = image.split(b"\n", 3)
+            width, height = map(int, dims.split())
+            start, end = height // 3, 2 * height // 3
+            sample = f"P5\n{width} {end-start}\n255\n".encode() + raster[start*width:end*width]
+            try:
+                probe = scan(sample, models)
+            except (ValueError, subprocess.CalledProcessError):
+                return models
+            text = "".join(item["text"] for item in probe["observations"])
+            letters = [c for c in text if c.isalpha()]
+            for lo, model in [(0x0b00, "ori"), (0x0900, "hin"), (0x0980, "ben")]:
+                count = sum(lo <= ord(c) < lo + 128 for c in letters)
+                if count >= 12 and count * 3 >= len(letters) * 2:
+                    return model
+        return models
+    if source == "ori-only":
+        return "ori"
     if source != "auto":
         if source not in MODELS:
             raise ValueError()

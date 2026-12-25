@@ -74,3 +74,25 @@ for source in ("auto", "or"):
     assert "Search" not in text and "Share" not in text
     assert "ଭାଷା" in text and sum("\u0b00" <= c <= "\u0b7f" for c in text) >= 80
     assert all(.15 < point["y"] < .85 for line in lines for point in line["polygon"]["points"])
+
+for source in ("auto", "or"):
+    image = pathlib.Path("/tmp-story.jpg").read_bytes()
+    request = dict(owner="d"*64, source=source, mime="image/jpeg",
+                   data=base64.b64encode(image).decode())
+    result = worker.process(request, diagnostic_scan, cache.get, cache.__setitem__)
+    runpy.run_path("scripts/ci/photo-smoke.py")["check_story"](result)
+
+
+def misclassified_first_pass(data, mime, hint, layout):
+    if layout == "6":
+        return dict(pages=[dict(observations=[
+            dict(text="Discussion Read", confidence=.91),
+            dict(text="AE QAEI MAEE GAA LAA GAA AOO MINL ASDD QQEA LILI AEG", confidence=.04),
+        ])])
+    assert hint == "recover"
+    return diagnostic_scan(data, mime, hint, layout)
+
+
+result = worker.process(request | dict(source="auto", owner="c"*64),
+                        misclassified_first_pass, cache.get, cache.__setitem__)
+runpy.run_path("scripts/ci/photo-smoke.py")["check_story"](result)

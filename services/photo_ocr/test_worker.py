@@ -157,3 +157,57 @@ class WorkerTests(unittest.TestCase):
             self.assertIn("/app/decode_photo.py", run.call_args.args[0])
             self.assertLessEqual(run.call_args.kwargs["timeout"], 2.5)
             self.assertEqual(run.call_args.kwargs["env"], {"PATH": "/usr/bin:/bin"})
+
+    def test_no_odia_in_first_read_does_not_lock_retry_to_english(self):
+        menu = dict(text="Discussion Read ଏ", confidence=.94)
+        noise = dict(text="EGIAA GAGA OYCSIGA PINE 49 99 GIA AOA DHEA ANACR", confidence=.02)
+        bad = dict(pages=[dict(observations=[menu, noise, noise, noise])])
+        body = [dict(text=t, confidence=.66) for t in (
+            "ଜଣେ ବୃଦ୍ଧ ଗ୍ରାମରେ ବାସ କରୁଥିଲେ ।", "ତାଙ୍କର ଦୁଇ ପୁଅ ଥିଲେ ।",
+            "ଦୁଇ ଭାଇ ଏକାଠି ଖେଳୁଥିଲେ ।")]
+        toolbar = dict(text="0015 ।55୦୮ ମନ୍ଥେଠ ୮୦୮", confidence=.15)
+        retry = dict(pages=[dict(observations=[toolbar, *body])])
+        scan = Mock(side_effect=[bad, retry])
+        result = process(EVENT | dict(source="auto"), scan, lambda _: None, Mock())
+        self.assertEqual(scan.call_args.args[-2], "recover")
+        self.assertEqual(result["document"]["pages"][0]["observations"], body)
+        for failed in [bad, dict(pages=[dict(observations=[menu])])]:
+            put = Mock()
+            result = process(EVENT | dict(source="auto"), Mock(side_effect=[bad, failed]), lambda _: None, put)
+            self.assertEqual(result["status"], "unreadable")
+            put.assert_not_called()
+
+    def test_other_scripts_keep_their_own_recovery_path(self):
+        from local_media import photo_languages
+        from unittest.mock import patch
+        with patch("local_media.scan", return_value={"observations": [
+                {"text": "ଦୁଇ ଭାଇ ପ୍ରତିଦିନ ସକାଳେ ଏକାଠି ବିଦ୍ୟାଳୟକୁ", "confidence": .61}]}) as probe:
+            self.assertEqual(photo_languages(b"P5\n4 20\n255\n" + b"x"*80, "recover"), "ori")
+            self.assertLess(len(probe.call_args.args[0]), 80)
+        for source, text in [("auto", "The station opens at eight every morning."),
+                             ("auto", "यहाँ पर आपका स्वागत है।"), ("vi", "Xin chào Việt Nam")]:
+            doc = dict(pages=[dict(observations=[dict(text=text, confidence=.94)])])
+            scan = Mock(return_value=doc)
+            result = process(EVENT | dict(source=source), scan, lambda _: None, Mock())
+            self.assertEqual(result["document"], doc)
+            self.assertEqual(scan.call_count, 1)
+
+    def test_dense_odia_passage_uses_single_script_retry_without_latin_intrusions(self):
+        line = "ସାନ ଭାଇ ନିଜ ସାଙ୍ଗମାନଙ୍କ ସହିତ ଖେଳୁଥିଲେ ।"
+        first = dict(pages=[dict(observations=[dict(text=line + " APIUER", confidence=.5)] * 4)])
+        clean = dict(pages=[dict(observations=[dict(text=line, confidence=.46)] * 4)])
+        for source in ["auto", "or"]:
+            scan = Mock(side_effect=[first, clean])
+            result = process(EVENT | dict(source=source), scan, lambda _: None, Mock())
+            self.assertEqual(scan.call_args.args[-2], "ori-only")
+            self.assertEqual(result["document"], clean)
+
+    def test_preserves_dates_and_prices_on_the_edge_of_a_passage(self):
+        from services.photo_ocr.worker import trim_navigation
+        date = dict(text="2026-12-25", confidence=.31)
+        price = dict(text="USD 125.45", confidence=.3)
+        body = dict(text="ଗୋଟିଏ ଗ୍ରାମରେ ଜଣେ ବୃଦ୍ଧ ବାସ କରୁଥିଲେ ।", confidence=.74)
+        rows = [date, body, body, body, price]
+        doc = dict(pages=[dict(observations=rows)])
+        trim_navigation(doc)
+        self.assertEqual(doc["pages"][0]["observations"], rows)
