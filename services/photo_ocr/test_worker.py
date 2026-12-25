@@ -229,3 +229,18 @@ class WorkerTests(unittest.TestCase):
         models = "+".join(call.args[1] for call in scan.call_args_list).split("+")
         self.assertIn("ara", models)
         self.assertIn("tam", models)
+
+    def test_retry_borrows_unused_time_without_extending_request(self):
+        import json
+        import subprocess
+        from unittest.mock import patch
+        from services.photo_ocr import worker
+        with patch.object(worker.time, "monotonic", return_value=100), \
+             patch.object(worker, "prepare", return_value=b"P5\n1 1\n255\nx"), \
+             patch.object(worker.subprocess, "run", return_value=Mock(stdout=json.dumps(GOOD).encode())) as run:
+            for remaining, expected in [(8, 4.5), (1, 1)]:
+                worker.recognize(PHOTO, "image/png", "recover", "11", until=100 + remaining)
+                self.assertEqual(run.call_args.kwargs["timeout"], expected)
+            with self.assertRaises(subprocess.TimeoutExpired):
+                worker.recognize(PHOTO, "image/png", "recover", "11", until=100)
+            self.assertEqual(run.call_count, 2)

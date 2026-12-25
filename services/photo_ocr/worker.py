@@ -178,12 +178,12 @@ def process(event, scan, get, put, *, documents=False):
     return dict(document=best, status="completed" if confident else "review_required", cached=False)
 
 
-def prepare(data, mime, layout):
+def prepare(data, mime, layout, *, remaining=2.5):
     # Normalize monitor photos before script detection. Keep normalized boxes
     # aligned with the original and constrain decoding to one supported frame.
     command = [sys.executable, "-I", "/app/decode_photo.py", mime, layout]
     raw = subprocess.run(command, input=data, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                         env={"PATH": "/usr/bin:/bin"}, timeout=2.5 if layout == "6" else .65, check=True).stdout
+                         env={"PATH": "/usr/bin:/bin"}, timeout=min(remaining, 2.5 if layout == "6" else .65), check=True).stdout
     magic, dimensions, depth, pixels = raw.split(b"\n", 3)
     if magic != b"P5" or depth != b"255" or not pixels:
         raise ValueError()
@@ -221,13 +221,21 @@ def paragraph_region(pixels, width, height):
     return max(0, group[0][0] - margin), min(height, group[-1][1] + margin)
 
 
-def recognize(data, mime, source, layout, *, focus=True):
+def recognize(data, mime, source, layout, *, focus=True, until=None):
     # Budget preparation and OCR together, including cold starts.
-    deadline = time.monotonic() + (6.5 if layout == "6" else 2.6)
+    now = time.monotonic()
+    limit = 6.5 if layout == "6" else 2.6
+    if until is not None:
+        if source == "recover":
+            limit = 4.5
+        limit = min(limit, until - now)
+    if limit <= .25:
+        raise subprocess.TimeoutExpired("photo", limit)
+    deadline = now + limit
     top, bottom, height = 0, 1, 1
     if mime != "application/pdf":
         try:
-            normalized = prepare(data, mime, layout)
+            normalized = prepare(data, mime, layout, remaining=limit)
         except subprocess.TimeoutExpired:
             print("ocr_preparation_timeout_using_original", flush=True)
         else:
@@ -240,7 +248,9 @@ def recognize(data, mime, source, layout, *, focus=True):
                     header = f"P5\n{width} {bottom - top}\n255\n".encode()
                     data = header + pixels[top * width:bottom * width]
             mime = "image/x-portable-graymap"
-    seconds = max(.5, deadline - time.monotonic())
+    seconds = deadline - time.monotonic()
+    if seconds <= .25:
+        raise subprocess.TimeoutExpired("photo", limit)
     mode = layout
     if source in ("recover", "ori-only"):
         mode = "6"
@@ -291,7 +301,6 @@ def storage():
 def runtime():
     get, put = storage()
     documents = not os.environ.get("OCR_RESULT_BUCKET")
-    scan = partial(recognize, focus=not documents)
     host = os.environ["AWS_LAMBDA_RUNTIME_API"]
     path = "/2018-06-01/runtime/invocation/"
     while True:
@@ -302,6 +311,10 @@ def runtime():
         if invocation.status != 200 or not request_id:
             raise RuntimeError("Runtime polling failed")
         try:
+            # Share the existing 6.5 + 2.6 seconds across both passes, including
+            # cache lookup. A quick empty first read can fund script recovery.
+            until = None if documents else time.monotonic() + 9.1
+            scan = partial(recognize, focus=not documents, until=until)
             result = process(json.loads(invocation.read()), scan, get, put, documents=documents)
         except Exception:
             result = {"status": "unavailable"}
