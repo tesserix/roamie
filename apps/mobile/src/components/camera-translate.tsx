@@ -1,7 +1,7 @@
 import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, ScrollView, StyleSheet, Text as OverlayText, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { Text } from '@/components/typography';
 
 import { Badge, Button, Chip, Icon, Message, SpeakButton } from '@/components/ui';
@@ -13,19 +13,14 @@ import { stopSpeaking } from '@/lib/voice';
 import { languageName } from '@/lib/languages';
 import { type Photo, toJpeg } from '@/lib/photo';
 import { type Selection, whole } from '@/lib/photo-crop';
-import { placeLabels } from '@/lib/sign-layout';
+import { reviewPhoto } from '@/lib/photo-review';
 
 type Read =
   | { status: 'reading'; retrying?: boolean }
   | { status: 'error'; message: string }
-  | { status: 'ready'; detected: string; gist: string; lines: SignLine[]; reviewRequired?: boolean };
+  | { status: 'ready'; passage: string; detected: string; gist: string; lines: SignLine[]; reviewRequired?: boolean };
 
 const PICK: ImagePicker.ImagePickerOptions = { mediaTypes: ['images'] };
-
-function canOverlay(lines: SignLine[]) {
-  return lines.length > 0 && lines.length <= 4 && lines.every(line =>
-    line.original.length <= 48 && line.translation.trim().length > 0);
-}
 
 export function CameraTranslate({ mine, bottom }: { mine: string; bottom: number }) {
   const c = useColors();
@@ -36,8 +31,8 @@ export function CameraTranslate({ mine, bottom }: { mine: string; bottom: number
   const [editing, setEditing] = useState<Pick<Photo, 'uri' | 'width' | 'height'> | null>(null);
   const [original, setOriginal] = useState<Pick<Photo, 'uri' | 'width' | 'height'> | null>(null);
   const [selection, setSelection] = useState<Selection>(whole);
-  const recent = useRef(new Map<string, Awaited<ReturnType<typeof translateSign>>>());
-  const [overlay, setOverlay] = useState(true);
+  const recent = useRef(new Map<string, Extract<Read, { status: 'ready' }>>());
+  const [showSource, setShowSource] = useState(false);
 
   const [from, setFrom] = useState('');
   const [to, setTo] = useState(mine);
@@ -106,18 +101,17 @@ export function CameraTranslate({ mine, bottom }: { mine: string; bottom: number
     recent.current.clear();
     setEditing(null);
     setPhoto(next);
-    setOverlay(true);
     void translate(next);
   }
 
   async function translate(p: Photo, target = to, source = from, refresh = false) {
     request.current?.abort();
+    setShowSource(false);
     const key = source + '>' + target;
     if (refresh) recent.current.delete(key);
     const cached = recent.current.get(key);
     if (cached) {
-      setOverlay(!cached.reviewRequired && canOverlay(cached.lines));
-      setRead({ status: 'ready', ...cached });
+      setRead(cached);
       return;
     }
     const controller = new AbortController();
@@ -137,14 +131,19 @@ export function CameraTranslate({ mine, bottom }: { mine: string; bottom: number
         result = await send();
       }
       if (controller.signal.aborted) return;
+      const passage = reviewPhoto(result.lines, result.gist, source || result.detected, target);
+      if (!passage) {
+        setRead({ status: 'error', message: 'Couldn’t read the full text. Crop around the passage or choose its language.' });
+        return;
+      }
+      const reviewed = { ...result, status: 'ready' as const, passage };
       // Only small completed responses for this photo. Never retain image bytes here.
       if (!result.reviewRequired && recent.current.size >= 3) {
         const oldest = recent.current.keys().next().value;
         if (oldest !== undefined) recent.current.delete(oldest);
       }
-      if (!result.reviewRequired) recent.current.set(key, result);
-      setOverlay(!result.reviewRequired && canOverlay(result.lines));
-      setRead({ status: 'ready', ...result });
+      if (!result.reviewRequired) recent.current.set(key, reviewed);
+      setRead(reviewed);
     } catch (e) {
       if (controller.signal.aborted) return;
       setRead({ status: 'error', message: e instanceof ApiError ? e.message : 'Something went wrong. Please try again.' });
@@ -171,7 +170,6 @@ export function CameraTranslate({ mine, bottom }: { mine: string; bottom: number
           stopSpeaking();
           setFrom(source);
           setTo(target);
-          setOverlay(true);
           if (photo) void translate(photo, target, source);
         }}
       />
@@ -219,44 +217,17 @@ export function CameraTranslate({ mine, bottom }: { mine: string; bottom: number
   const w = photo.width * scale;
   const h = photo.height * scale;
   const ready = read.status === 'ready' ? read : null;
-  const passage = ready?.lines.map(line => line.translation.trim()).filter(Boolean).join(' ');
-  const labels = ready && overlay ? placeLabels(ready.lines, w, h) : [];
-
   return (
     <ScrollView contentContainerStyle={{ padding: space.md, gap: space.md, paddingBottom: bottom }}>
       {languages}
-      {ready?.reviewRequired ? (
-        <View accessibilityRole="alert" style={[styles.notice, { backgroundColor: c.warnSoft }]}>
-          <Icon name="exclamationmark.triangle" size={18} color={c.warn} />
-          <Text style={[font.caption, { color: c.warn, flex: 1 }]}>Some text is uncertain. Check the original photo before relying on this translation.</Text>
+      <Image source={{ uri: photo.uri }} style={[styles.frame, { width: w, height: h, borderColor: c.border }]}
+        contentFit="contain" accessibilityLabel="Your photo" />
+      {read.status === 'reading' ? (
+        <View style={styles.actions} accessibilityLiveRegion="polite">
+          <ActivityIndicator color={c.accent} />
+          <Text style={[font.body, { color: c.text }]}>{read.retrying ? 'Retrying translation…' : 'Reading the text…'}</Text>
         </View>
       ) : null}
-      <View style={[styles.frame, { width: w, height: h, borderColor: c.border }]}>
-        <Image source={{ uri: photo.uri }} style={{ width: w, height: h }} contentFit="cover" accessibilityLabel="Your photo" />
-        {labels.map(({ fontSize, ...box }, i) => (
-          <View key={i} style={[styles.label, box, { backgroundColor: c.surface }]}>
-            {/* Sized to the photo, so system text scaling would only push it past the label. */}
-            <OverlayText allowFontScaling={false} adjustsFontSizeToFit minimumFontScale={0.6} numberOfLines={1} style={{ color: c.text, fontWeight: '600', fontSize }}>
-              {ready?.lines[i].translation}
-            </OverlayText>
-          </View>
-        ))}
-        {read.status === 'reading' ? (
-          <View style={styles.scrim}>
-            <ActivityIndicator color="#FFFFFF" size="large" />
-            <Text style={{ color: '#FFFFFF', fontWeight: '600', fontSize: 16 }}>{read.retrying ? 'Retrying translation…' : 'Reading the text…'}</Text>
-          </View>
-        ) : null}
-      </View>
-
-      <View style={styles.actions}>
-        {ready && canOverlay(ready.lines) ? <Chip label={overlay ? "Original" : "Show translation"} icon="eye" selected={!overlay} onPress={() => setOverlay((o) => !o)} /> : null}
-        {ready ? <Chip label="Retry" onPress={() => { stopSpeaking(); void translate(photo, to, from, true); }} /> : null}
-        <Chip label="Crop" onPress={() => { stopSpeaking(); setEditing(original); }} />
-        <Chip label="New photo" icon="camera.fill" onPress={() => take(true)} />
-        <Chip label="Photos" icon="photo" onPress={() => take(false)} />
-      </View>
-
       {read.status === 'error' ? (
         <Message
           icon="text.viewfinder"
@@ -277,18 +248,29 @@ export function CameraTranslate({ mine, bottom }: { mine: string; bottom: number
           </Text>
           <View style={[styles.list, lift, { backgroundColor: c.surface }]}>
             <View style={styles.line}>
-              <Text selectable style={[font.body, { color: c.text, flex: 1 }]}>{passage}</Text>
-              {passage ? <SpeakButton text={passage} lang={to} id="sign-passage" tone="plain" /> : null}
+              <Text selectable style={[font.body, { color: c.text, flex: 1 }]}>{ready.passage}</Text>
+              <SpeakButton text={ready.passage} lang={to} id="sign-passage" tone="plain" />
             </View>
-            <Text selectable style={[font.caption, { color: c.muted, paddingBottom: space.md }]}>
-              {ready.lines.map(line => line.original).join(' ')}
-            </Text>
-            {ready.lines.some(line => line.romanized) ? (
-              <Text selectable style={[font.caption, { color: c.muted, paddingBottom: space.md }]}>
-                {ready.lines.map(line => line.romanized).filter(Boolean).join(' ')}
-              </Text>
-            ) : null}
+            <View style={{ alignItems: 'flex-start', paddingBottom: space.md, gap: space.sm }}>
+              <Chip label={showSource ? 'Hide original text' : 'Show original text'} onPress={() => setShowSource(value => !value)} />
+              {showSource ? (
+                <Text selectable style={[font.body, { color: c.muted }]}>
+                  {ready.lines.map(line => line.original).join(' ')}
+                </Text>
+              ) : null}
+              {showSource && ready.lines.some(line => line.romanized) ? (
+                <Text selectable style={[font.caption, { color: c.muted }]}>
+                  {ready.lines.map(line => line.romanized).filter(Boolean).join(' ')}
+                </Text>
+              ) : null}
+            </View>
           </View>
+          {ready.reviewRequired ? (
+            <View accessibilityRole="alert" style={[styles.notice, { backgroundColor: c.warnSoft }]}>
+              <Icon name="exclamationmark.triangle" size={18} color={c.warn} />
+              <Text style={[font.caption, { color: c.warn, flex: 1 }]}>Some text is uncertain. Check the original photo before relying on this translation.</Text>
+            </View>
+          ) : null}
           {ready.gist.trim() ? (
             <View style={[styles.gist, lift, { backgroundColor: c.surface }]}>
               <Badge icon="lightbulb.fill" tint={c.accent} bg={c.accentSoft} size={36} />
@@ -301,26 +283,20 @@ export function CameraTranslate({ mine, bottom }: { mine: string; bottom: number
           ) : null}
         </>
       ) : null}
+      <View style={styles.actions}>
+        {ready ? <Chip label="Retry" onPress={() => { stopSpeaking(); void translate(photo, to, from, true); }} /> : null}
+        <Chip label="Crop" onPress={() => { stopSpeaking(); setEditing(original); }} />
+        <Chip label="New photo" icon="camera.fill" onPress={() => take(true)} />
+        <Chip label="Photos" icon="photo" onPress={() => take(false)} />
+      </View>
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
   frame: { alignSelf: 'center', borderRadius: radius.lg, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden' },
-  label: { position: 'absolute', borderRadius: 4, paddingHorizontal: 4, alignItems: 'center', justifyContent: 'center' },
   actions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: space.sm },
   notice: { flexDirection: 'row', alignItems: 'center', gap: space.sm, padding: 12, borderRadius: radius.md },
-  scrim: {
-    position: 'absolute',
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
-    backgroundColor: 'rgba(16,24,40,0.55)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: space.sm,
-  },
   gist: { flexDirection: 'row', alignItems: 'center', gap: 12, borderRadius: radius.lg, padding: space.md },
   list: { borderRadius: radius.lg, paddingHorizontal: space.md },
   line: { flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingVertical: 12 },
