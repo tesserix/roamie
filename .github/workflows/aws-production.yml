@@ -30,7 +30,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         if: inputs.operation != 'verify'
         with:
-          ref: ${{ inputs.operation == 'deploy-camera' && 'b989661060830c91ea176722b1f7381f6f2f8015' || inputs.operation == 'deploy-district' && 'e1c62eea96f6a8e1cf5626731dac30fde37d8cd4' || github.sha }}
+          ref: ${{ inputs.operation == 'deploy-camera' && 'b989661060830c91ea176722b1f7381f6f2f8015' || inputs.operation == 'deploy-district' && 'f56ee905ce0338a89bfe6271b5a53d671d29070c' || github.sha }}
           persist-credentials: false
       - name: Verify the isolated camera release before publishing
         if: inputs.operation == 'deploy-camera'
@@ -44,7 +44,7 @@ jobs:
         if: inputs.operation == 'deploy-district'
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = e1c62eea96f6a8e1cf5626731dac30fde37d8cd4
+          test "$(git rev-parse HEAD)" = f56ee905ce0338a89bfe6271b5a53d671d29070c
           rustup toolchain install 1.97 --profile minimal
           rustup default 1.97
           cargo test --locked -p roamie-api
@@ -118,7 +118,9 @@ jobs:
           revision=$(aws lambda get-function-configuration --function-name "$API" --query RevisionId --output text)
           if [[ "${{ inputs.operation }}" == "deploy-camera" || "${{ inputs.operation }}" == "deploy-district" ]]; then
             baseline=$(aws lambda get-function-configuration --function-name "$API" --query CodeSha256 --output text)
-            test "$baseline" = d31e14da0e1115dfa252e21acf78896f2a9f9a61ca487095f0351f3e9942d4fe
+            expected=d31e14da0e1115dfa252e21acf78896f2a9f9a61ca487095f0351f3e9942d4fe
+            if [[ "${{ inputs.operation }}" == "deploy-district" ]]; then expected=ebd7f39f503776d84364fd103b0b92d09303b54d33f6a882a8f0115674467e75; fi
+            test "$baseline" = "$expected"
           fi
           aws lambda update-function-code --function-name "$API" --revision-id "$revision" \
             --image-uri "$repository@$digest" --query FunctionArn --output text
