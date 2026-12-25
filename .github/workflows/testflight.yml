@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       camera_patch:
-        description: Build 76 plus below-photo translation and review
+        description: Build 78 plus renewed India AI processing consent
         type: boolean
         default: false
 
@@ -27,7 +27,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         id: source
         with:
-          ref: ${{ inputs.camera_patch && 'eaaadbe573e2da345c9c72a7363eb8a47e1d01d5' || github.sha }}
+          ref: ${{ inputs.camera_patch && 'db3f4836016292eb8dd4ef7aba0e2367268464b0' || github.sha }}
           persist-credentials: false
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
         with:
