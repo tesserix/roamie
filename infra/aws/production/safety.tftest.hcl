@@ -25,8 +25,10 @@ run "private_runtime" {
     error_message = "No anonymous health or configuration routes."
   }
   assert {
-    condition     = toset([for r in aws_apigatewayv2_route.store_page : r.route_key]) == toset(["GET /privacy", "GET /account-deletion"]) && alltrue([for r in aws_apigatewayv2_route.store_page : r.authorization_type == "NONE"])
-    error_message = "Store listings require the two policy pages without sign-in, and only those."
+    condition = toset([for r in aws_apigatewayv2_route.store_page : r.route_key]) == toset([
+      "GET /privacy", "HEAD /privacy", "GET /account-deletion", "HEAD /account-deletion"
+    ]) && alltrue([for r in aws_apigatewayv2_route.store_page : r.authorization_type == "NONE"])
+    error_message = "Allow anonymous GET and HEAD only on the two store policy pages."
   }
   command = plan
   variables { image = "838547582458.dkr.ecr.ap-south-1.amazonaws.com/roamie-production-api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
