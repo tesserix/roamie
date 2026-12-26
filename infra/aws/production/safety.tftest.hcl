@@ -6,6 +6,15 @@ mock_provider "aws" {
     defaults = { value = "subnet-a,subnet-b" }
   }
 }
+# The mock provider cannot fetch the pre-existing routes during import.
+override_resource {
+  target = aws_apigatewayv2_route.store_page["HEAD /account-deletion"]
+  values = { id = "18fqa8k" }
+}
+override_resource {
+  target = aws_apigatewayv2_route.store_page["HEAD /privacy"]
+  values = { id = "rozr2sm" }
+}
 run "reject_other_images" {
   command = plan
   variables { image = "public.ecr.aws/example:latest" }
