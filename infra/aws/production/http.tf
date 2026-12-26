@@ -53,6 +53,15 @@ resource "aws_apigatewayv2_route" "store_page" {
   authorization_type = "NONE"
   target             = "integrations/${aws_apigatewayv2_integration.api.id}"
 }
+# Adopt the two routes added during the Play policy repair on 2026-12-26.
+import {
+  to = aws_apigatewayv2_route.store_page["HEAD /account-deletion"]
+  id = "ceatae2q3m/18fqa8k"
+}
+import {
+  to = aws_apigatewayv2_route.store_page["HEAD /privacy"]
+  id = "ceatae2q3m/rozr2sm"
+}
 resource "aws_apigatewayv2_stage" "api" {
   api_id      = aws_apigatewayv2_api.api.id
   name        = "$default"
