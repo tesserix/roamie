@@ -43,9 +43,11 @@ resource "aws_apigatewayv2_route" "api" {
   authorization_scopes = ["openid"]
   target               = "integrations/${aws_apigatewayv2_integration.api.id}"
 }
-# Store listings link to these pages, so both must load without sign-in.
+# API Gateway needs explicit HEAD routes for link checkers, even though Axum handles HEAD on GET routes.
 resource "aws_apigatewayv2_route" "store_page" {
-  for_each           = toset(["GET /privacy", "GET /account-deletion"])
+  for_each = toset([
+    "GET /privacy", "HEAD /privacy", "GET /account-deletion", "HEAD /account-deletion"
+  ])
   api_id             = aws_apigatewayv2_api.api.id
   route_key          = each.key
   authorization_type = "NONE"

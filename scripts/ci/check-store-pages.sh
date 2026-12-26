@@ -4,11 +4,21 @@ set -euo pipefail
 origin=${1:-https://roamie-api.tesserix.app}
 failed=0
 for entry in "privacy|Your privacy in Roamie" "account-deletion|Delete your Roamie account"; do
-  url="$origin/${entry%%|*}"
-  if body=$(curl -fsS --max-time 30 --retry 2 "$url") && [[ $body == *"${entry#*|}"* ]]; then
-    echo "ok   $url"
+  path=${entry%%|*}
+  url="$origin/$path"
+  if meta=$(curl -sS --max-time 30 --retry 2 --head -o /dev/null -w '%{http_code} %{content_type}' "$url") &&
+    [[ $meta == "200 text/html"* ]]; then
+    echo "ok   HEAD $url"
   else
-    echo "FAIL $url"
+    echo "FAIL HEAD $url ($meta)"
+    failed=1
+  fi
+  if body=$(curl -sS --max-time 30 --retry 2 -w '\n%{http_code} %{content_type}' "$url") &&
+    [[ ${body##*$'\n'} == "200 text/html"* && $body == *"${entry#*|}"* ]] &&
+    [[ $path != account-deletion || $body == *'href="mailto:sales@tesserix.app?subject=Roamie%20account%20deletion"'* ]]; then
+    echo "ok   GET $url"
+  else
+    echo "FAIL GET $url (expected HTML page and deletion contact where applicable)"
     failed=1
   fi
 done
