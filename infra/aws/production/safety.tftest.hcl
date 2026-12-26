@@ -1,4 +1,6 @@
 variables {
+  # The mock gateway starts empty. Plan all four routes from scratch.
+  existing_store_routes = {}
   embedding_image = "838547582458.dkr.ecr.ap-south-1.amazonaws.com/roamie-production-api@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
 }
 mock_provider "aws" {
