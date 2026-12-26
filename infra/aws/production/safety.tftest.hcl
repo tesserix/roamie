@@ -1,19 +1,12 @@
 variables {
+  # The mock gateway starts empty. Plan all four routes from scratch.
+  existing_store_routes = {}
   embedding_image = "838547582458.dkr.ecr.ap-south-1.amazonaws.com/roamie-production-api@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
 }
 mock_provider "aws" {
   mock_data "aws_ssm_parameter" {
     defaults = { value = "subnet-a,subnet-b" }
   }
-}
-# The mock provider cannot fetch the pre-existing routes during import.
-override_resource {
-  target = aws_apigatewayv2_route.store_page["HEAD /account-deletion"]
-  values = { id = "18fqa8k" }
-}
-override_resource {
-  target = aws_apigatewayv2_route.store_page["HEAD /privacy"]
-  values = { id = "rozr2sm" }
 }
 run "reject_other_images" {
   command = plan

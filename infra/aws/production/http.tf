@@ -54,13 +54,18 @@ resource "aws_apigatewayv2_route" "store_page" {
   target             = "integrations/${aws_apigatewayv2_integration.api.id}"
 }
 # Adopt the two routes added during the Play policy repair on 2026-12-26.
-import {
-  to = aws_apigatewayv2_route.store_page["HEAD /account-deletion"]
-  id = "ceatae2q3m/18fqa8k"
+variable "existing_store_routes" {
+  description = "API and route IDs to adopt. Use an empty map for a fresh gateway."
+  type        = map(string)
+  default = {
+    "HEAD /account-deletion" = "ceatae2q3m/18fqa8k"
+    "HEAD /privacy"          = "ceatae2q3m/rozr2sm"
+  }
 }
 import {
-  to = aws_apigatewayv2_route.store_page["HEAD /privacy"]
-  id = "ceatae2q3m/rozr2sm"
+  for_each = var.existing_store_routes
+  to       = aws_apigatewayv2_route.store_page[each.key]
+  id       = each.value
 }
 resource "aws_apigatewayv2_stage" "api" {
   api_id      = aws_apigatewayv2_api.api.id
